@@ -1,0 +1,211 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:scaleX="0.90"
+        android:scaleY="0.90"
+        android:translateY="0.5">
+
+        <!-- Subtle drop shadow behind emblem -->
+        <path
+            android:fillColor="#48000000"
+            android:pathData="M31.5,36 C31.5,29.5 37.5,25.5 54,25.5 C70.5,25.5 76.5,29.5 76.5,36 L76.5,49 L81.5,49 C83.2,49 84.5,50.3 84.5,52 L84.5,70.5 C84.5,72.2 83.2,73.5 81.5,73.5 L76.5,73.5 L76.5,76.5 C76.5,80.8 73.2,84 68.8,84 L39.2,84 C34.8,84 31.5,80.8 31.5,76.5 L31.5,73.5 L26.5,73.5 C24.8,73.5 23.5,72.2 23.5,70.5 L23.5,52 C23.5,50.3 24.8,49 26.5,49 L31.5,49 Z" />
+
+        <!-- ==================== RUCKSACK (BACK) ==================== -->
+        <!-- Top carry handle loop -->
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M47,27.5 C47,21.5 61,21.5 61,27.5"
+            android:strokeWidth="2.8"
+            android:strokeColor="#3E5839"
+            android:strokeLineCap="round" />
+
+        <!-- Left side tactical pouch -->
+        <path
+            android:fillColor="#3A5435"
+            android:pathData="M27.5,48.5 L33.5,48.5 L33.5,71.5 L27.5,71.5 C25.8,71.5 24.5,70.2 24.5,68.5 L24.5,51.5 C24.5,49.8 25.8,48.5 27.5,48.5 Z" />
+        <!-- Left pouch flap highlight & compression strap -->
+        <path
+            android:fillColor="#4E7048"
+            android:pathData="M27.5,48.5 L33.5,48.5 L33.5,54.5 L24.5,54.5 L24.5,51.5 C24.5,49.8 25.8,48.5 27.5,48.5 Z" />
+        <path
+            android:fillColor="#273924"
+            android:pathData="M24.5,60.5 L33.5,60.5 L33.5,63 L24.5,63 Z" />
+
+        <!-- Right side tactical pouch -->
+        <path
+            android:fillColor="#334B2F"
+            android:pathData="M74.5,48.5 L80.5,48.5 C82.2,48.5 83.5,49.8 83.5,51.5 L83.5,68.5 C83.5,70.2 82.2,71.5 80.5,71.5 L74.5,71.5 Z" />
+        <!-- Right pouch flap highlight & compression strap -->
+        <path
+            android:fillColor="#456440"
+            android:pathData="M74.5,48.5 L80.5,48.5 C82.2,48.5 83.5,49.8 83.5,51.5 L83.5,54.5 L74.5,54.5 Z" />
+        <path
+            android:fillColor="#243521"
+            android:pathData="M74.5,60.5 L83.5,60.5 L83.5,63 L74.5,63 Z" />
+
+        <!-- Main rucksack body -->
+        <path
+            android:fillColor="#4A6B44"
+            android:pathData="M33,35 C33,29 38.5,25.5 54,25.5 C69.5,25.5 75,29 75,35 L75,75 C75,79.2 71.8,82 67.5,82 L40.5,82 C36.2,82 33,79.2 33,75 Z" />
+
+        <!-- Subtle right-half shadow on rucksack body -->
+        <path
+            android:fillColor="#3E5C39"
+            android:pathData="M54,25.5 C69.5,25.5 75,29 75,35 L75,75 C75,79.2 71.8,82 67.5,82 L54,82 Z" />
+
+        <!-- Top rucksack lid / rolled flap -->
+        <path
+            android:fillColor="#5B8254"
+            android:pathData="M32,35.5 C32,28.5 38,25 54,25 C70,25 76,28.5 76,35.5 L76,40.5 C76,41.8 74.8,42.8 73.5,42.8 L34.5,42.8 C33.2,42.8 32,41.8 32,40.5 Z" />
+        <!-- Top lid right shading -->
+        <path
+            android:fillColor="#4E7247"
+            android:pathData="M54,25 C70,25 76,28.5 76,35.5 L76,40.5 C76,41.8 74.8,42.8 73.5,42.8 L54,42.8 Z" />
+
+        <!-- Twin top-lid compression straps & brass buckles (cleanly above fox ears) -->
+        <path
+            android:fillColor="#283A25"
+            android:pathData="M43,25.7 L46.5,25.7 L46.5,42.8 L43,42.8 Z" />
+        <path
+            android:fillColor="#283A25"
+            android:pathData="M61.5,25.7 L65,25.7 L65,42.8 L61.5,42.8 Z" />
+        <path
+            android:fillColor="#E5A93B"
+            android:pathData="M42.2,31.2 L47.3,31.2 L47.3,34.8 L42.2,34.8 Z" />
+        <path
+            android:fillColor="#E5A93B"
+            android:pathData="M60.7,31.2 L65.8,31.2 L65.8,34.8 L60.7,34.8 Z" />
+
+        <!-- ==================== FOX SHOULDERS & RUCK HARNESS (CLIPPED TO PACK BASE) ==================== -->
+        <group>
+            <clip-path
+                android:pathData="M33,60 L75,60 L75,75 C75,79.2 71.8,82 67.5,82 L40.5,82 C36.2,82 33,79.2 33,75 Z" />
+
+            <!-- Fox chest / shoulders silhouette -->
+            <path
+                android:fillColor="#E86400"
+                android:pathData="M34.5,82.5 C35,70 42,62 54,62 C66,62 73,70 73.5,82.5 Z" />
+            <!-- Right-side shoulder shade -->
+            <path
+                android:fillColor="#D45700"
+                android:pathData="M54,62 C66,62 73,70 73.5,82.5 L54,82.5 Z" />
+            <!-- Cream chest fur ruff -->
+            <path
+                android:fillColor="#FFF5E6"
+                android:pathData="M44.5,64 L54,80.5 L63.5,64 Z" />
+
+            <!-- Left & right tactical rucksack shoulder straps wrapping over shoulders -->
+            <path
+                android:fillColor="#2B3E28"
+                android:pathData="M37.5,63.2 L43.5,63.2 L45.2,82.5 L38.2,82.5 Z" />
+            <path
+                android:fillColor="#243521"
+                android:pathData="M64.5,63.2 L70.5,63.2 L69.8,82.5 L62.8,82.5 Z" />
+
+            <!-- Subtle highlight stitch on straps -->
+            <path
+                android:fillColor="#486743"
+                android:pathData="M39.8,63.8 L41.2,63.8 L42.4,82.5 L41,82.5 Z" />
+            <path
+                android:fillColor="#405C3B"
+                android:pathData="M66.8,63.8 L68.2,63.8 L67,82.5 L65.6,82.5 Z" />
+
+            <!-- Sternum cross-strap & amber tactical buckle -->
+            <path
+                android:fillColor="#1E2C1C"
+                android:pathData="M39.2,71.2 L68.8,71.2 L68.8,74.8 L39.2,74.8 Z" />
+            <path
+                android:fillColor="#F5A623"
+                android:pathData="M50.5,69.8 L57.5,69.8 C58.3,69.8 59,70.5 59,71.3 L59,74.7 C59,75.5 58.3,76.2 57.5,76.2 L50.5,76.2 C49.7,76.2 49,75.5 49,74.7 L49,71.3 C49,70.5 49.7,69.8 50.5,69.8 Z" />
+            <path
+                android:fillColor="#1A2229"
+                android:pathData="M52.8,71.4 L55.2,71.4 L55.2,74.6 L52.8,74.6 Z" />
+        </group>
+
+        <!-- ==================== FOX HEAD (HERO) ==================== -->
+        <!-- Left ear -->
+        <path
+            android:fillColor="#FF7E00"
+            android:pathData="M36,50.5 L33.5,32 L48.5,41.5 Z" />
+        <!-- Left ear dark charcoal tip -->
+        <path
+            android:fillColor="#1A2026"
+            android:pathData="M33.5,32 L34.6,40 L42.2,37.5 Z" />
+        <!-- Left inner ear cream -->
+        <path
+            android:fillColor="#FFE7CC"
+            android:pathData="M38.2,48 L37.2,38.3 L45.2,43 Z" />
+
+        <!-- Right ear -->
+        <path
+            android:fillColor="#EA6A00"
+            android:pathData="M72,50.5 L74.5,32 L59.5,41.5 Z" />
+        <!-- Right ear dark charcoal tip -->
+        <path
+            android:fillColor="#151A20"
+            android:pathData="M74.5,32 L73.4,40 L65.8,37.5 Z" />
+        <!-- Right inner ear cream -->
+        <path
+            android:fillColor="#F5DAB8"
+            android:pathData="M69.8,48 L70.8,38.3 L62.8,43 Z" />
+
+        <!-- Main fox head polygon -->
+        <path
+            android:fillColor="#FF8400"
+            android:pathData="M33,51.5 L40.5,41 L54,38.7 L67.5,41 L75,51.5 L66.5,62.5 L54,69 L41.5,62.5 Z" />
+
+        <!-- Right-half geometric facet shading -->
+        <path
+            android:fillColor="#EC6E00"
+            android:pathData="M54,38.7 L67.5,41 L75,51.5 L66.5,62.5 L54,69 Z" />
+
+        <!-- Iconic bright cream fox cheek tufts -->
+        <path
+            android:fillColor="#FFF8EE"
+            android:pathData="M33,51.5 L43.5,54.5 L54,69 L41.5,62.5 Z" />
+        <path
+            android:fillColor="#F4E6D3"
+            android:pathData="M75,51.5 L64.5,54.5 L54,69 L66.5,62.5 Z" />
+
+        <!-- Sculpted diamond forehead/snout bridge facet -->
+        <path
+            android:fillColor="#FFA43B"
+            android:pathData="M54,41.2 L57.2,46.8 L55.8,60.8 L52.2,60.8 L50.8,46.8 Z" />
+        <!-- Subtle right-half facet on snout bridge -->
+        <path
+            android:fillColor="#F28C1D"
+            android:pathData="M54,41.2 L57.2,46.8 L55.8,60.8 L54,60.8 Z" />
+
+        <!-- Alert angled fox eyes -->
+        <path
+            android:fillColor="#14191F"
+            android:pathData="M41.5,49.7 L49.2,52.5 L47.6,54.9 L42.2,52.5 Z" />
+        <path
+            android:fillColor="#14191F"
+            android:pathData="M66.5,49.7 L58.8,52.5 L60.4,54.9 L65.8,52.5 Z" />
+
+        <!-- Eye catchlights -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M44.2,51.5m-1,0a1,1 0,1 1,2 0a1,1 0,1 1,-2 0" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M63.8,51.5m-1,0a1,1 0,1 1,2 0a1,1 0,1 1,-2 0" />
+
+        <!-- Fox dark geometric nose -->
+        <path
+            android:fillColor="#14191F"
+            android:pathData="M49.8,61.7 L58.2,61.7 L54,66.7 Z" />
+        <!-- Subtle nose highlight -->
+        <path
+            android:fillColor="#4A5560"
+            android:pathData="M51.8,62.5 L56.2,62.5 L54,63.7 Z" />
+    </group>
+</vector>

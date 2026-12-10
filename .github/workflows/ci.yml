@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  android-tests:
+    name: Android & Wear OS Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run unit tests (:core, :app, :wear)
+        run: ./gradlew :core:test :app:testDebugUnitTest :wear:testDebugUnitTest --stacktrace
+
+      - name: Assemble debug APKs
+        run: ./gradlew :app:assembleDebug :wear:assembleDebug
+
+  # Uncomment once the ios/ Xcode workspace is added:
+  # ios-tests:
+  #   name: iOS & watchOS Tests
+  #   runs-on: macos-15
+  #   steps:
+  #     - uses: actions/checkout@v4
+  #     - name: Run Xcode unit tests
+  #       run: xcodebuild test -project ios/DerFuchsGevaltmarsch.xcodeproj -scheme DerFuchsGevaltmarsch -destination 'platform=iOS Simulator,name=iPhone 16'

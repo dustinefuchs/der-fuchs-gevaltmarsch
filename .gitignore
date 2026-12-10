@@ -1,0 +1,64 @@
+# -----------------------------------------------------------------------------
+# Android / Gradle / Kotlin / Android Studio
+# -----------------------------------------------------------------------------
+*.iml
+.gradle/
+.kotlin/
+**/build/
+local.properties
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.ap_
+*.aab
+*.dex
+*.class
+*.jks
+*.keystore
+keystore.properties
+
+# Android Studio / IntelliJ user-local state
+.idea/caches/
+.idea/libraries/
+.idea/modules.xml
+.idea/workspace.xml
+.idea/navEditor.xml
+.idea/assetWizardSettings.xml
+.idea/deploymentTargetSelector.xml
+.idea/deviceManager.xml
+.idea/shelf/
+.idea/tasks.xml
+.idea/usage.statistics.xml
+
+# -----------------------------------------------------------------------------
+# Xcode / Swift / iOS / watchOS (upcoming ios/ target)
+# -----------------------------------------------------------------------------
+DerivedData/
+**/DerivedData/
+xcuserdata/
+**/xcuserdata/
+*.xcuserstate
+*.xcscmblueprint
+*.xccheckout
+*.moved-aside
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
+*.p12
+*.mobileprovision
+*.xcconfig.local
+.build/
+.swiftpm/xcode/package.xcworkspace/xcuserdata/
+Pods/
+Carthage/Build/
+
+# -----------------------------------------------------------------------------
+# macOS / OS & Editor Temp Files
+# -----------------------------------------------------------------------------
+.DS_Store
+._*
+*.swp
+*.swo
+*~

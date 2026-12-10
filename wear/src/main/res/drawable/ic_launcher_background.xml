@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Deep tactical night-slate radial gradient -->
+    <path android:pathData="M0,0h108v108h-108z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="54"
+                android:centerY="46"
+                android:gradientRadius="72"
+                android:type="radial">
+                <item
+                    android:color="#1F303B"
+                    android:offset="0.0" />
+                <item
+                    android:color="#121D24"
+                    android:offset="0.65" />
+                <item
+                    android:color="#0A1116"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Subtle topographic rings -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,54m-42,0a42,42 0,1 1,84 0a42,42 0,1 1,-84 0"
+        android:strokeWidth="0.7"
+        android:strokeColor="#223642" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,54m-31,0a31,31 0,1 1,62 0a31,31 0,1 1,-62 0"
+        android:strokeWidth="0.6"
+        android:strokeColor="#223642" />
+
+    <!-- Subtle mountain horizon silhouette in lower third -->
+    <path
+        android:fillColor="#16252E"
+        android:pathData="M0,78 L18,62 L32,72 L52,56 L70,70 L86,58 L108,76 L108,108 L0,108 Z" />
+    <path
+        android:fillColor="#101B22"
+        android:pathData="M0,84 L24,72 L44,82 L64,70 L84,80 L108,72 L108,108 L0,108 Z" />
+</vector>

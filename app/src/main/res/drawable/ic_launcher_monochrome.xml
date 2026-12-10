@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:scaleX="0.90"
+        android:scaleY="0.90"
+        android:translateY="0.5">
+
+        <!-- Top rucksack carry handle loop -->
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M48.5,26 C48.5,21.2 59.5,21.2 59.5,26"
+            android:strokeWidth="2.4"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineCap="round" />
+
+        <!-- Rucksack top lid dome segmented by twin vertical strap channels -->
+        <!-- Center top lid panel -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M47.5,26 C49.5,25.7 51.7,25.5 54,25.5 C56.3,25.5 58.5,25.7 60.5,26 L60.5,36 C58.3,35.6 56.2,35.4 54,35.4 C51.8,35.4 49.7,35.6 47.5,36 Z" />
+        <!-- Left top lid dome panel -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M43,26.8 L43,36.8 L35.8,32.5 C36.8,29.3 39.2,27.5 43,26.8 Z" />
+        <!-- Right top lid dome panel -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M65,26.8 C68.8,27.5 71.2,29.3 72.2,32.5 L65,36.8 Z" />
+
+        <!-- Left tactical side pouch (upper & lower sections separated by strap cutout) -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M28,49 L32.5,49 L32.5,59.5 L25,59.5 L25,52 C25,50.3 26.3,49 28,49 Z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M25,62.5 L32.5,62.5 L32.5,71.5 L28,71.5 C26.3,71.5 25,70.2 25,68.5 Z" />
+
+        <!-- Right tactical side pouch (upper & lower sections separated by strap cutout) -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M75.5,49 L80,49 C81.7,49 83,50.3 83,52 L83,59.5 L75.5,59.5 Z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M75.5,62.5 L83,62.5 L83,68.5 C83,70.2 81.7,71.5 80,71.5 L75.5,71.5 Z" />
+
+        <!-- Fox ears & head silhouette with negative-space eyes & nose -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:fillType="evenOdd"
+            android:pathData="M36,50.5 L33.5,32 L48.5,41 L54,38.7 L59.5,41 L74.5,32 L72,50.5 L75,51.5 L66.5,62.5 L54,69 L41.5,62.5 L33,51.5 Z M41.5,49.7 L49.2,52.5 L47.6,54.9 L42.2,52.5 Z M66.5,49.7 L58.8,52.5 L60.4,54.9 L65.8,52.5 Z M49.8,61.7 L58.2,61.7 L54,66.7 Z" />
+
+        <!-- Shoulders & chest cleanly segmented around rucksack straps and sternum buckle -->
+        <!-- Left shoulder segment (outside left strap) -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M38.2,68.2 L38.2,80.8 C36.2,79.8 35,77.8 35,75.5 C35.2,72.5 36.4,70 38.2,68.2 Z" />
+
+        <!-- Right shoulder segment (outside right strap) -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M69.8,68.2 C71.6,70 72.8,72.5 73,75.5 C73,77.8 71.8,79.8 69.8,80.8 Z" />
+
+        <!-- Center torso between shoulder straps, with clean negative-space buckle cutout -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:fillType="evenOdd"
+            android:pathData="M43.8,65.2 L54,71 L64.2,65.2 L64.2,81.8 L43.8,81.8 Z M49.2,71.2 L58.8,71.2 L58.8,76.4 L49.2,76.4 Z" />
+
+        <!-- Inner buckle pin dot -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M52.8,72.6 L55.2,72.6 L55.2,75 L52.8,75 Z" />
+    </group>
+</vector>
