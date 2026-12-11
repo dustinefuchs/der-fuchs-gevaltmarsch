@@ -16,9 +16,11 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -42,11 +44,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableFloatStateOf
@@ -57,6 +63,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -88,6 +95,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -99,6 +107,8 @@ fun PhoneRecordRuckScreen(
     backgroundTrackingStatus: BackgroundTrackingStatus = BackgroundTrackingStatus(),
     isPowerSaveModeOn: () -> Boolean = { backgroundTrackingStatus.isPowerSaveMode },
     isPocketLockActive: Boolean = false,
+    pocketLockBrightness: Float = 0.95f,
+    onPocketLockBrightnessChange: (Float) -> Unit = {},
     onTogglePocketLock: (Boolean) -> Unit = {},
     onOpenPowerSaverSettings: () -> Unit = {},
     onRequestUnrestrictedBattery: () -> Unit = {},
@@ -135,6 +145,19 @@ fun PhoneRecordRuckScreen(
     }
     var showStopConfirmDialog by remember { mutableStateOf(false) }
     var showPowerSaverStartDialog by remember { mutableStateOf(false) }
+    var isFullScreenMap by remember { mutableStateOf(false) }
+    var followRucker by remember { mutableStateOf(true) }
+    var useTrueNorth by remember { mutableStateOf(true) }
+    var savedLiveMapCamera by remember { mutableStateOf<MapCameraSnapshot?>(null) }
+
+    LaunchedEffect(isActiveSession, isPocketLockActive) {
+        if (!isActiveSession || isPocketLockActive) {
+            isFullScreenMap = false
+        }
+        if (!isActiveSession) {
+            savedLiveMapCamera = null
+        }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
@@ -220,6 +243,13 @@ fun PhoneRecordRuckScreen(
                     liveMetrics = liveMetrics,
                     units = units,
                     mapType = profileState.mapType,
+                    followRucker = followRucker,
+                    onFollowRuckerChange = { followRucker = it },
+                    useTrueNorth = useTrueNorth,
+                    savedMapCamera = savedLiveMapCamera,
+                    onSavedMapCameraChange = { savedLiveMapCamera = it },
+                    hideEmbeddedMap = isFullScreenMap,
+                    onEnterFullScreenMap = { isFullScreenMap = true },
                     onMapTypeChange = onMapTypeChange,
                     onEnterPocketLock = { onTogglePocketLock(true) },
                     onOpenPowerSaverSettings = onOpenPowerSaverSettings,
@@ -234,10 +264,30 @@ fun PhoneRecordRuckScreen(
         val showPocketLock = isPocketLockActive &&
             (trackingState == PhoneTrackingState.TRACKING ||
                 (trackingState == PhoneTrackingState.PAUSED && liveMetrics.isAutoPaused))
+
+        if (isFullScreenMap && isActiveSession && !showPocketLock) {
+            LiveFullScreenMapOverlay(
+                trackingState = trackingState,
+                liveMetrics = liveMetrics,
+                units = units,
+                mapType = profileState.mapType,
+                followRucker = followRucker,
+                onFollowRuckerChange = { followRucker = it },
+                useTrueNorth = useTrueNorth,
+                onUseTrueNorthChange = { useTrueNorth = it },
+                savedMapCamera = savedLiveMapCamera,
+                onSavedMapCameraChange = { savedLiveMapCamera = it },
+                onMapTypeChange = onMapTypeChange,
+                onExit = { isFullScreenMap = false },
+            )
+        }
+
         if (showPocketLock) {
             PocketLockOverlay(
                 liveMetrics = liveMetrics,
                 units = units,
+                brightness = pocketLockBrightness,
+                onBrightnessChange = onPocketLockBrightnessChange,
                 onUnlock = { onTogglePocketLock(false) },
             )
         }
@@ -332,12 +382,14 @@ private fun PhoneSetupContent(
     val weightStepKg = if (units.weightUnit == WeightUnit.POUNDS) 1.0 / UnitFormatter.LBS_PER_KG else 1.0
     val weightStepLabel = if (units.weightUnit == WeightUnit.POUNDS) "1 lb" else "1 kg"
 
-    Column(
-        modifier = modifier
-            .verticalScroll(scrollState)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
+    Box(modifier = modifier) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(scrollState)
+                .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 112.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
         // Pack Weight Card
         Card(
             modifier = Modifier.fillMaxWidth(),
@@ -522,21 +574,38 @@ private fun PhoneSetupContent(
             onRequestBackgroundLocation = onRequestBackgroundLocation,
             onOpenPowerSaverSettings = onOpenPowerSaverSettings,
         )
+        }
 
-        Spacer(modifier = Modifier.height(4.dp))
-
-        Button(
-            onClick = onStartRuck,
+        // Floating Start Phone Ruck button pinned cleanly at the bottom
+        Box(
             modifier = Modifier
+                .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .height(56.dp),
-            shape = RoundedCornerShape(14.dp),
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            MaterialTheme.colorScheme.background.copy(alpha = 0.92f),
+                            MaterialTheme.colorScheme.background,
+                        ),
+                    ),
+                )
+                .padding(horizontal = 16.dp, vertical = 14.dp),
         ) {
-            Text(
-                text = "▶  Start Phone Ruck",
-                fontSize = 17.sp,
-                fontWeight = FontWeight.Bold,
-            )
+            Button(
+                onClick = onStartRuck,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp),
+                shape = RoundedCornerShape(14.dp),
+                elevation = ButtonDefaults.buttonElevation(defaultElevation = 6.dp),
+            ) {
+                Text(
+                    text = "▶  Start Phone Ruck",
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
         }
     }
 }
@@ -897,6 +966,13 @@ private fun PhoneActiveTrackingContent(
     liveMetrics: PhoneLiveMetrics,
     units: UnitPreferences,
     mapType: MapTypePreference,
+    followRucker: Boolean,
+    onFollowRuckerChange: (Boolean) -> Unit,
+    useTrueNorth: Boolean,
+    savedMapCamera: MapCameraSnapshot?,
+    onSavedMapCameraChange: (MapCameraSnapshot) -> Unit,
+    hideEmbeddedMap: Boolean,
+    onEnterFullScreenMap: () -> Unit,
     onMapTypeChange: (MapTypePreference) -> Unit,
     onEnterPocketLock: () -> Unit,
     onOpenPowerSaverSettings: () -> Unit,
@@ -912,16 +988,35 @@ private fun PhoneActiveTrackingContent(
         GpsLocationFilter.filterValidSamples(liveMetrics.samples)
     }
     var isMapGestureActive by remember { mutableStateOf(false) }
-    var followRucker by remember { mutableStateOf(true) }
+    val bottomDockClearance = if (trackingState == PhoneTrackingState.TRACKING) 172.dp else 112.dp
+    val embeddedCompassHeading = if (!hideEmbeddedMap && !isInspection) {
+        rememberPhoneCompassHeading(
+            samples = validGpsSamples,
+            altitudeMeters = liveMetrics.elevationMeters,
+            useTrueNorth = useTrueNorth,
+        )
+    } else {
+        null
+    }
 
-    Column(
-        modifier = modifier
-            .verticalScroll(scrollState, enabled = !isMapGestureActive)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        // Live Map Card (Satellite / Topographic) with 2-finger navigation & Follow toggle
-        if (!isInspection && validGpsSamples.isNotEmpty()) {
+    Box(modifier = modifier) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(scrollState, enabled = !isMapGestureActive)
+                .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomDockClearance),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+        // Live Map Card (Satellite / Topographic) with heading-up rotation when locked, double-tap lock & full-screen toggle
+        if (hideEmbeddedMap) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(230.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xFF1A2421)),
+            )
+        } else if (!isInspection && validGpsSamples.isNotEmpty()) {
             SatelliteMapView(
                 samples = validGpsSamples,
                 selectedSampleIndex = validGpsSamples.lastIndex,
@@ -931,8 +1026,14 @@ private fun PhoneActiveTrackingContent(
                 isLiveMode = true,
                 showFollowToggle = true,
                 followRucker = followRucker,
-                onFollowRuckerChange = { followRucker = it },
+                onFollowRuckerChange = onFollowRuckerChange,
+                targetMapBearingDegrees = embeddedCompassHeading
+                    ?.takeIf { it.hasLiveReading }
+                    ?.trueAzimuthDegrees,
+                initialCameraSnapshot = savedMapCamera,
+                onCameraSnapshotChange = onSavedMapCameraChange,
                 onMapGestureActiveChange = { isMapGestureActive = it },
+                onToggleFullScreen = onEnterFullScreenMap,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(230.dp),
@@ -997,13 +1098,13 @@ private fun PhoneActiveTrackingContent(
             )
         }
 
-        // Auto-Paused status banner (triggered only by >45s lost location or stopped speed)
+        // Auto-Paused status banner
         if (trackingState == PhoneTrackingState.PAUSED && liveMetrics.isAutoPaused) {
             val autoPauseAccent = if (isRedNv) MaterialTheme.colorScheme.primary else Color(0xFFF9A825)
             val reasonLabel = if (liveMetrics.autoPauseReason == AutoPauseReason.NO_LOCATION_DATA) {
                 "location signal stopped for >45s"
             } else {
-                "speed below moving threshold for >45s"
+                "30s avg speed below 0.35 m/s"
             }
             Card(
                 modifier = Modifier
@@ -1324,64 +1425,97 @@ private fun PhoneActiveTrackingContent(
             }
         }
 
-        // Pause / Resume & Stop Controls
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            if (trackingState == PhoneTrackingState.TRACKING) {
-                FilledTonalButton(
-                    onClick = onPauseRuck,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(52.dp),
-                    shape = RoundedCornerShape(12.dp),
-                ) {
-                    Text("⏸ Pause", fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                }
-            } else {
-                Button(
-                    onClick = onResumeRuck,
-                    enabled = trackingState == PhoneTrackingState.PAUSED,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(52.dp),
-                    shape = RoundedCornerShape(12.dp),
-                ) {
-                    Text("▶ Resume", fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-
-            Button(
-                onClick = onRequestStop,
-                enabled = trackingState != PhoneTrackingState.FINISHED,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.error,
-                    contentColor = MaterialTheme.colorScheme.onError,
-                ),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(52.dp),
-                shape = RoundedCornerShape(12.dp),
-            ) {
-                Text("■ Stop & Save", fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            }
         }
 
-        // Pure-black OLED Pocket Lock button — keeps Android interactive so Power Saver cannot kill GNSS
-        if (trackingState == PhoneTrackingState.TRACKING) {
-            OutlinedButton(
-                onClick = onEnterPocketLock,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp),
-                shape = RoundedCornerShape(12.dp),
-            ) {
-                Text(
-                    text = "🔒 Pocket Lock (Black Screen • Keeps GPS Alive)",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
+        // Floating Pause / Resume, Stop & Save, and Pocket Lock controls pinned at the bottom
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            MaterialTheme.colorScheme.background.copy(alpha = 0.94f),
+                            MaterialTheme.colorScheme.background,
+                        ),
+                    ),
                 )
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                tonalElevation = 6.dp,
+                shadowElevation = 8.dp,
+            ) {
+                Column(
+                    modifier = Modifier.padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        if (trackingState == PhoneTrackingState.TRACKING) {
+                            FilledTonalButton(
+                                onClick = onPauseRuck,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(52.dp),
+                                shape = RoundedCornerShape(12.dp),
+                            ) {
+                                Text("⏸ Pause", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                            }
+                        } else {
+                            Button(
+                                onClick = onResumeRuck,
+                                enabled = trackingState == PhoneTrackingState.PAUSED,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(52.dp),
+                                shape = RoundedCornerShape(12.dp),
+                            ) {
+                                Text("▶ Resume", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+
+                        Button(
+                            onClick = onRequestStop,
+                            enabled = trackingState != PhoneTrackingState.FINISHED,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.error,
+                                contentColor = MaterialTheme.colorScheme.onError,
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(52.dp),
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            Text("■ Stop & Save", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    // Pure-black OLED Pocket Lock button — keeps Android interactive so Power Saver cannot kill GNSS
+                    if (trackingState == PhoneTrackingState.TRACKING) {
+                        OutlinedButton(
+                            onClick = onEnterPocketLock,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(46.dp),
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            Text(
+                                text = "🔒 Pocket Lock (Black Screen • Keeps GPS Alive)",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -1391,17 +1525,24 @@ private fun PhoneActiveTrackingContent(
 private fun PocketLockOverlay(
     liveMetrics: PhoneLiveMetrics,
     units: UnitPreferences,
+    brightness: Float,
+    onBrightnessChange: (Float) -> Unit,
     onUnlock: () -> Unit,
 ) {
     val isRedNv = LocalNightMode.current == NightModePreference.RED_NIGHT_VISION
-    val mutedPrimary = if (isRedNv) Color(0xFF992222) else Color(0xFF7A7A7A)
-    val mutedSecondary = if (isRedNv) Color(0xFF661616) else Color(0xFF4A4A4A)
-    val barFill = if (isRedNv) Color(0xFF8E1B1B) else Color(0xFF3E6B48)
+    val mutedPrimary = if (isRedNv) Color(0xFFCC3333) else Color(0xFFC4C4C4)
+    val mutedSecondary = if (isRedNv) Color(0xFF882222) else Color(0xFF7A7A7A)
+    val barFill = if (isRedNv) Color(0xFF9E1F1F) else Color(0xFF2E7D32)
+    val sliderAccent = if (isRedNv) Color(0xFFCC3333) else Color(0xFF00E676)
 
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     var unlockProgress by remember { mutableFloatStateOf(0f) }
-    var isHolding by remember { mutableStateOf(false) }
+    var isHoldingUnlock by remember { mutableStateOf(false) }
+
+    var isBrightnessLocked by remember { mutableStateOf(true) }
+    var brightnessLockProgress by remember { mutableFloatStateOf(0f) }
+    var isHoldingBrightnessLock by remember { mutableStateOf(false) }
 
     // Block accidental hardware/gesture Back events while phone is in pocket
     BackHandler(enabled = true) {}
@@ -1415,21 +1556,24 @@ private fun PocketLockOverlay(
                 indication = null,
             ) { /* Swallow all stray pocket touches */ }
             .safeDrawingPadding()
-            .padding(horizontal = 24.dp, vertical = 24.dp),
+            .padding(horizontal = 24.dp, vertical = 20.dp),
     ) {
         Text(
-            text = "POCKET LOCK • GPS ACTIVE",
-            fontSize = 12.sp,
+            text = "POCKET LOCK • GPS ACTIVE • MANUAL BRIGHTNESS",
+            fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
-            letterSpacing = 1.5.sp,
+            letterSpacing = 1.2.sp,
             color = mutedSecondary,
+            textAlign = TextAlign.Center,
             modifier = Modifier.align(Alignment.TopCenter),
         )
 
         Column(
-            modifier = Modifier.align(Alignment.Center),
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(bottom = 96.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
                 text = formatLiveClock(liveMetrics.durationSeconds),
@@ -1455,69 +1599,191 @@ private fun PocketLockOverlay(
                 fontWeight = FontWeight.Medium,
                 color = mutedSecondary,
             )
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Do not press the Power button — slip phone into pocket as-is.\nPure-black OLED keeps GPS alive (on Samsung, disable Display > Accidental touch protection if it still sleeps).",
+                text = "Ambient auto-brightness is disabled in Pocket Lock so the screen stays readable moving from pocket to sunlight. Slip phone into pocket without pressing Power.",
                 fontSize = 11.sp,
-                color = mutedSecondary.copy(alpha = 0.75f),
+                color = mutedSecondary.copy(alpha = 0.85f),
                 textAlign = TextAlign.Center,
             )
         }
 
-        // Hold 1.5s to Unlock anti-pocket-touch control
-        Box(
+        Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .height(62.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(Color(0xFF101010))
-                .border(1.dp, mutedSecondary, RoundedCornerShape(16.dp))
-                .pointerInput(Unit) {
-                    detectTapGestures(
-                        onPress = {
-                            isHolding = true
-                            unlockProgress = 0f
-                            var unlocked = false
-                            val holdJob: Job = scope.launch {
-                                val durationMs = 1500L
-                                val stepMs = 30L
-                                var elapsed = 0L
-                                while (elapsed < durationMs) {
-                                    delay(stepMs)
-                                    elapsed += stepMs
-                                    unlockProgress = (elapsed.toFloat() / durationMs).coerceIn(0f, 1f)
-                                }
-                                unlocked = true
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onUnlock()
-                            }
-                            tryAwaitRelease()
-                            if (!unlocked) {
-                                holdJob.cancel()
-                                isHolding = false
-                                unlockProgress = 0f
-                            }
-                        },
-                    )
-                },
-            contentAlignment = Alignment.Center,
+                .fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (unlockProgress > 0f) {
+            // Manual Screen Brightness Control with its own 1.5s hold lock/unlock guard
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFF0E0E0E))
+                    .border(
+                        width = 1.dp,
+                        color = if (isBrightnessLocked) mutedSecondary.copy(alpha = 0.6f) else sliderAccent.copy(alpha = 0.7f),
+                        shape = RoundedCornerShape(14.dp),
+                    )
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "☀ BRIGHTNESS • ${(brightness * 100f).roundToInt()}%",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = mutedPrimary,
+                    )
+                    Text(
+                        text = if (isBrightnessLocked) "🔒 LOCKED" else "🔓 ADJUSTABLE",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isBrightnessLocked) mutedSecondary else sliderAccent,
+                    )
+                }
+
+                Slider(
+                    value = brightness,
+                    onValueChange = { next ->
+                        if (!isBrightnessLocked) {
+                            onBrightnessChange(next)
+                        }
+                    },
+                    valueRange = 0.05f..1.0f,
+                    enabled = !isBrightnessLocked,
+                    colors = SliderDefaults.colors(
+                        thumbColor = sliderAccent,
+                        activeTrackColor = sliderAccent,
+                        inactiveTrackColor = mutedSecondary.copy(alpha = 0.35f),
+                        disabledThumbColor = mutedSecondary,
+                        disabledActiveTrackColor = mutedSecondary.copy(alpha = 0.65f),
+                        disabledInactiveTrackColor = mutedSecondary.copy(alpha = 0.25f),
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                // Independent 1.5s hold button to unlock or re-lock the brightness slider
                 Box(
                     modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .fillMaxHeight()
-                        .fillMaxWidth(unlockProgress)
-                        .background(barFill),
+                        .fillMaxWidth()
+                        .height(42.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF171717))
+                        .border(1.dp, mutedSecondary.copy(alpha = 0.75f), RoundedCornerShape(10.dp))
+                        .pointerInput(isBrightnessLocked) {
+                            detectTapGestures(
+                                onPress = {
+                                    isHoldingBrightnessLock = true
+                                    brightnessLockProgress = 0f
+                                    var completed = false
+                                    val holdJob: Job = scope.launch {
+                                        val durationMs = 1500L
+                                        val stepMs = 30L
+                                        var elapsed = 0L
+                                        while (elapsed < durationMs) {
+                                            delay(stepMs)
+                                            elapsed += stepMs
+                                            brightnessLockProgress = (elapsed.toFloat() / durationMs).coerceIn(0f, 1f)
+                                        }
+                                        completed = true
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        isBrightnessLocked = !isBrightnessLocked
+                                        isHoldingBrightnessLock = false
+                                        brightnessLockProgress = 0f
+                                    }
+                                    tryAwaitRelease()
+                                    if (!completed) {
+                                        holdJob.cancel()
+                                        isHoldingBrightnessLock = false
+                                        brightnessLockProgress = 0f
+                                    }
+                                },
+                            )
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (brightnessLockProgress > 0f) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .fillMaxHeight()
+                                .fillMaxWidth(brightnessLockProgress)
+                                .background(barFill.copy(alpha = 0.85f)),
+                        )
+                    }
+                    Text(
+                        text = when {
+                            isHoldingBrightnessLock && isBrightnessLocked -> "Keep Holding to Unlock Brightness..."
+                            isHoldingBrightnessLock && !isBrightnessLocked -> "Keep Holding to Lock Brightness..."
+                            isBrightnessLocked -> "🔒 Hold 1.5s to Unlock Brightness Slider"
+                            else -> "🔓 Hold 1.5s to Lock Brightness Slider"
+                        },
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isHoldingBrightnessLock) Color.White else mutedPrimary,
+                    )
+                }
+            }
+
+            // Hold 1.5s to Unlock Pocket Lock anti-pocket-touch control
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(62.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0xFF141414))
+                    .border(1.5.dp, mutedPrimary.copy(alpha = 0.75f), RoundedCornerShape(16.dp))
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onPress = {
+                                isHoldingUnlock = true
+                                unlockProgress = 0f
+                                var unlocked = false
+                                val holdJob: Job = scope.launch {
+                                    val durationMs = 1500L
+                                    val stepMs = 30L
+                                    var elapsed = 0L
+                                    while (elapsed < durationMs) {
+                                        delay(stepMs)
+                                        elapsed += stepMs
+                                        unlockProgress = (elapsed.toFloat() / durationMs).coerceIn(0f, 1f)
+                                    }
+                                    unlocked = true
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onUnlock()
+                                }
+                                tryAwaitRelease()
+                                if (!unlocked) {
+                                    holdJob.cancel()
+                                    isHoldingUnlock = false
+                                    unlockProgress = 0f
+                                }
+                            },
+                        )
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                if (unlockProgress > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .fillMaxHeight()
+                            .fillMaxWidth(unlockProgress)
+                            .background(barFill),
+                    )
+                }
+                Text(
+                    text = if (isHoldingUnlock) "Keep Holding to Unlock..." else "Hold 1.5s to Unlock Pocket Lock",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isHoldingUnlock) Color.White else mutedPrimary,
                 )
             }
-            Text(
-                text = if (isHolding) "Keep Holding to Unlock..." else "Hold 1.5s to Unlock",
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = if (isHolding) Color(0xFFB0B0B0) else mutedPrimary,
-            )
         }
     }
 }
@@ -1549,12 +1815,17 @@ private fun PhoneGpsWarmupContent(
         else -> Color(0xFFD32F2F)
     }
 
-    Column(
-        modifier = modifier
-            .padding(24.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
+    val warmupScrollState = rememberScrollState()
+
+    Box(modifier = modifier) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(warmupScrollState)
+                .padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 156.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
         Box(
             modifier = Modifier
                 .size(210.dp)
@@ -1647,29 +1918,49 @@ private fun PhoneGpsWarmupContent(
                 )
             }
         }
-
-        Spacer(modifier = Modifier.height(24.dp))
-
-        Button(
-            onClick = onForceStartRuck,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp),
-            shape = RoundedCornerShape(12.dp),
-        ) {
-            Text("▶  Start Now Anyway", fontSize = 15.sp, fontWeight = FontWeight.Bold)
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
-
-        OutlinedButton(
-            onClick = onCancelWarmup,
+        // Floating Start Now Anyway & Cancel controls pinned at the bottom
+        Box(
             modifier = Modifier
+                .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .height(48.dp),
-            shape = RoundedCornerShape(12.dp),
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            MaterialTheme.colorScheme.background.copy(alpha = 0.94f),
+                            MaterialTheme.colorScheme.background,
+                        ),
+                    ),
+                )
+                .padding(horizontal = 20.dp, vertical = 14.dp),
         ) {
-            Text("Cancel", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(
+                    onClick = onForceStartRuck,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 6.dp),
+                ) {
+                    Text("▶  Start Now Anyway", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                }
+
+                OutlinedButton(
+                    onClick = onCancelWarmup,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Text("Cancel", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
         }
     }
 }
@@ -1744,6 +2035,169 @@ private fun LiveMapPlaceholderCard(
                         .padding(horizontal = 10.dp, vertical = 5.dp),
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun LiveFullScreenMapOverlay(
+    trackingState: PhoneTrackingState,
+    liveMetrics: PhoneLiveMetrics,
+    units: UnitPreferences,
+    mapType: MapTypePreference,
+    followRucker: Boolean,
+    onFollowRuckerChange: (Boolean) -> Unit,
+    useTrueNorth: Boolean,
+    onUseTrueNorthChange: (Boolean) -> Unit,
+    savedMapCamera: MapCameraSnapshot?,
+    onSavedMapCameraChange: (MapCameraSnapshot) -> Unit,
+    onMapTypeChange: (MapTypePreference) -> Unit,
+    onExit: () -> Unit,
+) {
+    val isRedNv = LocalNightMode.current == NightModePreference.RED_NIGHT_VISION
+    val validGpsSamples = remember(liveMetrics.samples) {
+        GpsLocationFilter.filterValidSamples(liveMetrics.samples)
+    }
+    val (minSpeedMps, maxSpeedMps) = remember(validGpsSamples) {
+        SpeedHeatmapPalette.computeSpeedBounds(validGpsSamples)
+    }
+    var metersPerPixel by remember { mutableDoubleStateOf(0.0) }
+    var mapTrueBearingDegrees by remember {
+        mutableFloatStateOf(
+            savedMapCamera?.takeIf { it.isValid() }?.bearingDegrees?.toFloat() ?: 0f,
+        )
+    }
+
+    val sensorHeading = rememberPhoneCompassHeading(
+        samples = validGpsSamples,
+        altitudeMeters = liveMetrics.elevationMeters,
+        useTrueNorth = useTrueNorth,
+    )
+    val displayedCompassHeading = PhoneCompassAndScaleMath.resolveCompassHeadingForMode(
+        followRucker = followRucker,
+        sensorHeading = sensorHeading,
+        mapTrueBearingDeg = mapTrueBearingDegrees,
+        useTrueNorth = useTrueNorth,
+    )
+
+    val hudBg = if (isRedNv) Color(0xEE140303) else Color(0xEA0D161D)
+    val hudBorder = if (isRedNv) Color(0x99CC3333) else Color(0x55FFFFFF)
+    val activeDriftStatus = if (trackingState == PhoneTrackingState.TRACKING) {
+        liveMetrics.paceDriftStatus
+    } else {
+        PaceDriftStatus.ON_TARGET
+    }
+
+    BackHandler(enabled = true) {
+        onExit()
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black),
+    ) {
+        SatelliteMapView(
+            samples = validGpsSamples,
+            selectedSampleIndex = (validGpsSamples.lastIndex).coerceAtLeast(0),
+            units = units,
+            mapType = mapType,
+            onMapTypeChange = onMapTypeChange,
+            isLiveMode = true,
+            showFollowToggle = true,
+            followRucker = followRucker,
+            onFollowRuckerChange = onFollowRuckerChange,
+            isFullScreen = true,
+            onToggleFullScreen = onExit,
+            showBottomOverlays = false,
+            hintBelowMapTypeToggle = if (followRucker) {
+                "2× tap unlock • Pinch zoom"
+            } else {
+                "2× tap lock • Pan, rotate & pinch"
+            },
+            targetMapBearingDegrees = sensorHeading.takeIf { it.hasLiveReading }?.trueAzimuthDegrees,
+            onCameraBearingChange = { mapTrueBearingDegrees = it },
+            onMetersPerPixelChange = { metersPerPixel = it },
+            initialCameraSnapshot = savedMapCamera,
+            onCameraSnapshotChange = onSavedMapCameraChange,
+            modifier = Modifier.fillMaxSize(),
+        )
+
+        // Top-center compact live status badge (Pace Drift / Paused / Lock & GNSS status)
+        val statusText: String
+        val statusBg: Color
+        val statusFg: Color
+        when {
+            activeDriftStatus == PaceDriftStatus.TOO_SLOW -> {
+                statusText = "⚠ TOO SLOW"
+                statusBg = Color(0xE6D32F2F)
+                statusFg = Color.White
+            }
+            activeDriftStatus == PaceDriftStatus.TOO_FAST -> {
+                statusText = "⚠ TOO FAST"
+                statusBg = Color(0xE6FBC02D)
+                statusFg = Color(0xFF1A1A1A)
+            }
+            trackingState == PhoneTrackingState.PAUSED && liveMetrics.isAutoPaused -> {
+                statusText = "⏸ AUTO-PAUSED"
+                statusBg = Color(0xE6F9A825)
+                statusFg = Color(0xFF1A1A1A)
+            }
+            trackingState == PhoneTrackingState.PAUSED -> {
+                statusText = "⏸ PAUSED"
+                statusBg = Color(0xE6546E7A)
+                statusFg = Color.White
+            }
+            else -> {
+                val acc = if (liveMetrics.gpsAccuracyMeters > 0f) " • ±${liveMetrics.gpsAccuracyMeters.toInt()}m" else ""
+                statusText = if (followRucker) "● LOCKED$acc" else "● UNLOCKED$acc"
+                statusBg = hudBg
+                statusFg = if (followRucker) Color(0xFF00E676) else Color(0xFFFF5252)
+            }
+        }
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 14.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(statusBg)
+                .border(1.dp, hudBorder, RoundedCornerShape(10.dp))
+                .padding(horizontal = 10.dp, vertical = 5.dp),
+        ) {
+            Text(
+                text = statusText,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = statusFg,
+            )
+        }
+
+        // Bottom Half-Compass Dome + Live Ruck Data + Far-Bottom Multifunctional Heatmap/Scale Bar
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .navigationBarsPadding(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            HalfCompassMetricsDome(
+                trackingState = trackingState,
+                liveMetrics = liveMetrics,
+                units = units,
+                headingState = displayedCompassHeading,
+                isCoordinatedWithCompass = followRucker,
+                useTrueNorth = useTrueNorth,
+                onUseTrueNorthChange = onUseTrueNorthChange,
+            )
+
+            MultifunctionalHeatmapScaleBar(
+                metersPerPixel = metersPerPixel,
+                minSpeedMps = minSpeedMps,
+                maxSpeedMps = maxSpeedMps,
+                hasSpeedBounds = validGpsSamples.size >= 2,
+                units = units,
+            )
         }
     }
 }

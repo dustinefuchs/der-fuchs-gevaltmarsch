@@ -792,6 +792,7 @@ fun ActiveTrackingPager(
     val palette = LocalWearColors.current
     val pagerState = rememberPagerState(initialPage = initialPage) { 2 }
     var isMapGestureActive by remember { mutableStateOf(false) }
+    var useTrueNorth by remember { mutableStateOf(true) }
 
     Box(modifier = Modifier.fillMaxSize()) {
         VerticalPager(
@@ -807,6 +808,7 @@ fun ActiveTrackingPager(
                     onPause = onPause,
                     onResume = onResume,
                     onStop = onStop,
+                    useTrueNorth = useTrueNorth,
                 )
                 else -> LiveMapPane(
                     trackingState = trackingState,
@@ -816,16 +818,18 @@ fun ActiveTrackingPager(
                     nightMode = nightMode,
                     onMapTypeChange = onMapTypeChange,
                     onMapGestureActiveChange = { isMapGestureActive = it },
+                    useTrueNorth = useTrueNorth,
+                    onUseTrueNorthChange = { useTrueNorth = it },
                 )
             }
         }
 
         // Right-edge vertical page indicator (Stats / Map)
-        // Inset slightly further on page 0 so it sits neatly inside the perimeter compass bezel.
+        // Inset neatly inside the perimeter compass bezel on both pages.
         Column(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
-                .padding(end = if (pagerState.currentPage == 0) 14.dp else 6.dp),
+                .padding(end = 14.dp),
             verticalArrangement = Arrangement.spacedBy(5.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -853,11 +857,13 @@ fun ActiveTrackingScreen(
     onResume: () -> Unit,
     onStop: () -> Unit,
     headingOverride: CompassHeadingState? = null,
+    useTrueNorth: Boolean = true,
 ) {
     val palette = LocalWearColors.current
     val compassHeading = headingOverride ?: rememberWearCompassHeading(
         trackPoints = liveMetrics.trackPoints,
         altitudeMeters = liveMetrics.elevationMeters,
+        useTrueNorth = useTrueNorth,
     )
     val headingStr = WearCompassMath.formatHeading(
         azimuthDeg = compassHeading.azimuthDegrees,
@@ -894,7 +900,7 @@ fun ActiveTrackingScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 26.dp),
+                .padding(start = 22.dp, end = 22.dp, top = 20.dp, bottom = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
@@ -999,7 +1005,7 @@ fun ActiveTrackingScreen(
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(text = "HR", fontSize = 7.5.sp, color = palette.textMuted)
                     Text(
-                        text = if (liveMetrics.currentHeartRate > 0) "${liveMetrics.currentHeartRate}" else "--",
+                        text = if (liveMetrics.currentHeartRate > 0) liveMetrics.currentHeartRate.toString() else "--",
                         fontSize = 10.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = palette.heartRateColor,

@@ -67,7 +67,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
@@ -424,21 +423,21 @@ class PhoneRuckTrackingService : Service(), SensorEventListener {
 
     override fun onCreate() {
         super.onCreate()
-        sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        sensorManager = getSystemService(SENSOR_SERVICE) as SensorManager
         fusedLocationClient = LocationServices.getFusedLocationProviderClient(this)
-        locationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
-        powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
+        locationManager = getSystemService(LOCATION_SERVICE) as LocationManager
+        powerManager = getSystemService(POWER_SERVICE) as PowerManager
         bleHrManager = BleHeartRateMonitorManager(applicationContext)
 
         gnssThread = HandlerThread("PhoneRuckGnssThread").apply { start() }
         gnssHandler = Handler(gnssThread.looper)
 
         vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val vibratorManager = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
+            val vibratorManager = getSystemService(VIBRATOR_MANAGER_SERVICE) as VibratorManager
             vibratorManager.defaultVibrator
         } else {
             @Suppress("DEPRECATION")
-            getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+            getSystemService(VIBRATOR_SERVICE) as Vibrator
         }
 
         createNotificationChannel()
@@ -1111,14 +1110,9 @@ class PhoneRuckTrackingService : Service(), SensorEventListener {
 
     private fun vibrateTargetPaceAlert() {
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val timings = longArrayOf(0, 200, 100, 200)
-                val amplitudes = intArrayOf(0, 255, 0, 255)
-                vibrator.vibrate(VibrationEffect.createWaveform(timings, amplitudes, -1))
-            } else {
-                @Suppress("DEPRECATION")
-                vibrator.vibrate(500)
-            }
+            val timings = longArrayOf(0, 200, 100, 200)
+            val amplitudes = intArrayOf(0, 255, 0, 255)
+            vibrator.vibrate(VibrationEffect.createWaveform(timings, amplitudes, -1))
         } catch (_: Exception) {
         }
     }
@@ -1356,9 +1350,9 @@ class PhoneRuckTrackingService : Service(), SensorEventListener {
     }
 
     /**
-     * Holds a service-level SCREEN_DIM_WAKE_LOCK while OLED Pocket Lock is active so transient
-     * system overlays or brief window focus changes cannot drop FLAG_KEEP_SCREEN_ON and let
-     * the device sleep/lock while in a pocket.
+     * Holds a service-level SCREEN_BRIGHT_WAKE_LOCK while OLED Pocket Lock is active so transient
+     * system overlays or brief window focus changes cannot drop FLAG_KEEP_SCREEN_ON or dim the
+     * user's chosen manual Pocket Lock brightness.
      */
     @Suppress("DEPRECATION")
     @SuppressLint("WakelockTimeout")
@@ -1367,7 +1361,7 @@ class PhoneRuckTrackingService : Service(), SensorEventListener {
             try {
                 if (pocketScreenWakeLock == null) {
                     pocketScreenWakeLock = powerManager.newWakeLock(
-                        PowerManager.SCREEN_DIM_WAKE_LOCK,
+                        PowerManager.SCREEN_BRIGHT_WAKE_LOCK,
                         "DerFuchsGevaltmarsch:PocketLockScreen",
                     ).apply {
                         setReferenceCounted(false)
@@ -1470,20 +1464,18 @@ class PhoneRuckTrackingService : Service(), SensorEventListener {
     }
 
     private fun updateNotification(contentText: String) {
-        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         manager.notify(NOTIFICATION_ID, buildNotification(contentText))
     }
 
     private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                NOTIFICATION_CHANNEL_ID,
-                "Phone Ruck Tracking",
-                NotificationManager.IMPORTANCE_LOW,
-            )
-            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            manager.createNotificationChannel(channel)
-        }
+        val channel = NotificationChannel(
+            NOTIFICATION_CHANNEL_ID,
+            "Phone Ruck Tracking",
+            NotificationManager.IMPORTANCE_LOW,
+        )
+        val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        manager.createNotificationChannel(channel)
     }
 
     companion object {

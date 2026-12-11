@@ -21,6 +21,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -43,6 +44,8 @@ data class CompassHeadingState(
     val azimuthDegrees: Float = 0f,
     val hasLiveReading: Boolean = false,
     val isTrueNorth: Boolean = false,
+    val trueAzimuthDegrees: Float = azimuthDegrees,
+    val declinationDegrees: Float = 0f,
 )
 
 /**
@@ -71,6 +74,69 @@ object WearCompassMath {
         val clampedAlpha = alpha.coerceIn(0.01f, 1f)
         val delta = shortestAngleDelta(currentDeg, targetDeg)
         return normalizeDegrees(currentDeg + delta * clampedAlpha)
+    }
+
+    /**
+     * Applies local magnetic declination when [useTrueNorth] is true, or returns magnetic heading.
+     */
+    fun applyMagneticOrTrue(
+        magneticAzimuthDeg: Float,
+        declinationDeg: Float,
+        useTrueNorth: Boolean,
+    ): Float {
+        val safeDeclination = if (declinationDeg.isFinite()) declinationDeg else 0f
+        return if (useTrueNorth) {
+            normalizeDegrees(magneticAzimuthDeg + safeDeclination)
+        } else {
+            normalizeDegrees(magneticAzimuthDeg)
+        }
+    }
+
+    /**
+     * Converts a True-North bearing (such as map bearing or GPS course) into True or Magnetic reference.
+     */
+    fun convertTrueCourseToReference(
+        trueCourseDeg: Float,
+        declinationDeg: Float,
+        useTrueNorth: Boolean,
+    ): Float {
+        val safeDeclination = if (declinationDeg.isFinite()) declinationDeg else 0f
+        return if (useTrueNorth) {
+            normalizeDegrees(trueCourseDeg)
+        } else {
+            normalizeDegrees(trueCourseDeg - safeDeclination)
+        }
+    }
+
+    /**
+     * Resolves the compass display heading so the watch map and perimeter compass stay synchronized:
+     * - Locked (`followRucker == true`): compass displays live sensor heading (True or Magnetic)
+     *   and the map rotates to face that exact physical direction.
+     * - Unlocked (`followRucker == false`): compass locks to the map's current bearing, converted
+     *   to True or Magnetic reference using local declination.
+     */
+    fun resolveCompassHeadingForMode(
+        followRucker: Boolean,
+        sensorHeading: CompassHeadingState,
+        mapTrueBearingDeg: Float,
+        useTrueNorth: Boolean,
+    ): CompassHeadingState {
+        return if (followRucker) {
+            sensorHeading
+        } else {
+            val normalizedMapTrue = normalizeDegrees(mapTrueBearingDeg)
+            CompassHeadingState(
+                azimuthDegrees = convertTrueCourseToReference(
+                    trueCourseDeg = normalizedMapTrue,
+                    declinationDeg = sensorHeading.declinationDegrees,
+                    useTrueNorth = useTrueNorth,
+                ),
+                hasLiveReading = true,
+                isTrueNorth = useTrueNorth,
+                trueAzimuthDegrees = normalizedMapTrue,
+                declinationDegrees = sensorHeading.declinationDegrees,
+            )
+        }
     }
 
     /**
@@ -136,6 +202,7 @@ object WearCompassMath {
 fun rememberWearCompassHeading(
     trackPoints: List<TrackPoint>,
     altitudeMeters: Double,
+    useTrueNorth: Boolean = true,
 ): CompassHeadingState {
     val context = LocalContext.current
 
@@ -294,57 +361,113 @@ fun rememberWearCompassHeading(
     }
 
     return when {
-        hasSensorFix -> CompassHeadingState(
-            azimuthDegrees = WearCompassMath.normalizeDegrees(sensorAzimuth + declinationDeg),
-            hasLiveReading = true,
-            isTrueNorth = latestPoint != null,
-        )
+        hasSensorFix -> {
+            val trueAzimuth = WearCompassMath.normalizeDegrees(sensorAzimuth + declinationDeg)
+            val displayedAzimuth = WearCompassMath.applyMagneticOrTrue(
+                magneticAzimuthDeg = sensorAzimuth,
+                declinationDeg = declinationDeg,
+                useTrueNorth = useTrueNorth,
+            )
+            CompassHeadingState(
+                azimuthDegrees = displayedAzimuth,
+                hasLiveReading = true,
+                isTrueNorth = useTrueNorth && latestPoint != null,
+                trueAzimuthDegrees = trueAzimuth,
+                declinationDegrees = declinationDeg,
+            )
+        }
         gpsFallbackBearing != null -> CompassHeadingState(
-            azimuthDegrees = gpsFallbackBearing,
+            azimuthDegrees = WearCompassMath.convertTrueCourseToReference(
+                trueCourseDeg = gpsFallbackBearing,
+                declinationDeg = declinationDeg,
+                useTrueNorth = useTrueNorth,
+            ),
             hasLiveReading = true,
-            isTrueNorth = true,
+            isTrueNorth = useTrueNorth,
+            trueAzimuthDegrees = gpsFallbackBearing,
+            declinationDegrees = declinationDeg,
         )
         else -> CompassHeadingState(
             azimuthDegrees = 0f,
             hasLiveReading = false,
-            isTrueNorth = false,
+            isTrueNorth = useTrueNorth,
+            trueAzimuthDegrees = 0f,
+            declinationDegrees = declinationDeg,
         )
     }
 }
 
+private val COMPASS_NORTH_GREEN = Color(0xFF00E676)
+private val COMPASS_SYNC_GREEN = Color(0xFF00E676)
+private val COMPASS_SYNC_RED = Color(0xFFFF3B30)
+
 /**
  * Draws a circular tactical compass bezel around the outer perimeter of the watch screen.
  *
- * - Rotating tick ring (`5°`, `15°`, `45°`, `90°`) with red North beacon and upright `N / E / S / W`
- *   cardinal labels tucked cleanly along the perimeter.
+ * - Rotating tick ring (`5°`, `15°`, `45°`, `90°`) with an always-green North arrow and enlarged
+ *   upright `N / E / S / W` cardinal labels (`N` largest and always green, even in Red Night Vision).
  * - Fixed 12 o'clock lubber triangle indicating the watch's current heading direction.
+ * - Optional [ringCoordinationTint]: when non-null (on the navigation map), tints the outer ring
+ *   slight green when coordinated with live compass (`true`, locked to rucker) and slight red when
+ *   coordinated with map direction (`false`, unlocked).
  */
 @Composable
 fun WearPerimeterCompassOverlay(
     headingDegrees: Float,
     hasLiveReading: Boolean,
     modifier: Modifier = Modifier,
+    ringCoordinationTint: Boolean? = null,
 ) {
     val palette = LocalWearColors.current
-    val northColor = palette.alertColor
-    val cardinalColor = palette.textPrimary.copy(alpha = if (hasLiveReading) 0.85f else 0.45f)
-    val majorTickColor = palette.textMuted.copy(alpha = if (hasLiveReading) 0.78f else 0.35f)
-    val minorTickColor = palette.surfaceBorder.copy(alpha = if (hasLiveReading) 0.60f else 0.28f)
-    val ringStrokeColor = palette.surfaceBorder.copy(alpha = 0.40f)
-    val lubberColor = palette.primaryAccent
+    val isMapOverlay = ringCoordinationTint != null
+    // Keep North ("N") and North arrow bright green across all themes, including Red Night Vision
+    val northColor = COMPASS_NORTH_GREEN
+    val cardinalColor = palette.textPrimary.copy(alpha = if (hasLiveReading) 0.94f else 0.55f)
+    val majorTickColor = if (isMapOverlay) {
+        palette.textPrimary.copy(alpha = if (hasLiveReading) 0.82f else 0.42f)
+    } else {
+        palette.textMuted.copy(alpha = if (hasLiveReading) 0.78f else 0.35f)
+    }
+    val minorTickColor = if (isMapOverlay) {
+        palette.textMuted.copy(alpha = if (hasLiveReading) 0.68f else 0.35f)
+    } else {
+        palette.surfaceBorder.copy(alpha = if (hasLiveReading) 0.60f else 0.28f)
+    }
+    val ringStrokeColor = when (ringCoordinationTint) {
+        true -> COMPASS_SYNC_GREEN.copy(alpha = 0.62f)
+        false -> COMPASS_SYNC_RED.copy(alpha = 0.65f)
+        null -> palette.surfaceBorder.copy(alpha = 0.40f)
+    }
+    val ringGlowColor = when (ringCoordinationTint) {
+        true -> COMPASS_SYNC_GREEN.copy(alpha = 0.22f)
+        false -> COMPASS_SYNC_RED.copy(alpha = 0.24f)
+        null -> Color.Transparent
+    }
+    val lubberColor = when (ringCoordinationTint) {
+        true -> COMPASS_SYNC_GREEN
+        false -> COMPASS_SYNC_RED
+        null -> palette.primaryAccent
+    }
+    val scrimBandColor = if (isMapOverlay) palette.mapScrim.copy(alpha = 0.42f) else Color.Transparent
 
-    val northPaint = remember(northColor) {
+    val northPaint = remember(northColor, isMapOverlay) {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = northColor.toArgb()
             textAlign = Paint.Align.CENTER
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            if (isMapOverlay) {
+                setShadowLayer(4f, 0f, 1f, android.graphics.Color.BLACK)
+            }
         }
     }
-    val cardinalPaint = remember(cardinalColor) {
+    val cardinalPaint = remember(cardinalColor, isMapOverlay) {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = cardinalColor.toArgb()
             textAlign = Paint.Align.CENTER
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            if (isMapOverlay) {
+                setShadowLayer(4f, 0f, 1f, android.graphics.Color.BLACK)
+            }
         }
     }
 
@@ -354,12 +477,30 @@ fun WearPerimeterCompassOverlay(
         val outerRadius = min(cx, cy) - 1.5.dp.toPx()
         if (outerRadius <= 0f) return@Canvas
 
-        // Subtle outer bezel ring
+        // Soft readability bezel scrim when rendered over live satellite/topo map tiles
+        if (isMapOverlay) {
+            val bandWidth = 17.dp.toPx()
+            drawCircle(
+                color = scrimBandColor,
+                radius = outerRadius - bandWidth / 2f + 1.5.dp.toPx(),
+                center = Offset(cx, cy),
+                style = Stroke(width = bandWidth),
+            )
+            // Slight green (compass-synced) or slight red (map-synced) soft outer glow
+            drawCircle(
+                color = ringGlowColor,
+                radius = outerRadius - 0.5.dp.toPx(),
+                center = Offset(cx, cy),
+                style = Stroke(width = 4.5.dp.toPx()),
+            )
+        }
+
+        // Outer bezel ring (subtle neutral on data screen, slight green/red on navigation map)
         drawCircle(
             color = ringStrokeColor,
             radius = outerRadius,
             center = Offset(cx, cy),
-            style = Stroke(width = 1.dp.toPx()),
+            style = Stroke(width = if (isMapOverlay) 1.75.dp.toPx() else 1.dp.toPx()),
         )
 
         val minorLen = 2.dp.toPx()
@@ -380,10 +521,10 @@ fun WearPerimeterCompassOverlay(
             val isMedium = worldDeg % 15 == 0 && !isCardinal && !isIntercardinal
 
             if (isNorth) {
-                // Red triangular North beacon pointing outward on the rotating ring
+                // Always-green triangular North arrow pointing outward on the rotating ring
                 val tipR = outerRadius + 0.5.dp.toPx()
-                val baseR = outerRadius - 5.2.dp.toPx()
-                val halfBaseDeg = 2.5f * (PI.toFloat() / 180f)
+                val baseR = outerRadius - 6.0.dp.toPx()
+                val halfBaseDeg = 3.2f * (PI.toFloat() / 180f)
                 val path = Path().apply {
                     moveTo(cx + tipR * cosA, cy + tipR * sinA)
                     lineTo(cx + baseR * cos(rad - halfBaseDeg), cy + baseR * sin(rad - halfBaseDeg))
@@ -419,10 +560,11 @@ fun WearPerimeterCompassOverlay(
             }
         }
 
-        // Upright N / E / S / W cardinal letters tucked cleanly inside the tick ring
-        val labelRadius = outerRadius - 10.dp.toPx()
-        northPaint.textSize = 8.sp.toPx()
-        cardinalPaint.textSize = 7.sp.toPx()
+        // Enlarged upright N / E / S / W cardinal letters tucked cleanly inside the tick ring (N largest)
+        val northLabelRadius = outerRadius - 12.5.dp.toPx()
+        val cardinalLabelRadius = outerRadius - 11.5.dp.toPx()
+        northPaint.textSize = 13.sp.toPx()
+        cardinalPaint.textSize = 10.5.sp.toPx()
 
         val cardinals = listOf(
             0f to "N",
@@ -433,8 +575,9 @@ fun WearPerimeterCompassOverlay(
         for ((worldDeg, label) in cardinals) {
             val bezelDeg = WearCompassMath.bezelAngleDegrees(worldDeg, headingDegrees)
             val rad = (bezelDeg - 90f) * (PI.toFloat() / 180f)
-            val tx = cx + labelRadius * cos(rad)
-            val ty = cy + labelRadius * sin(rad)
+            val radius = if (label == "N") northLabelRadius else cardinalLabelRadius
+            val tx = cx + radius * cos(rad)
+            val ty = cy + radius * sin(rad)
             val paint = if (label == "N") northPaint else cardinalPaint
             val fm = paint.fontMetrics
             val baselineY = ty - (fm.ascent + fm.descent) / 2f

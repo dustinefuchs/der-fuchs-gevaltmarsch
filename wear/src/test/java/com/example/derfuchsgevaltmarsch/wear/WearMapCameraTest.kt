@@ -63,4 +63,48 @@ class WearMapCameraTest {
         )
         assertEquals(WearMapCamera.MIN_ZOOM, zoomedOut.zoom, 0.0001)
     }
+
+    @Test
+    fun twoFingerRotationAndBearingAwarePanUpdateCameraCorrectly() {
+        // Map rotated to 90° True (East at 12 o'clock, North at 9 o'clock)
+        val eastUp = WearMapCamera(
+            centerWorldX = 0.50,
+            centerWorldY = 0.50,
+            zoom = 15.0,
+            bearingDegrees = 90.0,
+        )
+
+        // Dragging down (+panDeltaY) pulls East (top of screen) toward center -> camera moves East (+X)
+        val pannedDown = eastUp.applyTwoFingerTransform(
+            panDeltaX = 0f,
+            panDeltaY = 100f,
+            zoomFactor = 1f,
+            baseTileSizePx = 256f,
+            followRucker = false,
+        )
+        assertTrue(pannedDown.centerWorldX > eastUp.centerWorldX)
+        assertEquals(eastUp.centerWorldY, pannedDown.centerWorldY, 1e-9)
+
+        // Dragging right (+panDeltaX) pulls North (left of screen) toward center -> camera moves North (-Y)
+        val pannedRight = eastUp.applyTwoFingerTransform(
+            panDeltaX = 100f,
+            panDeltaY = 0f,
+            zoomFactor = 1f,
+            baseTileSizePx = 256f,
+            followRucker = false,
+        )
+        assertEquals(eastUp.centerWorldX, pannedRight.centerWorldX, 1e-9)
+        assertTrue(pannedRight.centerWorldY < eastUp.centerWorldY)
+
+        // Clockwise two-finger twist (+30°) rotates map clockwise -> bearing decreases from 90° to 60°
+        val twisted = eastUp.applyTwoFingerTransform(
+            panDeltaX = 0f,
+            panDeltaY = 0f,
+            zoomFactor = 1f,
+            baseTileSizePx = 256f,
+            followRucker = false,
+            rotationDeltaDeg = 30f,
+        )
+        assertEquals(60.0, twisted.bearingDegrees, 0.01)
+    }
 }

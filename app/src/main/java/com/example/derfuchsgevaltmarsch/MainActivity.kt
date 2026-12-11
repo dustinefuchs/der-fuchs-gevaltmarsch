@@ -3,7 +3,6 @@ package com.example.derfuchsgevaltmarsch
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ComponentName
-import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.ActivityInfo
@@ -28,12 +27,15 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -116,10 +118,11 @@ class MainActivity : ComponentActivity() {
     private var pendingStart: PendingPhoneRuckStart? = null
     private var healthConnectState by mutableStateOf(HealthConnectConnectionState())
     private var healthConnectStatusMessage by mutableStateOf<String?>(null)
-    private var healthConnectPermissionGrantedNonce by mutableStateOf(0)
+    private var healthConnectPermissionGrantedNonce by mutableIntStateOf(0)
     private var isWatchSyncing by mutableStateOf(false)
     private var backgroundTrackingStatus by mutableStateOf(BackgroundTrackingStatus())
     private var isPocketLockActive by mutableStateOf(false)
+    private var pocketLockBrightness by mutableFloatStateOf(DEFAULT_POCKET_LOCK_BRIGHTNESS)
     private var restorePocketLockOnBind by mutableStateOf(false)
 
     private val serviceConnection = object : ServiceConnection {
@@ -231,8 +234,12 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         restorePocketLockOnBind = savedInstanceState?.getBoolean(KEY_POCKET_LOCK_ACTIVE, false) == true
+        pocketLockBrightness = savedInstanceState
+            ?.getFloat(KEY_POCKET_LOCK_BRIGHTNESS, DEFAULT_POCKET_LOCK_BRIGHTNESS)
+            ?.coerceIn(MIN_POCKET_LOCK_BRIGHTNESS, 1.0f)
+            ?: DEFAULT_POCKET_LOCK_BRIGHTNESS
         val serviceIntent = Intent(this, PhoneRuckTrackingService::class.java)
-        bindService(serviceIntent, serviceConnection, Context.BIND_AUTO_CREATE)
+        bindService(serviceIntent, serviceConnection, BIND_AUTO_CREATE)
         refreshHealthConnectState()
         refreshBackgroundTrackingStatus()
 
@@ -276,6 +283,7 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean(KEY_POCKET_LOCK_ACTIVE, isPocketLockActive)
+        outState.putFloat(KEY_POCKET_LOCK_BRIGHTNESS, pocketLockBrightness)
     }
 
     override fun onResume() {
@@ -308,13 +316,20 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun applyPocketLock(active: Boolean) {
+    private fun applyPocketLock(active: Boolean, resetToHighBrightness: Boolean = false) {
+        val wasActive = isPocketLockActive
         isPocketLockActive = active
+        if (active && (resetToHighBrightness || !wasActive)) {
+            if (resetToHighBrightness) {
+                pocketLockBrightness = DEFAULT_POCKET_LOCK_BRIGHTNESS
+            }
+        }
         val insetsController = WindowCompat.getInsetsController(window, window.decorView)
         if (active) {
-            // Show directly over the Android lock screen if the display ever turns off (e.g., pocket
-            // power-button bump or OEM accidental-touch sleep), lock orientation, and hold both
-            // Activity keep-screen-on and service-level dim screen wake lock so GPS stays active.
+            // Show directly over the Android lock screen if the display ever turns off, lock
+            // orientation, hold keep-screen-on + bright wake lock, and pin manual window brightness
+            // (> 0f overrides Android ambient/adaptive auto-brightness so pulling the phone out of
+            // a dark pocket into daylight keeps the unlock bar clearly visible).
             setShowWhenLockedCompat(true)
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LOCKED
             insetsController.systemBarsBehavior =
@@ -323,7 +338,7 @@ class MainActivity : ComponentActivity() {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             window.decorView.keepScreenOn = true
             window.attributes = window.attributes.apply {
-                screenBrightness = 0.01f
+                screenBrightness = pocketLockBrightness.coerceIn(MIN_POCKET_LOCK_BRIGHTNESS, 1.0f)
             }
             trackingService?.setPocketScreenWakeLock(true)
         } else {
@@ -338,8 +353,18 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun updatePocketLockBrightness(brightness: Float) {
+        val clamped = brightness.coerceIn(MIN_POCKET_LOCK_BRIGHTNESS, 1.0f)
+        pocketLockBrightness = clamped
+        if (isPocketLockActive) {
+            window.attributes = window.attributes.apply {
+                screenBrightness = clamped
+            }
+        }
+    }
+
     private fun isPowerSaveModeEnabled(): Boolean {
-        val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
+        val powerManager = getSystemService(POWER_SERVICE) as PowerManager
         return powerManager.isPowerSaveMode
     }
 
@@ -356,7 +381,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun refreshBackgroundTrackingStatus() {
-        val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
+        val powerManager = getSystemService(POWER_SERVICE) as PowerManager
         val isBatteryUnrestricted = powerManager.isIgnoringBatteryOptimizations(packageName)
         val hasForeground = hasLocationPermission()
         val hasBackground = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -381,7 +406,7 @@ class MainActivity : ComponentActivity() {
     @SuppressLint("BatteryLife")
     private fun requestUnrestrictedBattery() {
         val directIntent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-            data = Uri.parse("package:$packageName")
+            data = "package:$packageName".toUri()
         }
         runCatching {
             startActivity(directIntent)
@@ -938,7 +963,11 @@ class MainActivity : ComponentActivity() {
                     backgroundTrackingStatus = backgroundTrackingStatus,
                     isPowerSaveModeOn = { isPowerSaveModeEnabled() },
                     isPocketLockActive = isPocketLockActive,
-                    onTogglePocketLock = { enabled -> applyPocketLock(enabled) },
+                    pocketLockBrightness = pocketLockBrightness,
+                    onPocketLockBrightnessChange = { brightness -> updatePocketLockBrightness(brightness) },
+                    onTogglePocketLock = { enabled ->
+                        applyPocketLock(enabled, resetToHighBrightness = enabled)
+                    },
                     onOpenPowerSaverSettings = { openPowerSaverSettings() },
                     onRequestUnrestrictedBattery = { requestUnrestrictedBattery() },
                     onRequestBackgroundLocation = { requestBackgroundLocationPermission() },
@@ -1282,5 +1311,8 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private const val KEY_POCKET_LOCK_ACTIVE = "pocket_lock_active"
+        private const val KEY_POCKET_LOCK_BRIGHTNESS = "pocket_lock_brightness"
+        private const val DEFAULT_POCKET_LOCK_BRIGHTNESS = 0.95f
+        private const val MIN_POCKET_LOCK_BRIGHTNESS = 0.05f
     }
 }

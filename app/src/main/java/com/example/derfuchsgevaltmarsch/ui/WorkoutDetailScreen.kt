@@ -1,7 +1,9 @@
 package com.example.derfuchsgevaltmarsch.ui
 
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -175,6 +178,8 @@ fun WorkoutDetailScreen(
     // Synchronized Time Slider state (0f..1f across workout elapsed time)
     var sliderPosition by remember(workout.id) { mutableFloatStateOf(0f) }
     var isPlaying by remember(workout.id) { mutableStateOf(false) }
+    var isFullScreenMap by remember(workout.id) { mutableStateOf(false) }
+    var savedMapCamera by remember(workout.id) { mutableStateOf<MapCameraSnapshot?>(null) }
 
     LaunchedEffect(isPlaying, workout.id) {
         if (!isPlaying) return@LaunchedEffect
@@ -192,7 +197,8 @@ fun WorkoutDetailScreen(
         findSampleIndexForTimeFraction(workout.samples, sliderPosition)
     }
 
-    Scaffold(
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
         topBar = {
             TopAppBar(
                 title = { AppHeaderTitle("Workout Details") },
@@ -376,19 +382,33 @@ fun WorkoutDetailScreen(
                 color = Color.Gray,
             )
             Spacer(modifier = Modifier.height(6.dp))
-            SatelliteMapView(
-                samples = workout.samples,
-                selectedSampleIndex = selectedSampleIndex,
-                units = units,
-                mapType = mapType,
-                onMapTypeChange = onMapTypeChange,
-                isLiveMode = false,
-                showFollowToggle = false,
-                onMapGestureActiveChange = { isMapGestureActive = it },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(245.dp),
-            )
+            if (isFullScreenMap) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(245.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                )
+            } else {
+                SatelliteMapView(
+                    samples = workout.samples,
+                    selectedSampleIndex = selectedSampleIndex,
+                    units = units,
+                    mapType = mapType,
+                    onMapTypeChange = onMapTypeChange,
+                    isLiveMode = false,
+                    showFollowToggle = false,
+                    isFullScreen = false,
+                    initialCameraSnapshot = savedMapCamera,
+                    onCameraSnapshotChange = { savedMapCamera = it },
+                    onToggleFullScreen = { isFullScreenMap = true },
+                    onMapGestureActiveChange = { isMapGestureActive = it },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(245.dp),
+                )
+            }
 
             if (workout.samples.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(14.dp))
@@ -667,7 +687,269 @@ fun WorkoutDetailScreen(
                     Text("Share ${saved.fileName}", fontSize = 12.sp)
                 }
             }
+
+            Spacer(modifier = Modifier.height(96.dp))
         }
+        }
+
+        if (isFullScreenMap) {
+            WorkoutFullScreenMapOverlay(
+                workout = workout,
+                selectedSampleIndex = selectedSampleIndex,
+                sliderPosition = sliderPosition,
+                isPlaying = isPlaying,
+                minSpeedMps = minSpeedMps,
+                maxSpeedMps = maxSpeedMps,
+                hasHeartRate = hasHeartRate,
+                units = units,
+                mapType = mapType,
+                savedMapCamera = savedMapCamera,
+                onSavedMapCameraChange = { savedMapCamera = it },
+                onMapTypeChange = onMapTypeChange,
+                onSliderChange = { next ->
+                    isPlaying = false
+                    sliderPosition = next
+                },
+                onTogglePlay = { isPlaying = !isPlaying },
+                onExit = { isFullScreenMap = false },
+            )
+        }
+    }
+}
+
+@Composable
+private fun WorkoutFullScreenMapOverlay(
+    workout: Workout,
+    selectedSampleIndex: Int,
+    sliderPosition: Float,
+    isPlaying: Boolean,
+    minSpeedMps: Double,
+    maxSpeedMps: Double,
+    hasHeartRate: Boolean,
+    units: UnitPreferences,
+    mapType: MapTypePreference,
+    savedMapCamera: MapCameraSnapshot?,
+    onSavedMapCameraChange: (MapCameraSnapshot) -> Unit,
+    onMapTypeChange: (MapTypePreference) -> Unit,
+    onSliderChange: (Float) -> Unit,
+    onTogglePlay: () -> Unit,
+    onExit: () -> Unit,
+) {
+    val isRedNv = LocalNightMode.current == NightModePreference.RED_NIGHT_VISION
+    val hudBg = if (isRedNv) Color(0xF0120404) else Color(0xEB0D161D)
+    val hudBorder = if (isRedNv) Color(0x66CC3333) else Color(0x44FFFFFF)
+    val labelColor = if (isRedNv) Color(0xFFAA4444) else Color(0xFF90A4AE)
+    val valueColor = if (isRedNv) Color(0xFFFF4D4D) else Color.White
+    val sliderAccent = if (isRedNv) Color(0xFFCC3333) else Color(0xFFFF9800)
+
+    BackHandler(enabled = true) {
+        onExit()
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black),
+    ) {
+        SatelliteMapView(
+            samples = workout.samples,
+            selectedSampleIndex = selectedSampleIndex,
+            units = units,
+            mapType = mapType,
+            onMapTypeChange = onMapTypeChange,
+            isLiveMode = false,
+            showFollowToggle = false,
+            isFullScreen = true,
+            initialCameraSnapshot = savedMapCamera,
+            onCameraSnapshotChange = onSavedMapCameraChange,
+            onToggleFullScreen = onExit,
+            bottomOverlayPadding = if (workout.samples.isNotEmpty()) 124.dp else 82.dp,
+            modifier = Modifier.fillMaxSize(),
+        )
+
+        // Bottom metrics & scrubber HUD
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(hudBg)
+                .border(1.dp, hudBorder, RoundedCornerShape(16.dp))
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (workout.samples.isNotEmpty()) {
+                val safeIndex = selectedSampleIndex.coerceIn(0, workout.samples.lastIndex)
+                val sample = workout.samples[safeIndex]
+                val startTs = workout.samples.first().timestampEpochMillis
+                val elapsedSec = ((sample.timestampEpochMillis - startTs) / 1000L).coerceAtLeast(0L)
+                val samplePaceSecPerMile = if (sample.paceSecPerMile > 0.0) {
+                    sample.paceSecPerMile
+                } else if (sample.speedMetersPerSec > 0.1) {
+                    SplitCalculator.METERS_PER_MILE / sample.speedMetersPerSec
+                } else {
+                    0.0
+                }
+                val speedColor = if (isRedNv) {
+                    valueColor
+                } else {
+                    SpeedHeatmapPalette.speedToComposeColor(
+                        speedMps = sample.speedMetersPerSec,
+                        minSpeedMps = minSpeedMps,
+                        maxSpeedMps = maxSpeedMps,
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    WorkoutFullScreenMetricCell(
+                        label = "TIME",
+                        value = formatElapsedClock(elapsedSec),
+                        labelColor = labelColor,
+                        valueColor = valueColor,
+                        modifier = Modifier.weight(1f),
+                    )
+                    WorkoutFullScreenMetricCell(
+                        label = "DIST",
+                        value = UnitFormatter.formatDistance(sample.distanceSoFarMeters, units.distanceUnit),
+                        labelColor = labelColor,
+                        valueColor = valueColor,
+                        modifier = Modifier.weight(1f),
+                    )
+                    WorkoutFullScreenMetricCell(
+                        label = "PACE",
+                        value = UnitFormatter.formatPaceValue(samplePaceSecPerMile, units.paceUnit),
+                        labelColor = labelColor,
+                        valueColor = speedColor,
+                        modifier = Modifier.weight(1f),
+                    )
+                    WorkoutFullScreenMetricCell(
+                        label = "ELEV",
+                        value = UnitFormatter.formatElevation(sample.elevationMeters, units.elevationUnit),
+                        labelColor = labelColor,
+                        valueColor = valueColor,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (hasHeartRate) {
+                        WorkoutFullScreenMetricCell(
+                            label = "♥ HR",
+                            value = if (sample.heartRate > 0) sample.heartRate.toString() else "--",
+                            labelColor = labelColor,
+                            valueColor = if (isRedNv) Color(0xFFFF3B30) else Color(0xFFFF8A80),
+                            modifier = Modifier.weight(0.85f),
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilledTonalIconButton(
+                        onClick = onTogglePlay,
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        Text(
+                            text = if (isPlaying) "⏸" else "▶",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    Slider(
+                        value = sliderPosition,
+                        onValueChange = onSliderChange,
+                        valueRange = 0f..1f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = sliderAccent,
+                            activeTrackColor = sliderAccent,
+                            inactiveTrackColor = Color.White.copy(alpha = 0.25f),
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(34.dp),
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    WorkoutFullScreenMetricCell(
+                        label = "DURATION",
+                        value = formatElapsedClock(workout.durationSeconds),
+                        labelColor = labelColor,
+                        valueColor = valueColor,
+                        modifier = Modifier.weight(1f),
+                    )
+                    WorkoutFullScreenMetricCell(
+                        label = "DIST",
+                        value = UnitFormatter.formatDistance(workout.distanceMeters, units.distanceUnit),
+                        labelColor = labelColor,
+                        valueColor = valueColor,
+                        modifier = Modifier.weight(1f),
+                    )
+                    WorkoutFullScreenMetricCell(
+                        label = "AVG PACE",
+                        value = UnitFormatter.formatPaceValue(workout.avgPaceSecPerMile, units.paceUnit),
+                        labelColor = labelColor,
+                        valueColor = valueColor,
+                        modifier = Modifier.weight(1f),
+                    )
+                    WorkoutFullScreenMetricCell(
+                        label = "ELEV GAIN",
+                        value = "+${UnitFormatter.formatElevation(workout.totalElevationGainMeters, units.elevationUnit)}",
+                        labelColor = labelColor,
+                        valueColor = valueColor,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (hasHeartRate) {
+                        WorkoutFullScreenMetricCell(
+                            label = "♥ AVG HR",
+                            value = if (workout.avgHeartRate > 0) "${workout.avgHeartRate}" else "--",
+                            labelColor = labelColor,
+                            valueColor = if (isRedNv) Color(0xFFFF3B30) else Color(0xFFFF8A80),
+                            modifier = Modifier.weight(0.85f),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WorkoutFullScreenMetricCell(
+    label: String,
+    value: String,
+    labelColor: Color,
+    valueColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = label,
+            fontSize = 9.sp,
+            fontWeight = FontWeight.Bold,
+            color = labelColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = value,
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.ExtraBold,
+            color = valueColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

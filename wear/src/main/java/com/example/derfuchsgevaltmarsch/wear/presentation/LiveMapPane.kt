@@ -23,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,6 +47,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -135,6 +137,7 @@ internal data class WearMapCamera(
     val centerWorldX: Double,
     val centerWorldY: Double,
     val zoom: Double,
+    val bearingDegrees: Double = 0.0,
 ) {
     val tileZoom: Int
         get() = floor(zoom).toInt().coerceIn(MIN_TILE_ZOOM, MAX_TILE_ZOOM)
@@ -149,8 +152,8 @@ internal data class WearMapCamera(
         get() = 2.0.pow((zoom - tileZoom).coerceIn(0.0, 1.5))
 
     /**
-     * Applies a two-finger pan and pinch-to-zoom delta when NOT locked to track the rucker.
-     * In locked/follow mode (`followRucker == true`), returns this camera unchanged.
+     * Applies a two-finger pan, pinch-to-zoom, and twist-rotation delta when NOT locked to track
+     * the rucker. In locked/follow mode (`followRucker == true`), returns this camera unchanged.
      */
     fun applyTwoFingerTransform(
         panDeltaX: Float,
@@ -158,17 +161,26 @@ internal data class WearMapCamera(
         zoomFactor: Float,
         baseTileSizePx: Float,
         followRucker: Boolean,
+        rotationDeltaDeg: Float = 0f,
     ): WearMapCamera {
         if (followRucker || baseTileSizePx <= 0f) return this
         val safeZoomFactor = if (zoomFactor.isFinite() && zoomFactor > 0.05f) zoomFactor.toDouble() else 1.0
         val nextZoom = (zoom + log2(safeZoomFactor)).coerceIn(MIN_ZOOM, MAX_ZOOM)
+        val safeRotDelta = if (rotationDeltaDeg.isFinite()) rotationDeltaDeg.toDouble() else 0.0
+        val nextBearing = WearCompassMath.normalizeDegrees((bearingDegrees - safeRotDelta).toFloat()).toDouble()
+        val bRad = Math.toRadians(nextBearing)
+        val cosB = cos(bRad)
+        val sinB = sin(bRad)
+        val worldPanX = panDeltaX.toDouble() * cosB - panDeltaY.toDouble() * sinB
+        val worldPanY = panDeltaX.toDouble() * sinB + panDeltaY.toDouble() * cosB
         val worldPixels = baseTileSizePx.toDouble() * 2.0.pow(nextZoom)
-        val nextWorldX = (centerWorldX - panDeltaX.toDouble() / worldPixels).coerceIn(0.0, 1.0)
-        val nextWorldY = (centerWorldY - panDeltaY.toDouble() / worldPixels).coerceIn(0.0, 1.0)
+        val nextWorldX = (centerWorldX - worldPanX / worldPixels).coerceIn(0.0, 1.0)
+        val nextWorldY = (centerWorldY - worldPanY / worldPixels).coerceIn(0.0, 1.0)
         return copy(
             centerWorldX = nextWorldX,
             centerWorldY = nextWorldY,
             zoom = nextZoom,
+            bearingDegrees = nextBearing,
         )
     }
 
@@ -259,6 +271,9 @@ fun LiveMapPane(
     onMapTypeChange: ((MapTypePreference) -> Unit)? = null,
     onMapGestureActiveChange: (Boolean) -> Unit = {},
     initialFollowRucker: Boolean = true,
+    useTrueNorth: Boolean = true,
+    onUseTrueNorthChange: ((Boolean) -> Unit)? = null,
+    headingOverride: CompassHeadingState? = null,
 ) {
     val palette = LocalWearColors.current
     val haptic = LocalHapticFeedback.current
@@ -269,26 +284,61 @@ fun LiveMapPane(
 
     var localMapType by remember(mapType) { mutableStateOf(mapType) }
     val activeMapType = if (onMapTypeChange != null) mapType else localMapType
+    var localUseTrueNorth by remember(useTrueNorth) { mutableStateOf(useTrueNorth) }
+    val activeUseTrueNorth = if (onUseTrueNorthChange != null) useTrueNorth else localUseTrueNorth
+
     var followRucker by remember(initialFollowRucker) { mutableStateOf(initialFollowRucker) }
     var manualCamera by remember { mutableStateOf<WearMapCamera?>(null) }
+    var unlockedMapBearing by remember { mutableFloatStateOf(0f) }
     val ruckerMarkerPos = remember { RuckerMarkerPositionHolder() }
-    val ruckerHitRadiusPx = remember(density) { with(density) { 42.dp.toPx() } }
     val baseTileSizePx = remember(density) { with(density) { 210.dp.toPx() } }
 
     val validTrackPoints = remember(liveMetrics.trackPoints) {
         liveMetrics.trackPoints.filter { GpsLocationFilter.isValidCoordinate(it.latitude, it.longitude) }
     }
 
-    val autoCamera = remember(validTrackPoints, followRucker) {
+    val sensorHeading = headingOverride ?: rememberWearCompassHeading(
+        trackPoints = validTrackPoints,
+        altitudeMeters = liveMetrics.elevationMeters,
+        useTrueNorth = activeUseTrueNorth,
+    )
+    // True-North bearing that physically faces the user's current heading (both True & Mag aligned)
+    val lockedMapTrueBearing = if (sensorHeading.hasLiveReading) {
+        sensorHeading.trueAzimuthDegrees
+    } else {
+        0f
+    }
+
+    val baseAutoCamera = remember(validTrackPoints, followRucker) {
         computeAutoCamera(validTrackPoints, followRucker = followRucker)
     }
     val activeCamera = if (followRucker) {
-        autoCamera
+        baseAutoCamera?.copy(bearingDegrees = lockedMapTrueBearing.toDouble())
     } else {
-        manualCamera ?: autoCamera
+        manualCamera ?: baseAutoCamera?.copy(bearingDegrees = unlockedMapBearing.toDouble())
     }
+    val currentMapTrueBearing = if (followRucker) {
+        lockedMapTrueBearing
+    } else {
+        (activeCamera?.bearingDegrees ?: unlockedMapBearing.toDouble()).toFloat()
+    }
+    val displayedCompassHeading = remember(
+        followRucker,
+        sensorHeading,
+        currentMapTrueBearing,
+        activeUseTrueNorth,
+    ) {
+        WearCompassMath.resolveCompassHeadingForMode(
+            followRucker = followRucker,
+            sensorHeading = sensorHeading,
+            mapTrueBearingDeg = currentMapTrueBearing,
+            useTrueNorth = activeUseTrueNorth,
+        )
+    }
+
     val latestActiveCamera by rememberUpdatedState(activeCamera)
     val latestFollowRucker by rememberUpdatedState(followRucker)
+    val latestMapTrueBearing by rememberUpdatedState(currentMapTrueBearing)
     val latestGestureCallback by rememberUpdatedState(onMapGestureActiveChange)
 
     LaunchedEffect(followRucker) {
@@ -339,6 +389,8 @@ fun LiveMapPane(
         else -> null
     }
     val alertColor = if (liveMetrics.isPaceOffTarget) palette.alertColor else palette.pausedColor
+    val headingBadgeText = "${WearCompassMath.formatHeading(displayedCompassHeading.azimuthDegrees, displayedCompassHeading.hasLiveReading)} • ${if (activeUseTrueNorth) "T" else "M"}"
+    val syncAccentColor = if (followRucker) RUCKER_LOCKED_COLOR else RUCKER_UNLOCKED_COLOR
 
     Box(
         modifier = modifier
@@ -346,11 +398,13 @@ fun LiveMapPane(
             .background(palette.mapBackground),
     ) {
         // Full-bleed Satellite or Topographic GPS track map canvas.
-        // Double-tap the rucker location icon to toggle follow/center lock (Green = centered/following, Red = unlocked).
-        // When unlocked (Red), two-finger pan & pinch-to-zoom navigates the map without scrolling the pager.
+        // Locked (Green): rotates heading-up to live compass bearing (True/Mag aligned).
+        // Unlocked (Red): double-tap to unlock; 2-finger pan, pinch-zoom & twist-rotate freely
+        // while the perimeter compass locks to the map's direction.
         TrackMapCanvas(
             trackPoints = validTrackPoints,
             camera = activeCamera,
+            fallbackBearingDeg = currentMapTrueBearing,
             baseTileSizePx = baseTileSizePx,
             mapType = activeMapType,
             nightMode = nightMode,
@@ -366,6 +420,7 @@ fun LiveMapPane(
                         var twoFingerActive = false
                         var prevCentroid: Offset? = null
                         var prevSpan: Float? = null
+                        var prevAngleDeg: Float? = null
 
                         while (true) {
                             val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -398,9 +453,16 @@ fun LiveMapPane(
                                     )
                                 }
                                 val span = distSum / pressed.size
+                                val ordered = pressed.sortedBy { it.id.value }
+                                val p1 = ordered[0].position
+                                val p2 = ordered[1].position
+                                val angleDeg = Math.toDegrees(
+                                    atan2((p2.y - p1.y).toDouble(), (p2.x - p1.x).toDouble()),
+                                ).toFloat()
 
                                 val lastCentroid = prevCentroid
                                 val lastSpan = prevSpan
+                                val lastAngle = prevAngleDeg
                                 if (lastCentroid != null && lastSpan != null) {
                                     val panDelta = centroid - lastCentroid
                                     val zoomFactor = if (lastSpan > 2f && span > 2f) {
@@ -408,24 +470,38 @@ fun LiveMapPane(
                                     } else {
                                         1f
                                     }
+                                    val rotDelta = if (lastAngle != null) {
+                                        WearCompassMath.shortestAngleDelta(lastAngle, angleDeg)
+                                    } else {
+                                        0f
+                                    }
                                     val baseCam = manualCamera ?: latestActiveCamera
                                     if (baseCam != null) {
-                                        manualCamera = baseCam.applyTwoFingerTransform(
+                                        val updated = baseCam.applyTwoFingerTransform(
                                             panDeltaX = panDelta.x,
                                             panDeltaY = panDelta.y,
                                             zoomFactor = zoomFactor,
                                             baseTileSizePx = baseTileSizePx,
                                             followRucker = false,
+                                            rotationDeltaDeg = rotDelta,
+                                        )
+                                        manualCamera = updated
+                                        unlockedMapBearing = updated.bearingDegrees.toFloat()
+                                    } else {
+                                        unlockedMapBearing = WearCompassMath.normalizeDegrees(
+                                            unlockedMapBearing - rotDelta,
                                         )
                                     }
                                 }
                                 prevCentroid = centroid
                                 prevSpan = span
+                                prevAngleDeg = angleDeg
                                 // Consume in Initial pass so VerticalPager never scrolls during 2-finger navigation
                                 event.changes.forEach { it.consume() }
                             } else {
                                 prevCentroid = null
                                 prevSpan = null
+                                prevAngleDeg = null
                                 if (twoFingerActive) {
                                     // Keep consuming until the last finger lifts so release doesn't trigger a page swipe
                                     event.changes.forEach { it.consume() }
@@ -434,39 +510,31 @@ fun LiveMapPane(
                         }
                     }
                 }
-                .pointerInput(ruckerHitRadiusPx) {
+                .pointerInput(Unit) {
                     detectTapGestures(
-                        onDoubleTap = { tapOffset ->
-                            val markerCenter = ruckerMarkerPos.offset ?: return@detectTapGestures
-                            val dx = tapOffset.x - markerCenter.x
-                            val dy = tapOffset.y - markerCenter.y
-                            val tappedRucker = (dx * dx + dy * dy) <= (ruckerHitRadiusPx * ruckerHitRadiusPx)
-                            val markerOffScreen = markerCenter.x < 0f ||
-                                markerCenter.x > ruckerMarkerPos.canvasWidth ||
-                                markerCenter.y < 0f ||
-                                markerCenter.y > ruckerMarkerPos.canvasHeight
-
-                            if (tappedRucker || (!latestFollowRucker && markerOffScreen)) {
-                                val nextFollow = !latestFollowRucker
-                                if (!nextFollow) {
-                                    // Preserve current centered viewport seamlessly when unlocking
-                                    manualCamera = latestActiveCamera
-                                } else {
-                                    manualCamera = null
-                                }
-                                followRucker = nextFollow
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onDoubleTap = {
+                            val nextFollow = !latestFollowRucker
+                            if (!nextFollow) {
+                                // Preserve current centered viewport & heading seamlessly when unlocking
+                                unlockedMapBearing = latestMapTrueBearing
+                                manualCamera = latestActiveCamera?.copy(
+                                    bearingDegrees = latestMapTrueBearing.toDouble(),
+                                )
+                            } else {
+                                manualCamera = null
                             }
+                            followRucker = nextFollow
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         },
                     )
                 },
         )
 
-        // Top fade + interactive SAT / TOPO segmented toggle buttons (plus alert badge if active)
+        // Top fade + compact SAT/TOPO & MAG/TRUE controls inset inside the perimeter compass ring
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(54.dp)
+                .height(64.dp)
                 .align(Alignment.TopCenter)
                 .background(
                     Brush.verticalGradient(
@@ -479,74 +547,82 @@ fun LiveMapPane(
             contentAlignment = Alignment.TopCenter,
         ) {
             Column(
-                modifier = Modifier.padding(top = 7.dp),
+                modifier = Modifier.padding(top = 20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(palette.mapScrim.copy(alpha = 0.78f))
-                        .border(1.dp, palette.surfaceBorder, RoundedCornerShape(12.dp))
-                        .padding(2.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
-                    Text(
-                        text = "▼",
-                        fontSize = 7.sp,
-                        color = palette.textMuted,
-                        modifier = Modifier.padding(start = 4.dp, end = 2.dp),
-                    )
-                    MapTypePreference.entries.forEach { option ->
-                        val isSelected = activeMapType == option
-                        val shortBtnLabel = if (option == MapTypePreference.SATELLITE) "SAT" else "TOPO"
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (isSelected) palette.primaryAccent else Color.Transparent)
-                                .clickable(role = Role.RadioButton) {
-                                    localMapType = option
-                                    onMapTypeChange?.invoke(option)
-                                }
-                                .semantics { selected = isSelected }
-                                .padding(horizontal = 7.dp, vertical = 2.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = shortBtnLabel,
-                                fontSize = 9.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isSelected) palette.onPrimaryAccent else palette.textPrimary,
-                            )
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(palette.mapScrim.copy(alpha = 0.80f))
+                            .border(1.dp, palette.surfaceBorder, RoundedCornerShape(10.dp))
+                            .padding(2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        MapTypePreference.entries.forEach { option ->
+                            val isSelected = activeMapType == option
+                            val shortBtnLabel = if (option == MapTypePreference.SATELLITE) "SAT" else "TOPO"
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (isSelected) palette.primaryAccent else Color.Transparent)
+                                    .clickable(role = Role.RadioButton) {
+                                        localMapType = option
+                                        onMapTypeChange?.invoke(option)
+                                    }
+                                    .semantics { selected = isSelected }
+                                    .padding(horizontal = 6.dp, vertical = 1.5.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = shortBtnLabel,
+                                    fontSize = 8.5.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isSelected) palette.onPrimaryAccent else palette.textPrimary,
+                                )
+                            }
                         }
                     }
-                }
-                if (alertText != null) {
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = alertText,
-                        fontSize = 8.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = alertColor,
-                    )
-                }
-            }
-        }
 
-        // Compass North indicator (upper-left safe zone)
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(start = 34.dp, top = 34.dp)
-                .background(palette.mapScrim.copy(alpha = 0.60f), RoundedCornerShape(6.dp))
-                .padding(horizontal = 5.dp, vertical = 1.dp),
-        ) {
-            Text(
-                text = "N",
-                fontSize = 9.sp,
-                fontWeight = FontWeight.Bold,
-                color = palette.primaryAccent,
-            )
+                    // Compact one-tap Magnetic / True North switch
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(palette.mapScrim.copy(alpha = 0.82f))
+                            .border(
+                                width = 1.dp,
+                                color = syncAccentColor.copy(alpha = 0.55f),
+                                shape = RoundedCornerShape(10.dp),
+                            )
+                            .clickable(role = Role.Button) {
+                                val next = !activeUseTrueNorth
+                                localUseTrueNorth = next
+                                onUseTrueNorthChange?.invoke(next)
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            .padding(horizontal = 6.dp, vertical = 2.5.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = if (activeUseTrueNorth) "TRUE" else "MAG",
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = syncAccentColor,
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = if (alertText != null) "$headingBadgeText • $alertText" else headingBadgeText,
+                    fontSize = 8.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (alertText != null) alertColor else syncAccentColor.copy(alpha = 0.92f),
+                )
+            }
         }
 
         // Empty GPS state overlay (positioned cleanly below the centered beacon)
@@ -580,7 +656,7 @@ fun LiveMapPane(
                         ),
                     ),
                 )
-                .padding(top = 10.dp, bottom = 30.dp, start = 30.dp, end = 30.dp),
+                .padding(top = 8.dp, bottom = 26.dp, start = 28.dp, end = 28.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -650,6 +726,15 @@ fun LiveMapPane(
                 }
             }
         }
+
+        // Live perimeter compass synchronized with map bearing (always-green N & North arrow;
+        // slight green outer ring when locked/compass-coordinated, slight red when unlocked/map-coordinated).
+        WearPerimeterCompassOverlay(
+            headingDegrees = displayedCompassHeading.azimuthDegrees,
+            hasLiveReading = displayedCompassHeading.hasLiveReading,
+            ringCoordinationTint = followRucker,
+            modifier = Modifier.fillMaxSize(),
+        )
     }
 }
 
@@ -657,6 +742,7 @@ fun LiveMapPane(
 private fun TrackMapCanvas(
     trackPoints: List<TrackPoint>,
     camera: WearMapCamera?,
+    fallbackBearingDeg: Float,
     baseTileSizePx: Float,
     mapType: MapTypePreference,
     nightMode: NightModePreference,
@@ -700,12 +786,25 @@ private fun TrackMapCanvas(
         val plotHeight = (h - topPad - bottomPad).coerceAtLeast(1f)
         val plotCenterX = leftPad + (plotWidth / 2f)
         val plotCenterY = topPad + (plotHeight / 2f)
+        val pivot = Offset(plotCenterX, plotCenterY)
+        val bearingDeg = (camera?.bearingDegrees?.toFloat() ?: fallbackBearingDeg)
 
         // Draw offline / fallback map backdrop matching Satellite vs Topographic style
+        // Solid base stays unrotated so no blank corners appear; contour/grid lines rotate with map bearing.
         if (mapType == MapTypePreference.TOPOGRAPHIC) {
-            drawTopoFallbackBackground(w, h, nightMode)
+            val topoBase = when (nightMode) {
+                NightModePreference.RED_NIGHT_VISION -> Color(0xFF0A0202)
+                NightModePreference.LIGHT -> Color(0xFFF0ECDF)
+                else -> Color(0xFF141A15)
+            }
+            drawRect(color = topoBase)
+            rotate(degrees = -bearingDeg, pivot = pivot) {
+                drawTopoFallbackContours(w, h, nightMode)
+            }
         } else {
-            drawSatelliteFallbackBackground(w, h, palette)
+            rotate(degrees = -bearingDeg, pivot = pivot) {
+                drawSatelliteFallbackBackground(w, h, palette)
+            }
         }
 
         if (trackPoints.isEmpty()) {
@@ -717,7 +816,7 @@ private fun TrackMapCanvas(
         }
 
         // Compute Web Mercator screen scale so tiles AND GPS track share exact pixel alignment
-        // during both locked tracking and smooth two-finger pan/zoom navigation
+        // during both locked heading-up tracking and smooth two-finger pan/zoom/rotate navigation
         val cam = camera ?: return@Canvas
         val tileZoom = cam.tileZoom
         val centerTileX = cam.centerTileX
@@ -725,7 +824,7 @@ private fun TrackMapCanvas(
         val tileCoords = trackPoints.map { latLonToTileCoords(it.latitude, it.longitude, tileZoom) }
         val tileSizePx = (baseTileSizePx * cam.fractionalTileScale).toFloat()
 
-        // Draw cached Esri Satellite or Topographic slippy map tiles beneath the GPS track
+        // Draw cached Esri Satellite or Topographic slippy map tiles rotated to match compass bearing
         val maxTile = (1 shl tileZoom) - 1
         val centerTileXi = floor(centerTileX).toInt()
         val centerTileYi = floor(centerTileY).toInt()
@@ -736,22 +835,24 @@ private fun TrackMapCanvas(
             else -> 0.85f
         }
         var drewAnyTile = false
-        for (dx in -1..1) {
-            for (dy in -1..1) {
-                val tx = (centerTileXi + dx).coerceIn(0, maxTile)
-                val ty = (centerTileYi + dy).coerceIn(0, maxTile)
-                val tileBmp = WearMapTileCache.get(mapType, tileZoom, tx, ty) ?: continue
-                val left = (plotCenterX + ((tx - centerTileX) * tileSizePx)).roundToInt()
-                val top = (plotCenterY + ((ty - centerTileY) * tileSizePx)).roundToInt()
-                val sizeInt = (tileSizePx + 1f).roundToInt()
-                drawImage(
-                    image = tileBmp,
-                    dstOffset = IntOffset(left, top),
-                    dstSize = IntSize(sizeInt, sizeInt),
-                    alpha = tileAlpha,
-                    colorFilter = tileFilter,
-                )
-                drewAnyTile = true
+        rotate(degrees = -bearingDeg, pivot = pivot) {
+            for (dx in -1..1) {
+                for (dy in -1..1) {
+                    val tx = (centerTileXi + dx).coerceIn(0, maxTile)
+                    val ty = (centerTileYi + dy).coerceIn(0, maxTile)
+                    val tileBmp = WearMapTileCache.get(mapType, tileZoom, tx, ty) ?: continue
+                    val left = (plotCenterX + ((tx - centerTileX) * tileSizePx)).roundToInt()
+                    val top = (plotCenterY + ((ty - centerTileY) * tileSizePx)).roundToInt()
+                    val sizeInt = (tileSizePx + 1f).roundToInt()
+                    drawImage(
+                        image = tileBmp,
+                        dstOffset = IntOffset(left, top),
+                        dstSize = IntSize(sizeInt, sizeInt),
+                        alpha = tileAlpha,
+                        colorFilter = tileFilter,
+                    )
+                    drewAnyTile = true
+                }
             }
         }
         if (drewAnyTile && nightMode != NightModePreference.LIGHT && nightMode != NightModePreference.RED_NIGHT_VISION) {
@@ -760,113 +861,119 @@ private fun TrackMapCanvas(
         }
         if (unusedRevision < 0) return@Canvas
 
-        if (trackPoints.size == 1) {
-            val (tx, ty) = tileCoords.first()
-            val pos = Offset(
-                x = plotCenterX + ((tx - centerTileX) * tileSizePx).toFloat(),
-                y = plotCenterY + ((ty - centerTileY) * tileSizePx).toFloat(),
-            )
-            ruckerMarkerPos.offset = pos
-            drawCircle(color = ruckerHaloColor, radius = 14.dp.toPx(), center = pos)
-            drawCircle(color = palette.mapMarkerOutline, radius = 6.dp.toPx(), center = pos)
-            drawCircle(color = ruckerColor, radius = 4.2.dp.toPx(), center = pos)
-            return@Canvas
-        }
-
-        val screenPoints = tileCoords.map { (tx, ty) ->
-            Offset(
-                x = plotCenterX + ((tx - centerTileX) * tileSizePx).toFloat(),
-                y = plotCenterY + ((ty - centerTileY) * tileSizePx).toFloat(),
-            )
-        }
-
-        val path = Path().apply {
-            moveTo(screenPoints.first().x, screenPoints.first().y)
-            for (i in 1 until screenPoints.size) {
-                lineTo(screenPoints[i].x, screenPoints[i].y)
+        rotate(degrees = -bearingDeg, pivot = pivot) {
+            if (trackPoints.size == 1) {
+                val (tx, ty) = tileCoords.first()
+                val pos = Offset(
+                    x = plotCenterX + ((tx - centerTileX) * tileSizePx).toFloat(),
+                    y = plotCenterY + ((ty - centerTileY) * tileSizePx).toFloat(),
+                )
+                ruckerMarkerPos.offset = pos
+                drawCircle(color = ruckerHaloColor, radius = 14.dp.toPx(), center = pos)
+                drawCircle(color = palette.mapMarkerOutline, radius = 6.dp.toPx(), center = pos)
+                drawCircle(color = ruckerColor, radius = 4.2.dp.toPx(), center = pos)
+                return@rotate
             }
-        }
 
-        // Glow halo beneath track
-        drawPath(
-            path = path,
-            color = palette.mapTrackGlow,
-            style = Stroke(
-                width = 8.dp.toPx(),
-                cap = StrokeCap.Round,
-                join = StrokeJoin.Round,
-            ),
-        )
-
-        // Crisp primary route polyline
-        drawPath(
-            path = path,
-            color = palette.mapTrackStroke,
-            style = Stroke(
-                width = 3.2.dp.toPx(),
-                cap = StrokeCap.Round,
-                join = StrokeJoin.Round,
-            ),
-        )
-
-        // Start marker
-        val startPt = screenPoints.first()
-        drawCircle(color = palette.mapMarkerOutline, radius = 4.5.dp.toPx(), center = startPt)
-        drawCircle(color = palette.mapStartMarker, radius = 3.dp.toPx(), center = startPt)
-
-        // Current rucker position marker (green when map follows/centers on rucker, red when unlocked)
-        val currentPt = screenPoints.last()
-        ruckerMarkerPos.offset = currentPt
-        drawCircle(color = ruckerHaloColor, radius = 12.dp.toPx(), center = currentPt)
-
-        val prevPt = screenPoints.dropLast(1).lastOrNull { prev ->
-            val dx = currentPt.x - prev.x
-            val dy = currentPt.y - prev.y
-            (dx * dx + dy * dy) > 4f
-        }
-        if (prevPt != null) {
-            val angle = atan2(
-                (currentPt.y - prevPt.y).toDouble(),
-                (currentPt.x - prevPt.x).toDouble(),
-            )
-            val tipDist = 11.5.dp.toPx()
-            val wingDist = 5.8.dp.toPx()
-            val tip = Offset(
-                currentPt.x + (cos(angle) * tipDist).toFloat(),
-                currentPt.y + (sin(angle) * tipDist).toFloat(),
-            )
-            val leftWing = Offset(
-                currentPt.x + (cos(angle + 2.35) * wingDist).toFloat(),
-                currentPt.y + (sin(angle + 2.35) * wingDist).toFloat(),
-            )
-            val rightWing = Offset(
-                currentPt.x + (cos(angle - 2.35) * wingDist).toFloat(),
-                currentPt.y + (sin(angle - 2.35) * wingDist).toFloat(),
-            )
-            val arrowPath = Path().apply {
-                moveTo(tip.x, tip.y)
-                lineTo(leftWing.x, leftWing.y)
-                lineTo(rightWing.x, rightWing.y)
-                close()
+            val screenPoints = tileCoords.map { (tx, ty) ->
+                Offset(
+                    x = plotCenterX + ((tx - centerTileX) * tileSizePx).toFloat(),
+                    y = plotCenterY + ((ty - centerTileY) * tileSizePx).toFloat(),
+                )
             }
-            drawPath(path = arrowPath, color = ruckerColor)
-        }
 
-        drawCircle(color = palette.mapMarkerOutline, radius = 5.2.dp.toPx(), center = currentPt)
-        drawCircle(color = ruckerColor, radius = 3.5.dp.toPx(), center = currentPt)
+            val path = Path().apply {
+                moveTo(screenPoints.first().x, screenPoints.first().y)
+                for (i in 1 until screenPoints.size) {
+                    lineTo(screenPoints[i].x, screenPoints[i].y)
+                }
+            }
+
+            // Glow halo beneath track
+            drawPath(
+                path = path,
+                color = palette.mapTrackGlow,
+                style = Stroke(
+                    width = 8.dp.toPx(),
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round,
+                ),
+            )
+
+            // Crisp primary route polyline
+            drawPath(
+                path = path,
+                color = palette.mapTrackStroke,
+                style = Stroke(
+                    width = 3.2.dp.toPx(),
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round,
+                ),
+            )
+
+            // Start marker
+            val startPt = screenPoints.first()
+            drawCircle(color = palette.mapMarkerOutline, radius = 4.5.dp.toPx(), center = startPt)
+            drawCircle(color = palette.mapStartMarker, radius = 3.dp.toPx(), center = startPt)
+
+            // Current rucker position marker (green when map follows/centers on rucker, red when unlocked)
+            val currentPt = screenPoints.last()
+            ruckerMarkerPos.offset = currentPt
+            drawCircle(color = ruckerHaloColor, radius = 12.dp.toPx(), center = currentPt)
+
+            val prevPt = screenPoints.dropLast(1).lastOrNull { prev ->
+                val dx = currentPt.x - prev.x
+                val dy = currentPt.y - prev.y
+                (dx * dx + dy * dy) > 4f
+            }
+            if (prevPt != null) {
+                val angle = atan2(
+                    (currentPt.y - prevPt.y).toDouble(),
+                    (currentPt.x - prevPt.x).toDouble(),
+                )
+                val tipDist = 11.5.dp.toPx()
+                val wingDist = 5.8.dp.toPx()
+                val tip = Offset(
+                    currentPt.x + (cos(angle) * tipDist).toFloat(),
+                    currentPt.y + (sin(angle) * tipDist).toFloat(),
+                )
+                val leftWing = Offset(
+                    currentPt.x + (cos(angle + 2.35) * wingDist).toFloat(),
+                    currentPt.y + (sin(angle + 2.35) * wingDist).toFloat(),
+                )
+                val rightWing = Offset(
+                    currentPt.x + (cos(angle - 2.35) * wingDist).toFloat(),
+                    currentPt.y + (sin(angle - 2.35) * wingDist).toFloat(),
+                )
+                val arrowPath = Path().apply {
+                    moveTo(tip.x, tip.y)
+                    lineTo(leftWing.x, leftWing.y)
+                    lineTo(rightWing.x, rightWing.y)
+                    close()
+                }
+                drawPath(path = arrowPath, color = ruckerColor)
+            }
+
+            drawCircle(color = palette.mapMarkerOutline, radius = 5.2.dp.toPx(), center = currentPt)
+            drawCircle(color = ruckerColor, radius = 3.5.dp.toPx(), center = currentPt)
+        }
     }
 }
 
 private fun DrawScope.drawSatelliteFallbackBackground(w: Float, h: Float, palette: WearColorPalette) {
     val gridStep = 28.dp.toPx()
-    var x = gridStep
-    while (x < w) {
-        drawLine(color = palette.mapGrid, start = Offset(x, 0f), end = Offset(x, h), strokeWidth = 1f)
+    val startX = -w * 0.5f
+    val endX = w * 1.5f
+    val startY = -h * 0.5f
+    val endY = h * 1.5f
+    var x = startX
+    while (x < endX) {
+        drawLine(color = palette.mapGrid, start = Offset(x, startY), end = Offset(x, endY), strokeWidth = 1f)
         x += gridStep
     }
-    var y = gridStep
-    while (y < h) {
-        drawLine(color = palette.mapGrid, start = Offset(0f, y), end = Offset(w, y), strokeWidth = 1f)
+    var y = startY
+    while (y < endY) {
+        drawLine(color = palette.mapGrid, start = Offset(startX, y), end = Offset(endX, y), strokeWidth = 1f)
         y += gridStep
     }
     val center = Offset(w / 2f, h * 0.44f)
@@ -880,16 +987,11 @@ private fun DrawScope.drawSatelliteFallbackBackground(w: Float, h: Float, palett
     }
 }
 
-private fun DrawScope.drawTopoFallbackBackground(
+private fun DrawScope.drawTopoFallbackContours(
     w: Float,
     h: Float,
     nightMode: NightModePreference,
 ) {
-    val topoBase = when (nightMode) {
-        NightModePreference.RED_NIGHT_VISION -> Color(0xFF0A0202)
-        NightModePreference.LIGHT -> Color(0xFFF0ECDF)
-        else -> Color(0xFF141A15)
-    }
     val contourMinor = when (nightMode) {
         NightModePreference.RED_NIGHT_VISION -> Color(0xFF330A0A)
         NightModePreference.LIGHT -> Color(0xFFC9BEA5)
@@ -900,8 +1002,6 @@ private fun DrawScope.drawTopoFallbackBackground(
         NightModePreference.LIGHT -> Color(0xFFA89674)
         else -> Color(0xFF3E5240)
     }
-
-    drawRect(color = topoBase)
 
     // Smooth organic topographic elevation contour loops (index + intermediate contours)
     val peaks = listOf(

@@ -311,7 +311,7 @@ fun WearProfileSettingsScreen(
                 secondaryLabel = {
                     Text(
                         text = if (autoPauseOn) {
-                            "Pauses after >45s stopped"
+                            "30s avg <0.35 m/s • resumes on move"
                         } else {
                             "Off — manual pause only"
                         },

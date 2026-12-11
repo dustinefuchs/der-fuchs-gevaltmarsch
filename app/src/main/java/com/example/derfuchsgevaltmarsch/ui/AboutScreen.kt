@@ -86,20 +86,40 @@ fun AboutScreen(
                 }
             }
 
-            // Section 1: How to Operate
-            AboutSectionCard(title = "1. HOW TO OPERATE") {
+            // Section 1: User Guide & How to Operate
+            AboutSectionCard(title = "1. USER GUIDE — HOW TO OPERATE") {
                 SubSectionHeading("Recording a Ruck on Phone")
-                BulletLine("Tap ▶ Record a Ruck on Phone on the Main Screen.")
-                BulletLine("Select Pack Weight using the 4 custom presets or fine-tune in 1 lb / 1 kg steps, set Target Pace (±15s), and choose the Terrain Surface.")
-                BulletLine("External BLE HR Monitor (Optional): Tap Scan BLE HR Monitor to pair any standard Bluetooth Low Energy heart-rate strap or armband (Heart Rate Service 0x180D / 0x2A37). If no external monitor is connected & synced, all HR-dependent features (BPM, Keytel HR Energy, HR graph, and VO2 Max) stay hidden and phone recording runs purely on GPS, barometer/altitude, and Pandolf load physics.")
-                BulletLine("Tap ▶ Start Phone Ruck. During the march you can switch between Satellite and Topographic maps, Pause/Resume, or Stop & Save (with confirmation).")
+                BulletLine("Tap the floating ▶ Record a Ruck on Phone button at the bottom of the Main Screen (or History view).")
+                BulletLine("Configure Pack Weight using the 4 custom presets or 1 lb / 1 kg steps, set Target Pace (±15s), and pick your Terrain Surface. Your last-used defaults are remembered automatically.")
+                BulletLine("External BLE HR Monitor (Optional): Tap Scan BLE HR Monitor to pair any standard Bluetooth Low Energy chest strap or armband (Heart Rate Service 0x180D / 0x2A37). When unpaired, all HR-dependent stats (BPM, Keytel HR Energy, HR graph, and VO2 Max) stay hidden and phone recording runs on GPS, barometer/altitude, and Pandolf load physics.")
+                BulletLine("Tap the floating ▶ Start Phone Ruck button. During GPS warmup ('Chasing GPS Lock'), wait for a crisp satellite lock or tap ▶ Start Now Anyway.")
+                BulletLine("Active Controls: Pause / Resume, Stop & Save (with confirmation), and 🔒 Pocket Lock float cleanly at the bottom of the screen while all metric cards scroll smoothly above them.")
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
 
-                SubSectionHeading("Recording on Wear OS Watch")
-                BulletLine("Tap the Fox + Settings Cog icon on the watch start page to edit profiles, height/weight biometrics, units, night mode, and map style.")
-                BulletLine("Physical Watch Buttons (Samsung standard Home/Back/Wallet behavior stays intact outside workouts): tap the center/Quick button to start a ruck; during a ruck, short-press the lower button to Pause/Resume and long-press (0.65s) to Stop & Save.")
-                BulletLine("Finished watch workouts and profile edits sync automatically with the phone app via the Wear Data Layer.")
+                SubSectionHeading("Pocket Lock Mode (OLED Black Screen & Manual Brightness)")
+                BulletLine("Tap 🔒 Pocket Lock during an active phone ruck to switch to a pure-black OLED screen that prevents accidental pocket touches while keeping GPS active — slip the phone into your pocket without pressing the Power button.")
+                BulletLine("Fixed Manual Brightness: Pocket Lock starts at high brightness (95%) and disables the phone's ambient-light auto-brightness so the unlock bar stays clearly visible even when moving straight from a dark pocket into bright daylight.")
+                BulletLine("Adjusting Brightness Safely: The brightness slider starts locked so pocket movement cannot dim your screen. Hold the Brightness Lock button for 1.5 seconds to unlock the slider, drag to your preferred brightness (5%–100%), then hold the Brightness Lock button for 1.5 seconds again to re-lock it.")
+                BulletLine("Exiting Pocket Lock: Press and hold the bottom Unlock bar for 1.5 seconds until haptic confirmation fires. Normal system/adaptive brightness restores automatically on unlock.")
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
+
+                SubSectionHeading("Interactive Live Map, Full-Screen Half-Compass & Fox Halo (Phone & Watch)")
+                BulletLine("Full-Screen Map & Embedded North Arrow (Phone): Embedded (non-full-screen) maps display a compact rotating bright-green North arrow badge below ⛶ Full so you always see North as the map rotates. Tap ⛶ Full in the top-left corner of the live recording map or any saved workout map to expand edge-to-edge with 1-finger panning, pinch-to-zoom, and 2-finger rotation. Tap ✕ Exit or press Android Back to return immediately.")
+                BulletLine("Live Half-Compass & Scale HUD (Phone Full-Screen): During an active phone ruck, a semicircular Half-Compass rises along the bottom displaying your bearing along the curved perimeter (with always-green N and North arrow even in Red Night Vision), a one-tap MAG | TRUE North toggle (applying live GPS magnetic declination), and live ruck telemetry inside the dome. Along the far bottom, the Speed Heatmap key doubles as a dynamic cartographic Scale Bar that resizes in real time as you zoom.")
+                BulletLine("Heading-Up Rotation & Compass-Map Sync (Phone & Watch): When Locked to the rucker, the navigation map stays strictly centered and automatically rotates heading-up to match your live compass direction (aligned with True or Magnetic North, falling back to North-up if no compass heading is available), and the outer compass ring glows slight green. Manual pan and rotation are locked out while Locked (pinch-to-zoom remains centered on your icon) — double-tap anywhere on the map to Unlock first. While Unlocked, you can freely pan, zoom, and rotate while the compass locks to the map's bearing (in True or Magnetic North) and the outer compass ring turns slight red; double-tap again to snap back centered on the rucker. The map always faces the exact True or Magnetic value shown on the compass graphic.")
+                BulletLine("Fox / Rucker Halo Status: A Green halo means the map is Locked (heading-up & compass-coordinated; pan/rotate guarded); a Red halo means the map is Unlocked for free exploration (compass locked to map bearing).")
+                BulletLine("Gesture Navigation: On scrolled card views and the Watch map, use 2 fingers to pan, pinch-to-zoom, and twist-rotate (after double-tapping to unlock in live mode) so single-finger swipes keep scrolling/paging smoothly. Inside the Phone Full-Screen Map, single-finger panning, pinch-to-zoom, and 2-finger rotation work naturally once unlocked.")
+                BulletLine("Map Style & Heatmap: Switch between Satellite and Topographic views directly on the map overlay. Route lines render as a continuous thermal speed heatmap (blue = slow climbs, cyan/green = steady tempo, amber = brisk pace, red-orange = fastest surges).")
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
+
+                SubSectionHeading("Wear OS Watch Controls & Perimeter Compass")
+                BulletLine("Active Watch Compass: The rotating outer bezel around both the Watch Data HUD and Live Map displays live heading degrees, a fixed 12 o'clock lubber pointer, and enlarged upright N / E / S / W cardinal letters (with N largest). Both the N letter and North arrow stay bright green in every theme — including Red Night Vision — for instant orientation. On the Live Map, the outer ring tints slight green when locked heading-up to your compass and slight red when unlocked to match the map direction, with a one-tap TRUE / MAG switch beside SAT | TOPO.")
+                BulletLine("Physical Watch Buttons (standard Home/Back/Wallet behavior stays intact outside workouts): tap the center/Quick button to start a ruck; during a ruck, short-press the lower button to Pause/Resume and long-press (0.65s) to Stop & Save.")
+                BulletLine("Swipe vertically on the active watch screen to switch between the Data HUD + Perimeter Compass and the Full-Screen Live Map (double-tap anywhere on the map to lock/unlock camera follow).")
+                BulletLine("Tap the Fox + Settings Cog icon on the watch start page to edit profiles, height/weight biometrics, units, auto-pause, night mode, and map style. Finished watch workouts and profile changes sync automatically to your phone via the Wear Data Layer (or tap ⌚ Sync Rucks from Watch on the Main Screen).")
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
 
@@ -120,9 +140,9 @@ fun AboutScreen(
                 HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
 
                 SubSectionHeading("Workout Data View, Maps & Fox Time Scrubber")
-                BulletLine("Tap 📊 Workout Data View on the Main Screen to open your history and select any workout for full analysis.")
-                BulletLine("Toggle between Satellite and Topographic maps directly on the map overlay. Track segments, the Elevation Profile, and the Heart Rate Profile all share the same thermal speed heatmap (blue = slower climbs, cyan/green = steady tempo, amber = brisk pace, red-orange = fastest surges).")
-                BulletLine("Drag the Route Time Scrubber or press ▶ Play to move the Fox marker simultaneously along the map track, elevation profile, and (when recorded) heart-rate chart while viewing live Speed, Distance, Elevation, and HR.")
+                BulletLine("Tap 📊 Workout Data View on the Main Screen to open your history (long-hold any ruck card to delete it) and tap any workout for full post-march analysis.")
+                BulletLine("Toggle between Satellite and Topographic maps directly on the map overlay. Track segments, the Elevation Profile, and the Heart Rate Profile all share the same continuous thermal speed heatmap.")
+                BulletLine("Drag the Route Time Scrubber or press ▶ Play to move the Fox marker simultaneously along the map track, elevation profile, and (when recorded) heart-rate chart while inspecting instantaneous Speed, Distance, Elevation, and HR.")
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
 
@@ -132,7 +152,7 @@ fun AboutScreen(
                 BulletLine("Enabling Use Corrected MET replaces the fixed 3.5 mL/kg/min 1-MET assumption with your individualized Resting Metabolic Rate (RMR) derived from gender, age, height, weight, and latest body composition across all live and post-workout MET, Pandolf, Progression, and VO2 Max calculations.")
                 BulletLine("Choose System, Light, Dark, or Red Night Vision mode for low-light field visibility.")
                 BulletLine("Load or clear the built-in 1.5-year sample dataset (35 mixed HR and phone-only non-HR rucks plus 35 trending Weight, Body Fat %, and Muscle Mass % check-ins) from the Main Screen or Settings to explore analytics safely without affecting real logs.")
-                BulletLine("Use Save Backup (.json) or Share / Transfer in Settings to back up all workouts, GPS tracks, body-composition history, profiles, gender, birth date, Corrected MET settings, and preferences into one file.")
+                BulletLine("Use Export All CSV, Save Backup (.json), or Share / Restore in Settings to save spreadsheet summaries or complete lossless backups directly into Downloads/DerFuchsGevaltmarsch/.")
             }
 
             // Section 2: Calorie Calculation Models
@@ -224,7 +244,7 @@ fun AboutScreen(
                 SubSectionHeading("Pace, Splits, Auto-Pause & Elevation Gain")
                 BulletLine("Current Pace: derived from instantaneous GPS speed (1609.344 / V for min/mi; 1000 / V for min/km). Average Pace = active elapsed time / total distance.")
                 BulletLine("Target Pace Alerts: triggers haptic vibration when current pace drifts beyond Target Pace ± 60 seconds (rate-limited to every 30s).")
-                BulletLine("Auto-Pause & Auto-Resume (ON by default, configurable in Settings): when enabled, a ruck is only auto-paused if location data stops or rucking speed drops below ~0.8 mph (0.35 m/s) for over 45 seconds, and resumes automatically once you begin rucking again.")
+                BulletLine("Auto-Pause & Auto-Resume (ON by default, configurable in Settings): Auto-pauses if your last 30-second rolling average speed drops below 0.35 m/s (~0.78 mph) or if valid GPS fixes stop for over 45 seconds. Resumes automatically when fresh GPS returns and either your last 5-second rolling average speed is ≥ 0.55 m/s (~1.23 mph) or the last 2 consecutive ticks are ≥ 0.85 m/s (~1.90 mph). Manual Pause always waits until you tap Resume.")
                 BulletLine("Elevation: uses EMA-smoothed barometric pressure 44330 × (1 − (P / 1013.25)^0.1903) with a 2.0 m hysteresis threshold; phones without a barometer fall back to smoothed GPS altitude with a 4.0 m hysteresis threshold and source-switch re-baselining.")
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
@@ -295,9 +315,10 @@ fun AboutScreen(
 
             // Section 4: Data Formats, Health Connect & Units
             AboutSectionCard(title = "4. EXPORT FORMATS, HEALTH CONNECT & UNITS") {
+                BulletLine("Direct Downloads Folder: GPX, KML, single-workout CSV, Export All CSV, and Full Backups (.json) save directly into Downloads/DerFuchsGevaltmarsch/ with a 1-tap Share button right after saving.")
                 BulletLine("Health Connect Sync: Exports ExerciseSession, Distance, ElevationGained, ActiveCaloriesBurned, and conditional HeartRate records (omitted when no HR monitor was used); imports and writes Height, Weight, BodyFat, and LeanBodyMass records.")
                 BulletLine("GPX / KML: standard GPS route tracks (latitude, longitude, elevation, timestamps) for mapping tools and third-party fitness importers.")
-                BulletLine("CSV: single-workout spreadsheet with metadata header (pack weight, body weight, terrain, VO2 Max) and configurable thinning interval.")
+                BulletLine("CSV: single-workout spreadsheet with metadata header (pack weight, body weight, terrain, VO2 Max) and configurable thinning interval, plus Export All CSV in Settings for a combined spreadsheet of every recorded ruck.")
                 BulletLine("Full Backup (.json): lossless versioned archive containing every workout (all samples & splits), all body-composition check-ins, all custom profiles, biometrics, pack presets, night mode, and map preferences.")
                 BulletLine("Canonical Conversions: 1 mi = 1609.344 m • 1 kg = 2.20462 lb • 1 m = 3.28084 ft • 1 kcal = 4.184 kJ • 1 fl oz = 29.5735 mL.")
             }
@@ -317,7 +338,7 @@ fun AboutScreen(
                 BulletLine("Location Access: GPS is only ever requested while an active ruck is warming up, recording, or auto-paused waiting for movement—never when idle or manually paused.")
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(96.dp))
         }
     }
 }

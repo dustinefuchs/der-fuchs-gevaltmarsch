@@ -2,9 +2,14 @@ package com.example.derfuchsgevaltmarsch.ui
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.PointF
+import android.os.SystemClock
+import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.ViewParent
 import android.widget.FrameLayout
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,17 +19,21 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -32,15 +41,26 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -48,13 +68,16 @@ import com.example.derfuchsgevaltmarsch.core.calculations.GpsLocationFilter
 import com.example.derfuchsgevaltmarsch.core.calculations.SplitCalculator
 import com.example.derfuchsgevaltmarsch.core.calculations.UnitFormatter
 import com.example.derfuchsgevaltmarsch.core.models.MapTypePreference
+import com.example.derfuchsgevaltmarsch.core.models.NightModePreference
 import com.example.derfuchsgevaltmarsch.core.models.RuckSample
 import com.example.derfuchsgevaltmarsch.core.models.UnitPreferences
+import com.example.derfuchsgevaltmarsch.ui.theme.LocalNightMode
 import org.maplibre.android.MapLibre
+import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.geometry.LatLngBounds
-import org.maplibre.android.gestures.MoveGestureDetector
+import org.maplibre.android.gestures.StandardScaleGestureDetector
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
@@ -62,7 +85,7 @@ import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
-import org.maplibre.android.style.layers.SymbolLayer
+import org.maplibre.android.style.layers.TransitionOptions
 import org.maplibre.android.style.sources.GeoJsonOptions
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.geojson.FeatureCollection
@@ -74,15 +97,48 @@ private const val ESRI_SATELLITE_LAYER_ID = "esri-satellite-layer"
 private const val ESRI_TOPO_LAYER_ID = "esri-topo-layer"
 
 private const val TRACK_ROUTE_SOURCE_ID = "ruck-track-route-source"
-private const val FOX_MARKER_SOURCE_ID = "ruck-fox-marker-source"
 
 private const val TRACK_CASING_LAYER_ID = "ruck-track-casing-layer"
 private const val TRACK_GLOW_LAYER_ID = "ruck-track-glow-layer"
 private const val TRACK_SPEED_LAYER_ID = "ruck-track-speed-layer"
-private const val FOX_MARKER_LAYER_ID = "ruck-fox-marker-layer"
-private const val FOX_ICON_IMAGE_ID = "ruck-fox-scrubber-icon"
 
 private const val DEFAULT_LIVE_ZOOM = 16.2
+
+/**
+ * Immutable snapshot of a MapLibre viewport (center, zoom, bearing) used to preserve
+ * exact camera framing when switching between embedded and full-screen map views.
+ */
+@Immutable
+data class MapCameraSnapshot(
+    val latitude: Double,
+    val longitude: Double,
+    val zoom: Double,
+    val bearingDegrees: Double = 0.0,
+) {
+    fun isValid(): Boolean =
+        GpsLocationFilter.isValidCoordinate(latitude, longitude) &&
+            zoom.isFinite() && zoom > 0.0 &&
+            bearingDegrees.isFinite()
+}
+
+private class LockedCameraTracker {
+    var lastUpdateUptimeMs: Long = 0L
+    var lastLat: Double = Double.NaN
+    var lastLng: Double = Double.NaN
+    var lastBearingDeg: Float = Float.NaN
+
+    fun clearTarget() {
+        lastLat = Double.NaN
+        lastLng = Double.NaN
+    }
+
+    fun resetAll() {
+        lastUpdateUptimeMs = 0L
+        lastLat = Double.NaN
+        lastLng = Double.NaN
+        lastBearingDeg = Float.NaN
+    }
+}
 
 private fun buildLineGradientExpression(stops: List<HeatmapGradientStop>): Expression {
     if (stops.size < 2) {
@@ -118,9 +174,25 @@ private class TwoFingerMapContainer(
 ) : FrameLayout(context) {
 
     var mapLibreMap: MapLibreMap? = null
+    var allowSingleFingerPan: Boolean = false
+    var isLockedMode: Boolean = false
     var onTwoFingerGestureChange: ((Boolean) -> Unit)? = null
+    var onDoubleTap: (() -> Unit)? = null
 
     private var twoFingerGestureActive: Boolean = false
+    private var suppressUntilUp: Boolean = false
+
+    private val doubleTapDetector = GestureDetector(
+        context,
+        object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDoubleTap(e: MotionEvent): Boolean {
+                val callback = onDoubleTap ?: return false
+                suppressUntilUp = true
+                callback.invoke()
+                return true
+            }
+        },
+    )
 
     init {
         addView(
@@ -148,10 +220,56 @@ private class TwoFingerMapContainer(
         val action = ev.actionMasked
         val pointerCount = ev.pointerCount
 
+        if (suppressUntilUp) {
+            if (action == MotionEvent.ACTION_DOWN) {
+                suppressUntilUp = false
+            } else {
+                if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                    suppressUntilUp = false
+                    setParentsDisallowIntercept(false)
+                }
+                return true
+            }
+        }
+
+        if (!twoFingerGestureActive && pointerCount == 1) {
+            if (doubleTapDetector.onTouchEvent(ev) && suppressUntilUp) {
+                // Cancel any partial touch sequence in MapView so micro-movement on the
+                // second tap never registers as a pan gesture.
+                val cancelEv = MotionEvent.obtain(ev)
+                cancelEv.action = MotionEvent.ACTION_CANCEL
+                super.dispatchTouchEvent(cancelEv)
+                cancelEv.recycle()
+                return true
+            }
+        }
+
+        // In full-screen map mode there is no outer scrolling container, so allow natural
+        // 1-finger pan + 2-finger rotate when unlocked; in locked mode only pinch-zoom and
+        // double-tap unlock are permitted.
+        if (allowSingleFingerPan) {
+            mapLibreMap?.uiSettings?.apply {
+                isScrollGesturesEnabled = !isLockedMode
+                isRotateGesturesEnabled = !isLockedMode
+            }
+            when (action) {
+                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_MOVE -> {
+                    setParentsDisallowIntercept(true)
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    setParentsDisallowIntercept(false)
+                }
+            }
+            return super.dispatchTouchEvent(ev)
+        }
+
         when (action) {
             MotionEvent.ACTION_DOWN -> {
                 setTwoFingerActive(false)
-                mapLibreMap?.uiSettings?.isScrollGesturesEnabled = false
+                mapLibreMap?.uiSettings?.apply {
+                    isScrollGesturesEnabled = false
+                    isRotateGesturesEnabled = !isLockedMode
+                }
                 setParentsDisallowIntercept(false)
                 super.dispatchTouchEvent(ev)
                 // Return true so we keep receiving ACTION_POINTER_DOWN if a second finger lands,
@@ -162,7 +280,10 @@ private class TwoFingerMapContainer(
             MotionEvent.ACTION_POINTER_DOWN -> {
                 if (pointerCount >= 2) {
                     setTwoFingerActive(true)
-                    mapLibreMap?.uiSettings?.isScrollGesturesEnabled = true
+                    mapLibreMap?.uiSettings?.apply {
+                        isScrollGesturesEnabled = !isLockedMode
+                        isRotateGesturesEnabled = !isLockedMode
+                    }
                     setParentsDisallowIntercept(true)
                 }
                 return super.dispatchTouchEvent(ev)
@@ -171,7 +292,10 @@ private class TwoFingerMapContainer(
             MotionEvent.ACTION_MOVE -> {
                 return if (pointerCount >= 2) {
                     setTwoFingerActive(true)
-                    mapLibreMap?.uiSettings?.isScrollGesturesEnabled = true
+                    mapLibreMap?.uiSettings?.apply {
+                        isScrollGesturesEnabled = !isLockedMode
+                        isRotateGesturesEnabled = !isLockedMode
+                    }
                     setParentsDisallowIntercept(true)
                     super.dispatchTouchEvent(ev)
                 } else if (twoFingerGestureActive) {
@@ -212,6 +336,7 @@ private class TwoFingerMapContainer(
 @Composable
 fun SatelliteMapView(
     samples: List<RuckSample>,
+    modifier: Modifier = Modifier,
     selectedSampleIndex: Int = 0,
     units: UnitPreferences = UnitPreferences(),
     mapType: MapTypePreference = MapTypePreference.SATELLITE,
@@ -221,11 +346,21 @@ fun SatelliteMapView(
     followRucker: Boolean = isLiveMode,
     onFollowRuckerChange: ((Boolean) -> Unit)? = null,
     onMapGestureActiveChange: ((Boolean) -> Unit)? = null,
-    modifier: Modifier = Modifier
-        .fillMaxWidth()
-        .height(250.dp),
+    isFullScreen: Boolean = false,
+    onToggleFullScreen: (() -> Unit)? = null,
+    bottomOverlayPadding: Dp = 8.dp,
+    showBottomOverlays: Boolean = true,
+    hintBelowMapTypeToggle: String? = null,
+    targetMapBearingDegrees: Float? = null,
+    onCameraBearingChange: ((Float) -> Unit)? = null,
+    onMetersPerPixelChange: ((Double) -> Unit)? = null,
+    initialCameraSnapshot: MapCameraSnapshot? = null,
+    onCameraSnapshotChange: ((MapCameraSnapshot) -> Unit)? = null,
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val isRedNv = LocalNightMode.current == NightModePreference.RED_NIGHT_VISION
     remember { MapLibre.getInstance(context) }
 
     val mapView = remember { MapView(context) }
@@ -234,22 +369,60 @@ fun SatelliteMapView(
     var loadedStyle by remember { mutableStateOf<Style?>(null) }
     var localMapType by remember(mapType) { mutableStateOf(mapType) }
     var localFollow by remember(isLiveMode) { mutableStateOf(isLiveMode) }
-    var hasInitializedCamera by remember { mutableStateOf(false) }
+    var currentCameraBearingDeg by remember {
+        mutableFloatStateOf(
+            initialCameraSnapshot?.takeIf { it.isValid() }?.bearingDegrees?.toFloat() ?: 0f,
+        )
+    }
+    var isUserScaling by remember { mutableStateOf(false) }
+    var isRelocking by remember { mutableStateOf(false) }
+    var mapViewportSize by remember { mutableStateOf(IntSize.Zero) }
+    val foxScreenOffsetState = remember { mutableStateOf<Offset?>(null) }
+    val lockedCameraTracker = remember { LockedCameraTracker() }
+
+    // Pre-render crisp Fox marker bitmaps once for the hardware-accelerated Compose overlay
+    // (avoids MapLibre GL GeoJSON SymbolLayer tile-rebuild / collision flickering during rotation).
+    val foxDefaultBitmap = remember { createFoxMarkerBitmap(sizePx = 104).asImageBitmap() }
+    val foxLockedBitmap = remember {
+        createFoxMarkerBitmap(sizePx = 144, haloColor = 0xFF00E676.toInt()).asImageBitmap()
+    }
+    val foxUnlockedBitmap = remember {
+        createFoxMarkerBitmap(sizePx = 144, haloColor = 0xFFFF3B30.toInt()).asImageBitmap()
+    }
 
     val activeMapType = if (onMapTypeChange != null) mapType else localMapType
     val activeFollow = if (onFollowRuckerChange != null) followRucker else localFollow
+    val isStrictlyLocked = isLiveMode && activeFollow
+    container.allowSingleFingerPan = isFullScreen
+    container.isLockedMode = isStrictlyLocked
+
     val latestFollowState by rememberUpdatedState(activeFollow)
     val latestOnFollowChange by rememberUpdatedState(onFollowRuckerChange)
     val latestOnGestureChange by rememberUpdatedState(onMapGestureActiveChange)
+    val latestTargetMapBearing by rememberUpdatedState(targetMapBearingDegrees)
+    val latestOnCameraBearingChange by rememberUpdatedState(onCameraBearingChange)
+    val latestOnMetersPerPixelChange by rememberUpdatedState(onMetersPerPixelChange)
+    val latestInitialCameraSnapshot by rememberUpdatedState(initialCameraSnapshot)
+    val latestOnCameraSnapshotChange by rememberUpdatedState(onCameraSnapshotChange)
+    val latestMapLibreMap by rememberUpdatedState(mapLibreMap)
+    val latestShowFollowToggle by rememberUpdatedState(showFollowToggle)
+    val latestIsLiveMode by rememberUpdatedState(isLiveMode)
+    val latestIsFullScreen by rememberUpdatedState(isFullScreen)
+    val latestIsRelocking by rememberUpdatedState(isRelocking)
+    val latestViewportSize by rememberUpdatedState(mapViewportSize)
 
     // Filter out any pre-GPS-lock (0.0, 0.0) or non-finite samples so tracks always start at
     // the real initial GPS point instead of Null Island (0, 0).
     val validSamples = remember(samples) {
         GpsLocationFilter.filterValidSamples(samples)
     }
+    val latestLiveSample = validSamples.lastOrNull()
+    val latestValidSamples by rememberUpdatedState(validSamples)
     val selectedSample = remember(samples, selectedSampleIndex) {
         GpsLocationFilter.resolveValidSampleAt(samples, selectedSampleIndex)
     }
+    val activeFoxSample = if (isLiveMode) latestLiveSample else selectedSample
+    val latestActiveFoxSample by rememberUpdatedState(activeFoxSample)
     val (minSpeedMps, maxSpeedMps) = remember(validSamples) {
         SpeedHeatmapPalette.computeSpeedBounds(validSamples)
     }
@@ -258,18 +431,149 @@ fun SatelliteMapView(
     val trackIdentityKey = remember(validSamples.firstOrNull()?.timestampEpochMillis, isLiveMode) {
         if (isLiveMode) -1L else (validSamples.firstOrNull()?.timestampEpochMillis ?: 0L)
     }
+    var hasInitializedCamera by remember(trackIdentityKey) { mutableStateOf(false) }
+
     LaunchedEffect(trackIdentityKey) {
-        hasInitializedCamera = false
+        isRelocking = false
+        lockedCameraTracker.resetAll()
+    }
+
+    fun persistCurrentCameraSnapshot(map: MapLibreMap?) {
+        if (!hasInitializedCamera || map == null) return
+        val camPos = map.cameraPosition
+        val target = camPos.target ?: return
+        val snapshot = MapCameraSnapshot(
+            latitude = target.latitude,
+            longitude = target.longitude,
+            zoom = camPos.zoom,
+            bearingDegrees = PhoneCompassAndScaleMath.normalizeDegrees(camPos.bearing.toFloat()).toDouble(),
+        )
+        if (snapshot.isValid()) {
+            latestOnCameraSnapshotChange?.invoke(snapshot)
+        }
+    }
+
+    fun updateFoxOverlayPosition() {
+        val sample = latestActiveFoxSample
+        if (sample == null) {
+            foxScreenOffsetState.value = null
+            return
+        }
+        val vp = latestViewportSize
+        if (latestIsLiveMode && latestFollowState && !latestIsRelocking) {
+            if (vp.width > 0 && vp.height > 0) {
+                foxScreenOffsetState.value = Offset(vp.width / 2f, vp.height / 2f)
+                return
+            }
+        }
+        val map = latestMapLibreMap ?: return
+        val projected = map.projection.toScreenLocation(LatLng(sample.latitude, sample.longitude))
+        if (projected.x.isFinite() && projected.y.isFinite()) {
+            foxScreenOffsetState.value = Offset(projected.x, projected.y)
+        }
+    }
+
+    // Enforce strict gesture lock: in live locked mode, manual pan & rotate are disabled
+    // (only pinch-to-zoom centered on the Fox and double-tap to unlock are allowed).
+    LaunchedEffect(mapLibreMap, isStrictlyLocked, isFullScreen, mapViewportSize) {
+        val map = mapLibreMap ?: return@LaunchedEffect
+        map.uiSettings.apply {
+            isScrollGesturesEnabled = !isStrictlyLocked && isFullScreen
+            isRotateGesturesEnabled = !isStrictlyLocked
+            isZoomGesturesEnabled = true
+            isTiltGesturesEnabled = false
+            isDoubleTapGesturesEnabled = false
+            isQuickZoomGesturesEnabled = false
+            focalPoint = if (isStrictlyLocked && mapViewportSize.width > 0 && mapViewportSize.height > 0) {
+                PointF(mapViewportSize.width / 2f, mapViewportSize.height / 2f)
+            } else {
+                null
+            }
+        }
+    }
+
+    // Clear cached locked target whenever Follow is turned off so re-locking snaps cleanly
+    LaunchedEffect(activeFollow) {
+        if (!activeFollow) {
+            isRelocking = false
+            lockedCameraTracker.clearTarget()
+        }
     }
 
     DisposableEffect(mapView) {
         container.onTwoFingerGestureChange = { active ->
             latestOnGestureChange?.invoke(active)
         }
+        container.onDoubleTap = {
+            if (latestIsLiveMode && latestShowFollowToggle) {
+                val next = !latestFollowState
+                if (latestOnFollowChange != null) {
+                    latestOnFollowChange?.invoke(next)
+                } else {
+                    localFollow = next
+                }
+                container.isLockedMode = next
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                val map = latestMapLibreMap
+                if (next) {
+                    map?.uiSettings?.apply {
+                        isScrollGesturesEnabled = false
+                        isRotateGesturesEnabled = false
+                        val vp = latestViewportSize
+                        focalPoint = if (vp.width > 0 && vp.height > 0) {
+                            PointF(vp.width / 2f, vp.height / 2f)
+                        } else {
+                            null
+                        }
+                    }
+                    val latest = latestValidSamples.lastOrNull()
+                    if (map != null && latest != null) {
+                        val zoom = map.cameraPosition.zoom.takeIf { it >= 10.0 } ?: DEFAULT_LIVE_ZOOM
+                        val bearing = PhoneCompassAndScaleMath
+                            .resolveLockedMapBearing(latestTargetMapBearing)
+                            .toDouble()
+                        val nextPos = CameraPosition.Builder()
+                            .target(LatLng(latest.latitude, latest.longitude))
+                            .zoom(zoom)
+                            .bearing(bearing)
+                            .tilt(0.0)
+                            .padding(0.0, 0.0, 0.0, 0.0)
+                            .build()
+                        isRelocking = true
+                        lockedCameraTracker.clearTarget()
+                        map.easeCamera(
+                            CameraUpdateFactory.newCameraPosition(nextPos),
+                            280,
+                            object : MapLibreMap.CancelableCallback {
+                                override fun onFinish() {
+                                    isRelocking = false
+                                    updateFoxOverlayPosition()
+                                }
+
+                                override fun onCancel() {
+                                    isRelocking = false
+                                    updateFoxOverlayPosition()
+                                }
+                            },
+                        )
+                    }
+                } else {
+                    isRelocking = false
+                    lockedCameraTracker.clearTarget()
+                    map?.uiSettings?.apply {
+                        isScrollGesturesEnabled = latestIsFullScreen
+                        isRotateGesturesEnabled = true
+                        focalPoint = null
+                    }
+                }
+            }
+        }
         mapView.onStart()
         mapView.onResume()
         onDispose {
+            persistCurrentCameraSnapshot(latestMapLibreMap)
             container.onTwoFingerGestureChange = null
+            container.onDoubleTap = null
             latestOnGestureChange?.invoke(false)
             mapView.onPause()
             mapView.onStop()
@@ -285,8 +589,10 @@ fun SatelliteMapView(
         )
     }
 
-    // Update single continuous speed-heatmap route line, GPU line-gradient & camera position
-    LaunchedEffect(heatmapTrack, validSamples, loadedStyle, mapLibreMap, isLiveMode, activeFollow) {
+    // Update single continuous speed-heatmap route line & GPU line-gradient (and one-time
+    // historical bounds fit when not in live mode). Live locked camera updates are handled
+    // exclusively by the unified locked-camera LaunchedEffect below so compass & GPS never race.
+    LaunchedEffect(heatmapTrack, validSamples, loadedStyle, mapLibreMap, isLiveMode) {
         val style = loadedStyle ?: return@LaunchedEffect
         val map = mapLibreMap ?: return@LaunchedEffect
 
@@ -302,17 +608,7 @@ fun SatelliteMapView(
             glowLayer?.setProperties(PropertyFactory.lineGradient(gradientExpr))
             speedLayer?.setProperties(PropertyFactory.lineGradient(gradientExpr))
 
-            if (isLiveMode) {
-                val latest = validSamples.last()
-                val target = LatLng(latest.latitude, latest.longitude)
-                if (!hasInitializedCamera) {
-                    map.moveCamera(CameraUpdateFactory.newLatLngZoom(target, DEFAULT_LIVE_ZOOM))
-                    hasInitializedCamera = true
-                } else if (activeFollow) {
-                    val currentZoom = map.cameraPosition.zoom.takeIf { it >= 10.0 } ?: DEFAULT_LIVE_ZOOM
-                    map.easeCamera(CameraUpdateFactory.newLatLngZoom(target, currentZoom), 400)
-                }
-            } else if (!hasInitializedCamera) {
+            if (!isLiveMode && !hasInitializedCamera) {
                 val latLngs = heatmapTrack.points.map { LatLng(it.latitude, it.longitude) }
                 val minLat = latLngs.minOf { it.latitude }
                 val maxLat = latLngs.maxOf { it.latitude }
@@ -325,34 +621,129 @@ fun SatelliteMapView(
                     map.moveCamera(CameraUpdateFactory.newLatLngZoom(latLngs.first(), DEFAULT_LIVE_ZOOM))
                 }
                 hasInitializedCamera = true
+                updateFoxOverlayPosition()
             }
         } else if (validSamples.size == 1) {
             val single = validSamples.first()
             routeSource?.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
-            if (!hasInitializedCamera || (isLiveMode && activeFollow)) {
-                val target = LatLng(single.latitude, single.longitude)
-                val zoom = if (hasInitializedCamera) {
-                    map.cameraPosition.zoom.takeIf { it >= 10.0 } ?: DEFAULT_LIVE_ZOOM
-                } else {
-                    DEFAULT_LIVE_ZOOM
-                }
-                map.moveCamera(CameraUpdateFactory.newLatLngZoom(target, zoom))
+            if (!isLiveMode && !hasInitializedCamera) {
+                val pos = CameraPosition.Builder()
+                    .target(LatLng(single.latitude, single.longitude))
+                    .zoom(DEFAULT_LIVE_ZOOM)
+                    .tilt(0.0)
+                    .padding(0.0, 0.0, 0.0, 0.0)
+                    .build()
+                map.moveCamera(CameraUpdateFactory.newCameraPosition(pos))
                 hasInitializedCamera = true
+                updateFoxOverlayPosition()
             }
         } else {
             routeSource?.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
         }
     }
 
-    // Smoothly reposition ONLY the Fox GeoJSON point as the time slider or live GPS moves
-    LaunchedEffect(selectedSample, loadedStyle) {
-        val style = loadedStyle ?: return@LaunchedEffect
-        val foxSource = style.getSourceAs<GeoJsonSource>(FOX_MARKER_SOURCE_ID) ?: return@LaunchedEffect
-        if (selectedSample != null) {
-            foxSource.setGeoJson(Point.fromLngLat(selectedSample.longitude, selectedSample.latitude))
-        } else {
-            foxSource.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
+    // Single authoritative camera controller for live mode (both initial framing and locked follow).
+    // Preserves saved center/zoom/bearing across embedded <-> full-screen transitions in BOTH
+    // locked and unlocked modes, and combines GPS + live compass heading in one synchronous
+    // moveCamera() call when locked so bearing updates never cancel GPS updates.
+    LaunchedEffect(
+        mapLibreMap,
+        loadedStyle,
+        isLiveMode,
+        activeFollow,
+        latestLiveSample,
+        targetMapBearingDegrees,
+        isUserScaling,
+        isRelocking,
+    ) {
+        val map = mapLibreMap ?: return@LaunchedEffect
+        if (loadedStyle == null) return@LaunchedEffect
+        if (!isLiveMode || isUserScaling || isRelocking) return@LaunchedEffect
+
+        // Ensure a freshly mounted live MapView is NEVER left at world extent (0,0,z=0),
+        // even when entering or exiting full-screen while unlocked.
+        if (!hasInitializedCamera) {
+            val snap = initialCameraSnapshot?.takeIf { it.isValid() }
+            val initPos = when {
+                !activeFollow && snap != null -> CameraPosition.Builder()
+                    .target(LatLng(snap.latitude, snap.longitude))
+                    .zoom(snap.zoom)
+                    .bearing(snap.bearingDegrees)
+                    .tilt(0.0)
+                    .padding(0.0, 0.0, 0.0, 0.0)
+                    .build()
+                latestLiveSample != null -> {
+                    val initZoom = snap?.zoom?.coerceAtLeast(10.0) ?: DEFAULT_LIVE_ZOOM
+                    val initBearing = if (activeFollow) {
+                        PhoneCompassAndScaleMath.resolveLockedMapBearing(targetMapBearingDegrees).toDouble()
+                    } else {
+                        0.0
+                    }
+                    CameraPosition.Builder()
+                        .target(LatLng(latestLiveSample.latitude, latestLiveSample.longitude))
+                        .zoom(initZoom)
+                        .bearing(initBearing)
+                        .tilt(0.0)
+                        .padding(0.0, 0.0, 0.0, 0.0)
+                        .build()
+                }
+                else -> return@LaunchedEffect
+            }
+            map.moveCamera(CameraUpdateFactory.newCameraPosition(initPos))
+            hasInitializedCamera = true
+            if (activeFollow && latestLiveSample != null) {
+                lockedCameraTracker.lastLat = latestLiveSample.latitude
+                lockedCameraTracker.lastLng = latestLiveSample.longitude
+                lockedCameraTracker.lastBearingDeg = initPos.bearing.toFloat()
+                lockedCameraTracker.lastUpdateUptimeMs = SystemClock.uptimeMillis()
+            }
+            updateFoxOverlayPosition()
+            persistCurrentCameraSnapshot(map)
+            return@LaunchedEffect
         }
+
+        if (!activeFollow) return@LaunchedEffect
+        val latest = latestLiveSample ?: return@LaunchedEffect
+
+        val locationChanged = lockedCameraTracker.lastLat != latest.latitude ||
+            lockedCameraTracker.lastLng != latest.longitude
+        val currentCamBearing = PhoneCompassAndScaleMath.normalizeDegrees(map.cameraPosition.bearing.toFloat())
+        val targetBearing = PhoneCompassAndScaleMath.resolveLockedMapBearing(targetMapBearingDegrees)
+        val referenceBearing = if (lockedCameraTracker.lastBearingDeg.isFinite()) {
+            lockedCameraTracker.lastBearingDeg
+        } else {
+            currentCamBearing
+        }
+        val nowMs = SystemClock.uptimeMillis()
+
+        val shouldUpdate = PhoneCompassAndScaleMath.shouldApplyLockedCameraUpdate(
+            hasInitializedCamera = hasInitializedCamera,
+            locationChanged = locationChanged,
+            currentBearingDeg = referenceBearing,
+            targetBearingDeg = targetBearing,
+            elapsedSinceLastMoveMs = nowMs - lockedCameraTracker.lastUpdateUptimeMs,
+        )
+        if (!shouldUpdate) return@LaunchedEffect
+
+        val zoom = map.cameraPosition.zoom.takeIf { it >= 10.0 } ?: DEFAULT_LIVE_ZOOM
+        val nextPos = CameraPosition.Builder()
+            .target(LatLng(latest.latitude, latest.longitude))
+            .zoom(zoom)
+            .bearing(targetBearing.toDouble())
+            .tilt(0.0)
+            .padding(0.0, 0.0, 0.0, 0.0)
+            .build()
+        map.moveCamera(CameraUpdateFactory.newCameraPosition(nextPos))
+        lockedCameraTracker.lastLat = latest.latitude
+        lockedCameraTracker.lastLng = latest.longitude
+        lockedCameraTracker.lastBearingDeg = targetBearing
+        lockedCameraTracker.lastUpdateUptimeMs = nowMs
+        updateFoxOverlayPosition()
+    }
+
+    // Keep the native Compose Fox overlay aligned whenever the active sample, mode, or viewport changes
+    LaunchedEffect(activeFoxSample, mapLibreMap, loadedStyle, isLiveMode, activeFollow, isRelocking, mapViewportSize) {
+        updateFoxOverlayPosition()
     }
 
     // Zero-flicker basemap switching between Esri Satellite & Esri Topographic layers
@@ -366,10 +757,14 @@ fun SatelliteMapView(
 
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(if (isFullScreen) 0.dp else 12.dp))
+            .onSizeChanged { newSize ->
+                mapViewportSize = newSize
+            }
             // Compose-level 2-finger guard in Initial pass so parent verticalScroll locks
             // immediately before a single pixel of window scroll occurs.
-            .pointerInput(Unit) {
+            .pointerInput(isFullScreen) {
+                if (isFullScreen) return@pointerInput
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -385,40 +780,126 @@ fun SatelliteMapView(
     ) {
         AndroidView(
             factory = {
+                mapView.addOnCameraIsChangingListener { updateFoxOverlayPosition() }
+                mapView.addOnCameraDidChangeListener { updateFoxOverlayPosition() }
+
                 mapView.getMapAsync { map ->
                     mapLibreMap = map
                     container.mapLibreMap = map
+                    val lockedNow = latestIsLiveMode && latestFollowState
                     map.uiSettings.apply {
-                        isScrollGesturesEnabled = false // Enabled dynamically only for 2+ fingers
+                        isScrollGesturesEnabled = !lockedNow && latestIsFullScreen
                         isZoomGesturesEnabled = true
-                        isRotateGesturesEnabled = true
+                        isRotateGesturesEnabled = !lockedNow
                         isTiltGesturesEnabled = false
                         isDoubleTapGesturesEnabled = false
                         isQuickZoomGesturesEnabled = false
                         isCompassEnabled = false
                         isAttributionEnabled = false
                         isLogoEnabled = false
+                        val vp = latestViewportSize
+                        focalPoint = if (lockedNow && vp.width > 0 && vp.height > 0) {
+                            PointF(vp.width / 2f, vp.height / 2f)
+                        } else {
+                            null
+                        }
                     }
 
-                    // If user manually pans the map with 2 fingers while Follow is ON,
-                    // turn Follow OFF so the map stays where they navigated until re-enabled.
-                    map.addOnMoveListener(
-                        object : MapLibreMap.OnMoveListener {
-                            override fun onMoveBegin(detector: MoveGestureDetector) {}
+                    // Restore preserved camera center/zoom/bearing immediately on frame 0
+                    // (before tiles load) so switching to/from full-screen never flashes world extent.
+                    val savedSnap = latestInitialCameraSnapshot?.takeIf { it.isValid() }
+                    if (savedSnap != null && !hasInitializedCamera) {
+                        val latest = latestValidSamples.lastOrNull()
+                        val restoredPos = if (lockedNow && latest != null) {
+                            val bearing = PhoneCompassAndScaleMath
+                                .resolveLockedMapBearing(latestTargetMapBearing)
+                                .toDouble()
+                            CameraPosition.Builder()
+                                .target(LatLng(latest.latitude, latest.longitude))
+                                .zoom(savedSnap.zoom.coerceAtLeast(10.0))
+                                .bearing(bearing)
+                                .tilt(0.0)
+                                .padding(0.0, 0.0, 0.0, 0.0)
+                                .build()
+                        } else {
+                            CameraPosition.Builder()
+                                .target(LatLng(savedSnap.latitude, savedSnap.longitude))
+                                .zoom(savedSnap.zoom)
+                                .bearing(savedSnap.bearingDegrees)
+                                .tilt(0.0)
+                                .padding(0.0, 0.0, 0.0, 0.0)
+                                .build()
+                        }
+                        map.moveCamera(CameraUpdateFactory.newCameraPosition(restoredPos))
+                        hasInitializedCamera = true
+                        if (lockedNow && latest != null) {
+                            lockedCameraTracker.lastLat = latest.latitude
+                            lockedCameraTracker.lastLng = latest.longitude
+                            lockedCameraTracker.lastBearingDeg = restoredPos.bearing.toFloat()
+                            lockedCameraTracker.lastUpdateUptimeMs = SystemClock.uptimeMillis()
+                        }
+                    }
 
-                            override fun onMove(detector: MoveGestureDetector) {
-                                if (detector.pointersCount >= 2 && latestFollowState) {
-                                    if (latestOnFollowChange != null) {
-                                        latestOnFollowChange?.invoke(false)
-                                    } else {
-                                        localFollow = false
-                                    }
-                                }
+                    // Pause programmatic locked-camera moves while the user pinches to zoom,
+                    // then re-center cleanly on the Fox at the new zoom level when fingers lift.
+                    map.addOnScaleListener(
+                        object : MapLibreMap.OnScaleListener {
+                            override fun onScaleBegin(detector: StandardScaleGestureDetector) {
+                                isUserScaling = true
                             }
 
-                            override fun onMoveEnd(detector: MoveGestureDetector) {}
+                            override fun onScale(detector: StandardScaleGestureDetector) {
+                                updateFoxOverlayPosition()
+                            }
+
+                            override fun onScaleEnd(detector: StandardScaleGestureDetector) {
+                                isUserScaling = false
+                                lockedCameraTracker.clearTarget()
+                                updateFoxOverlayPosition()
+                            }
                         },
                     )
+
+                    var lastReportedBearing = Float.NaN
+                    var lastReportedMpp = Double.NaN
+
+                    fun reportCameraState() {
+                        val camPos = map.cameraPosition
+                        val lat = camPos.target?.latitude
+                        if (lat != null) {
+                            val mpp = map.projection.getMetersPerPixelAtLatitude(lat)
+                            if (mpp.isFinite() && mpp > 0.0) {
+                                val mppChanged = lastReportedMpp.isNaN() ||
+                                    abs(mpp - lastReportedMpp) / lastReportedMpp.coerceAtLeast(1e-9) >= 0.01
+                                if (mppChanged) {
+                                    lastReportedMpp = mpp
+                                    latestOnMetersPerPixelChange?.invoke(mpp)
+                                }
+                            }
+                        }
+                        val bearing = PhoneCompassAndScaleMath.normalizeDegrees(camPos.bearing.toFloat())
+                        if (!latestIsFullScreen &&
+                            abs(PhoneCompassAndScaleMath.shortestAngleDelta(currentCameraBearingDeg, bearing)) >= 0.5f
+                        ) {
+                            currentCameraBearingDeg = bearing
+                        }
+                        if (lastReportedBearing.isNaN() ||
+                            abs(PhoneCompassAndScaleMath.shortestAngleDelta(lastReportedBearing, bearing)) >= 0.5f
+                        ) {
+                            lastReportedBearing = bearing
+                            latestOnCameraBearingChange?.invoke(bearing)
+                        }
+                        persistCurrentCameraSnapshot(map)
+                    }
+
+                    map.addOnCameraMoveListener {
+                        reportCameraState()
+                        updateFoxOverlayPosition()
+                    }
+                    map.addOnCameraIdleListener {
+                        reportCameraState()
+                        updateFoxOverlayPosition()
+                    }
 
                     val initialSatVis = if (activeMapType == MapTypePreference.SATELLITE) "visible" else "none"
                     val initialTopoVis = if (activeMapType == MapTypePreference.TOPOGRAPHIC) "visible" else "none"
@@ -465,7 +946,7 @@ fun SatelliteMapView(
                     """.trimIndent()
 
                     map.setStyle(Style.Builder().fromJson(esriRasterStyleJson)) { style ->
-                        style.addImage(FOX_ICON_IMAGE_ID, createFoxMarkerBitmap(sizePx = 88))
+                        style.transition = TransitionOptions(0L, 0L, false)
 
                         // Single continuous GeoJsonSource with lineMetrics enabled so GPU line-gradient
                         // renders seamlessly at every zoom level without dropping zoomed-out segments.
@@ -477,7 +958,6 @@ fun SatelliteMapView(
                                     .withTolerance(0.2f),
                             ),
                         )
-                        style.addSource(GeoJsonSource(FOX_MARKER_SOURCE_ID))
 
                         val initialGradient = buildLineGradientExpression(emptyList())
 
@@ -538,24 +1018,43 @@ fun SatelliteMapView(
                             ),
                         )
 
-                        // Fox icon scrubber marker on top of the route
-                        style.addLayer(
-                            SymbolLayer(FOX_MARKER_LAYER_ID, FOX_MARKER_SOURCE_ID).withProperties(
-                                PropertyFactory.iconImage(FOX_ICON_IMAGE_ID),
-                                PropertyFactory.iconSize(0.72f),
-                                PropertyFactory.iconAllowOverlap(true),
-                                PropertyFactory.iconIgnorePlacement(true),
-                                PropertyFactory.iconAnchor(Property.ICON_ANCHOR_CENTER),
-                            ),
-                        )
-
                         loadedStyle = style
+                        reportCameraState()
+                        updateFoxOverlayPosition()
                     }
                 }
                 container
             },
             modifier = Modifier.fillMaxSize(),
         )
+
+        // Zero-flicker native Compose Fox marker overlay positioned via GPU graphicsLayer
+        // (immune to MapLibre GeoJSON symbol tile rebuilds & placement drops during rotation/pan).
+        if (activeFoxSample != null && validSamples.isNotEmpty()) {
+            val foxSizeDp = if (isLiveMode) 26.dp else 20.dp
+            val foxSizePx = with(density) { foxSizeDp.toPx() }
+            val foxBitmap = when {
+                !isLiveMode -> foxDefaultBitmap
+                activeFollow -> foxLockedBitmap
+                else -> foxUnlockedBitmap
+            }
+            Image(
+                bitmap = foxBitmap,
+                contentDescription = "Rucker position",
+                modifier = Modifier
+                    .size(foxSizeDp)
+                    .graphicsLayer {
+                        val pos = foxScreenOffsetState.value
+                        if (pos == null) {
+                            alpha = 0f
+                        } else {
+                            alpha = 1f
+                            translationX = pos.x - foxSizePx / 2f
+                            translationY = pos.y - foxSizePx / 2f
+                        }
+                    },
+            )
+        }
 
         // Cover Null Island (0,0) default tiles until the first valid GPS coordinate arrives
         if (validSamples.isEmpty()) {
@@ -582,126 +1081,199 @@ fun SatelliteMapView(
             }
         }
 
-        // Top-left Follow / Center-on-Rucker on/off checkbox during live operation
-        if (showFollowToggle) {
-            FollowRuckerCheckboxOverlay(
-                checked = activeFollow,
-                onCheckedChange = { next ->
-                    if (onFollowRuckerChange != null) {
-                        onFollowRuckerChange(next)
-                    } else {
-                        localFollow = next
-                    }
-                    // Immediately snap back to rucker's current GPS position when toggled ON
-                    if (next) {
-                        val map = mapLibreMap
-                        val latest = validSamples.lastOrNull()
-                        if (map != null && latest != null) {
-                            val zoom = map.cameraPosition.zoom.takeIf { it >= 10.0 } ?: DEFAULT_LIVE_ZOOM
-                            map.easeCamera(
-                                CameraUpdateFactory.newLatLngZoom(LatLng(latest.latitude, latest.longitude), zoom),
-                                350,
-                            )
-                        }
-                    }
-                },
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(8.dp),
-            )
+        val topChromeModifier = if (isFullScreen) {
+            Modifier.statusBarsPadding().padding(12.dp)
+        } else {
+            Modifier.padding(8.dp)
         }
 
-        // Interactive Satellite / Topographic map-type toggle buttons in top-right corner
-        MapTypeToggleOverlay(
-            selectedMapType = activeMapType,
-            onSelectMapType = { chosen ->
-                localMapType = chosen
-                onMapTypeChange?.invoke(chosen)
-            },
+        // Top-left Full-Screen Enter / Exit toggle button + compact North arrow on non-full-screen maps
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .then(topChromeModifier),
+            horizontalAlignment = Alignment.Start,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (onToggleFullScreen != null) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(if (isFullScreen) 10.dp else 8.dp))
+                        .background(Color(0xE00D161D))
+                        .border(
+                            width = 1.dp,
+                            color = if (isFullScreen) Color(0xCCFFFFFF) else Color(0x66FFFFFF),
+                            shape = RoundedCornerShape(if (isFullScreen) 10.dp else 8.dp),
+                        )
+                        .clickable(
+                            role = Role.Button,
+                            onClick = {
+                                persistCurrentCameraSnapshot(latestMapLibreMap)
+                                onToggleFullScreen()
+                            },
+                        )
+                        .padding(
+                            horizontal = if (isFullScreen) 12.dp else 9.dp,
+                            vertical = if (isFullScreen) 7.dp else 5.dp,
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Text(
+                        text = if (isFullScreen) "✕ Exit" else "⛶ Full",
+                        fontSize = if (isFullScreen) 12.sp else 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                    )
+                }
+            }
+
+            if (!isFullScreen) {
+                SmallMapNorthArrowBadge(
+                    mapBearingDegrees = currentCameraBearingDeg,
+                    isLiveMode = isLiveMode,
+                    followRucker = activeFollow,
+                )
+            }
+        }
+
+        // Interactive Satellite / Topographic map-type toggle + optional gesture hint card below
+        Column(
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(8.dp),
-        )
-
-        if (validSamples.size >= 2) {
-            SpeedHeatmapLegend(
-                minSpeedMps = minSpeedMps,
-                maxSpeedMps = maxSpeedMps,
-                units = units,
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(8.dp),
+                .then(topChromeModifier),
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            MapTypeToggleOverlay(
+                selectedMapType = activeMapType,
+                onSelectMapType = { chosen ->
+                    localMapType = chosen
+                    onMapTypeChange?.invoke(chosen)
+                },
             )
+
+            if (hintBelowMapTypeToggle != null) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(if (isRedNv) Color(0xE0140303) else Color(0xD90D161D))
+                        .border(
+                            width = 1.dp,
+                            color = if (isRedNv) Color(0x77CC3333) else Color(0x44FFFFFF),
+                            shape = RoundedCornerShape(7.dp),
+                        )
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        text = hintBelowMapTypeToggle,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isRedNv) Color(0xFFFF7A7A) else Color(0xFFCFD8DC),
+                    )
+                }
+            }
         }
 
-        // Subtle 2-finger navigation hint in bottom-right corner
-        if (validSamples.isNotEmpty()) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(8.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(Color(0xB80D161D))
-                    .padding(horizontal = 6.dp, vertical = 3.dp),
-            ) {
-                Text(
-                    text = "2-finger pan/zoom",
-                    fontSize = 8.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = Color(0xFFCFD8DC),
+        if (showBottomOverlays) {
+            val bottomChromeModifier = if (isFullScreen) {
+                Modifier.navigationBarsPadding()
+            } else {
+                Modifier
+            }
+
+            if (validSamples.size >= 2) {
+                SpeedHeatmapLegend(
+                    minSpeedMps = minSpeedMps,
+                    maxSpeedMps = maxSpeedMps,
+                    units = units,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .then(bottomChromeModifier)
+                        .padding(start = 10.dp, bottom = bottomOverlayPadding),
                 )
+            }
+
+            // Subtle navigation hint in bottom-right corner
+            if (validSamples.isNotEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .then(bottomChromeModifier)
+                        .padding(end = 10.dp, bottom = bottomOverlayPadding)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0xB80D161D))
+                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                ) {
+                    Text(
+                        text = when {
+                            isLiveMode && showFollowToggle && activeFollow -> "2× tap unlock • Pinch zoom"
+                            isFullScreen && isLiveMode && showFollowToggle -> "2× tap lock • Pan, rotate & pinch"
+                            isFullScreen -> "Pan, rotate & pinch"
+                            isLiveMode && showFollowToggle -> "2× tap lock • 2-finger pan/rotate"
+                            else -> "2-finger pan/zoom"
+                        },
+                        fontSize = 8.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color(0xFFCFD8DC),
+                    )
+                }
             }
         }
     }
 }
 
+/**
+ * Compact circular North arrow badge for non-full-screen maps.
+ * The bright-green North pointer rotates with `-mapBearingDegrees` so it always points to
+ * North on the map, while the ring subtly reflects lock state in live mode (green = locked,
+ * red = unlocked).
+ */
 @Composable
-fun FollowRuckerCheckboxOverlay(
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
+private fun SmallMapNorthArrowBadge(
+    mapBearingDegrees: Float,
+    isLiveMode: Boolean,
+    followRucker: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    Row(
+    val isRedNv = LocalNightMode.current == NightModePreference.RED_NIGHT_VISION
+    val bgColor = if (isRedNv) Color(0xE6140303) else Color(0xE00D161D)
+    val ringColor = when {
+        isLiveMode && followRucker -> Color(0xAA00E676)
+        isLiveMode && !followRucker -> Color(0xB3FF3B30)
+        isRedNv -> Color(0x88CC3333)
+        else -> Color(0x77FFFFFF)
+    }
+    val alwaysGreenNorth = Color(0xFF00E676)
+
+    Box(
         modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(Color(0xDD0D161D))
-            .border(
-                width = 1.dp,
-                color = if (checked) Color(0xFFFF9800) else Color(0x66FFFFFF),
-                shape = RoundedCornerShape(8.dp),
-            )
-            .clickable(role = Role.Checkbox) { onCheckedChange(!checked) }
-            .semantics { selected = checked }
-            .padding(horizontal = 8.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+            .size(32.dp)
+            .clip(CircleShape)
+            .background(bgColor)
+            .border(1.25.dp, ringColor, CircleShape),
+        contentAlignment = Alignment.Center,
     ) {
-        Box(
-            modifier = Modifier
-                .size(14.dp)
-                .clip(RoundedCornerShape(3.dp))
-                .background(if (checked) Color(0xFFFF9800) else Color.Transparent)
-                .border(
-                    width = 1.5.dp,
-                    color = if (checked) Color(0xFFFF9800) else Color(0xFFB0BEC5),
-                    shape = RoundedCornerShape(3.dp),
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (checked) {
-                Text(
-                    text = "✓",
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = Color.Black,
-                )
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val cx = size.width / 2f
+            val cy = size.height / 2f
+            rotate(degrees = -mapBearingDegrees, pivot = Offset(cx, cy)) {
+                val arrowPath = Path().apply {
+                    moveTo(cx, 2.dp.toPx())
+                    lineTo(cx - 4.dp.toPx(), 8.5.dp.toPx())
+                    lineTo(cx + 4.dp.toPx(), 8.5.dp.toPx())
+                    close()
+                }
+                drawPath(path = arrowPath, color = alwaysGreenNorth)
             }
         }
         Text(
-            text = "Follow",
-            fontSize = 10.sp,
-            fontWeight = if (checked) FontWeight.Bold else FontWeight.Medium,
-            color = if (checked) Color(0xFFFFCC80) else Color(0xFFE0E0E0),
+            text = "N",
+            fontSize = 9.5.sp,
+            lineHeight = 10.sp,
+            fontWeight = FontWeight.ExtraBold,
+            color = alwaysGreenNorth,
+            modifier = Modifier.padding(top = 3.dp),
         )
     }
 }

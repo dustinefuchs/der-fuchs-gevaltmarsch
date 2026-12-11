@@ -66,4 +66,48 @@ class WearCompassMathTest {
         // Stationary identical points -> null
         assertNull(WearCompassMath.bearingBetween(37.0, -122.0, 37.0, -122.0))
     }
+
+    @Test
+    fun magneticVsTrueNorth_andModeResolution_keepMapAndCompassAligned() {
+        // Magnetic 350° with +15° East declination -> True 5°, Mag 350°
+        assertEquals(5f, WearCompassMath.applyMagneticOrTrue(350f, 15f, useTrueNorth = true), 0.001f)
+        assertEquals(350f, WearCompassMath.applyMagneticOrTrue(350f, 15f, useTrueNorth = false), 0.001f)
+
+        // True map bearing 5° with +15° East declination -> True 5°, Mag 350°
+        assertEquals(5f, WearCompassMath.convertTrueCourseToReference(5f, 15f, useTrueNorth = true), 0.001f)
+        assertEquals(350f, WearCompassMath.convertTrueCourseToReference(5f, 15f, useTrueNorth = false), 0.001f)
+
+        val sensorMag = com.example.derfuchsgevaltmarsch.wear.presentation.CompassHeadingState(
+            azimuthDegrees = 350f,
+            hasLiveReading = true,
+            isTrueNorth = false,
+            trueAzimuthDegrees = 5f,
+            declinationDegrees = 15f,
+        )
+
+        // Locked: follows sensor heading
+        val locked = WearCompassMath.resolveCompassHeadingForMode(
+            followRucker = true,
+            sensorHeading = sensorMag,
+            mapTrueBearingDeg = 120f,
+            useTrueNorth = false,
+        )
+        assertEquals(350f, locked.azimuthDegrees, 0.001f)
+
+        // Unlocked: locks compass to map bearing (120° True -> 105° Mag with +15° declination)
+        val unlockedTrue = WearCompassMath.resolveCompassHeadingForMode(
+            followRucker = false,
+            sensorHeading = sensorMag,
+            mapTrueBearingDeg = 120f,
+            useTrueNorth = true,
+        )
+        val unlockedMag = WearCompassMath.resolveCompassHeadingForMode(
+            followRucker = false,
+            sensorHeading = sensorMag,
+            mapTrueBearingDeg = 120f,
+            useTrueNorth = false,
+        )
+        assertEquals(120f, unlockedTrue.azimuthDegrees, 0.001f)
+        assertEquals(105f, unlockedMag.azimuthDegrees, 0.001f)
+    }
 }

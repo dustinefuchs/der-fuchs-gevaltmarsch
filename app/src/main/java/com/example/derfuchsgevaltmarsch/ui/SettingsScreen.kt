@@ -41,6 +41,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -145,7 +146,7 @@ fun SettingsScreen(
     val activeProfile = profileState.activeProfile
     val units = activeProfile.units
     val isDefaultProfile = activeProfile.id == profileState.defaultProfileId
-    var presetResetNonce by remember { mutableStateOf(0) }
+    var presetResetNonce by remember { mutableIntStateOf(0) }
     var backupStatusMessage by remember { mutableStateOf<String?>(null) }
     var lastSavedExport by remember { mutableStateOf<Pair<SavedExportFile, String>?>(null) }
 
@@ -437,7 +438,7 @@ fun SettingsScreen(
                         Spacer(modifier = Modifier.height(3.dp))
                         Text(
                             text = if (profileState.isAutoPauseEnabled) {
-                                "ON (Default) — Automatically pauses if location stops or speed stays below 0.8 mph for over 45 seconds, and resumes when you start rucking again."
+                                "ON (Default) — Auto-pauses when 30s average speed drops below 0.35 m/s (~0.8 mph) or GPS stops for >45s. Resumes at 5s avg ≥0.55 m/s or 2 ticks ≥0.85 m/s."
                             } else {
                                 "OFF — Ruck continues recording continuously until you manually pause or stop."
                             },
@@ -1408,6 +1409,8 @@ fun SettingsScreen(
                     )
                 }
             }
+
+            Spacer(modifier = Modifier.height(96.dp))
         }
     }
 

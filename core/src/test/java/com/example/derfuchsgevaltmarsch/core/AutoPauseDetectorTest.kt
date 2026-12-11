@@ -11,12 +11,12 @@ import org.junit.Test
 class AutoPauseDetectorTest {
 
     @Test
-    fun shortStopUnder45Seconds_doesNotAutoPauseAndResetsOnMove() {
+    fun shortStopKeeping30sAverageAboveThreshold_doesNotAutoPause() {
         val detector = AutoPauseDetector()
         val startMs = 1_000_000L
 
-        // Active rucking for 10 seconds
-        for (sec in 0L..10L) {
+        // Active rucking at 1.4 m/s for 20 seconds
+        for (sec in 0L..19L) {
             val now = startMs + sec * 1_000L
             val eval = detector.evaluate(
                 nowMillis = now,
@@ -29,25 +29,25 @@ class AutoPauseDetectorTest {
             assertFalse(eval.isAutoPaused)
         }
 
-        // Stop for exactly 45 seconds (not OVER 45 seconds)
-        for (sec in 11L..56L) {
+        // Stop for 15 seconds (last 30s still has 15s of 1.4 m/s -> avg = 0.70 m/s >= 0.35 m/s)
+        for (sec in 20L..34L) {
             val now = startMs + sec * 1_000L
             val eval = detector.evaluate(
                 nowMillis = now,
                 hasValidGpsFix = true,
                 lastValidGpsTimestampMs = now,
-                currentSpeedMps = 0.1,
+                currentSpeedMps = 0.0,
                 trackingStartedAtMs = startMs,
             )
             assertEquals(AutoPauseAction.NO_CHANGE, eval.action)
             assertFalse(eval.isAutoPaused)
         }
 
-        // Resume moving: idle timer should reset to 0
+        // Resume moving
         val resumeEval = detector.evaluate(
-            nowMillis = startMs + 57_000L,
+            nowMillis = startMs + 35_000L,
             hasValidGpsFix = true,
-            lastValidGpsTimestampMs = startMs + 57_000L,
+            lastValidGpsTimestampMs = startMs + 35_000L,
             currentSpeedMps = 1.3,
             trackingStartedAtMs = startMs,
         )
@@ -57,12 +57,12 @@ class AutoPauseDetectorTest {
     }
 
     @Test
-    fun lowSpeedForOver45Seconds_triggersAutoPauseWithLowSpeedReason() {
+    fun lowSpeedAverageBelowThresholdOverLast30Seconds_triggersAutoPause() {
         val detector = AutoPauseDetector()
         val startMs = 2_000_000L
 
-        // Idle starts at t = 0s, at t = 45s idleMs == 45_000 (not > 45_000)
-        for (sec in 0L..45L) {
+        // For t = 0..29s, 30s window is not yet full -> should not pause prematurely
+        for (sec in 0L..29L) {
             val now = startMs + sec * 1_000L
             val eval = detector.evaluate(
                 nowMillis = now,
@@ -71,15 +71,15 @@ class AutoPauseDetectorTest {
                 currentSpeedMps = 0.2,
                 trackingStartedAtMs = startMs,
             )
-            assertEquals("Should not pause at ${sec}s", AutoPauseAction.NO_CHANGE, eval.action)
+            assertEquals("Should not pause before 30s window is full at ${sec}s", AutoPauseAction.NO_CHANGE, eval.action)
             assertFalse(eval.isAutoPaused)
         }
 
-        // At t = 46s, idleMs == 46_000 > 45_000 -> AUTO_PAUSE
+        // At t = 30s, full 30s window average is 0.20 m/s < 0.35 m/s -> AUTO_PAUSE
         val pauseEval = detector.evaluate(
-            nowMillis = startMs + 46_000L,
+            nowMillis = startMs + 30_000L,
             hasValidGpsFix = true,
-            lastValidGpsTimestampMs = startMs + 46_000L,
+            lastValidGpsTimestampMs = startMs + 30_000L,
             currentSpeedMps = 0.2,
             trackingStartedAtMs = startMs,
         )
@@ -90,12 +90,36 @@ class AutoPauseDetectorTest {
     }
 
     @Test
+    fun singleJitterSpikeDuring30sStop_stillPausesWhen30sAverageBelowThreshold() {
+        val detector = AutoPauseDetector()
+        val startMs = 2_500_000L
+
+        for (sec in 0L..29L) {
+            val now = startMs + sec * 1_000L
+            // Single 0.6 m/s GPS bounce at sec 15 should NOT prevent auto-pause
+            val speed = if (sec == 15L) 0.60 else 0.05
+            val eval = detector.evaluate(now, true, now, speed, startMs)
+            assertEquals(AutoPauseAction.NO_CHANGE, eval.action)
+        }
+
+        val pauseEval = detector.evaluate(
+            nowMillis = startMs + 30_000L,
+            hasValidGpsFix = true,
+            lastValidGpsTimestampMs = startMs + 30_000L,
+            currentSpeedMps = 0.05,
+            trackingStartedAtMs = startMs,
+        )
+        assertEquals(AutoPauseAction.AUTO_PAUSE, pauseEval.action)
+        assertTrue(pauseEval.isAutoPaused)
+        assertEquals(AutoPauseReason.LOW_SPEED, pauseEval.reason)
+    }
+
+    @Test
     fun lostLocationDataForOver45Seconds_triggersAutoPauseWithNoLocationReason() {
         val detector = AutoPauseDetector()
         val startMs = 3_000_000L
         val lastFixMs = startMs + 10_000L
 
-        // Moving normally up to t = 10s
         val activeEval = detector.evaluate(
             nowMillis = lastFixMs,
             hasValidGpsFix = true,
@@ -105,8 +129,6 @@ class AutoPauseDetectorTest {
         )
         assertEquals(AutoPauseAction.NO_CHANGE, activeEval.action)
 
-        // GPS stops updating after t = 10s.
-        // Freshness expires after 6s (at t = 17s, gpsAgeMs = 7000 > 6000), which starts the 45s idle timer.
         var pausedAtSec: Long? = null
         for (sec in 11L..70L) {
             val now = startMs + sec * 1_000L
@@ -114,7 +136,7 @@ class AutoPauseDetectorTest {
                 nowMillis = now,
                 hasValidGpsFix = true,
                 lastValidGpsTimestampMs = lastFixMs,
-                currentSpeedMps = 1.5, // stale speed shouldn't prevent NO_LOCATION_DATA pause
+                currentSpeedMps = 1.5,
                 trackingStartedAtMs = startMs,
             )
             if (eval.action == AutoPauseAction.AUTO_PAUSE) {
@@ -129,86 +151,74 @@ class AutoPauseDetectorTest {
     }
 
     @Test
-    fun autoResume_ignoresSingleTickJitter_andResumesOnTwoConsecutiveMovingTicks() {
+    fun normalAutoResume_requiresLast5SecondAverageAtLeast055Mps() {
         val detector = AutoPauseDetector()
         val startMs = 4_000_000L
 
         // Trigger auto-pause via low speed
-        for (sec in 0L..46L) {
+        for (sec in 0L..30L) {
             val now = startMs + sec * 1_000L
             detector.evaluate(now, true, now, 0.0, startMs)
         }
         assertTrue(detector.isAutoPaused)
 
-        // Single moderate jitter tick (0.65 m/s) should NOT resume immediately
-        val jitterEval = detector.evaluate(
-            nowMillis = startMs + 47_000L,
-            hasValidGpsFix = true,
-            lastValidGpsTimestampMs = startMs + 47_000L,
-            currentSpeedMps = 0.65,
-            trackingStartedAtMs = startMs,
-        )
-        assertEquals(AutoPauseAction.NO_CHANGE, jitterEval.action)
-        assertTrue(jitterEval.isAutoPaused)
+        // 4 ticks of 0.60 m/s should NOT resume yet (5s window not complete)
+        for (sec in 31L..34L) {
+            val now = startMs + sec * 1_000L
+            val eval = detector.evaluate(now, true, now, 0.60, startMs)
+            assertEquals("Should wait for 5s average at sec $sec", AutoPauseAction.NO_CHANGE, eval.action)
+            assertTrue(eval.isAutoPaused)
+        }
 
-        // Drop back to 0.0 resets consecutive moving ticks
-        val stillEval = detector.evaluate(
-            nowMillis = startMs + 48_000L,
+        // 5th tick at 0.60 m/s -> 5-second average = 0.60 >= 0.55 -> AUTO_RESUME
+        val resumeEval = detector.evaluate(
+            nowMillis = startMs + 35_000L,
             hasValidGpsFix = true,
-            lastValidGpsTimestampMs = startMs + 48_000L,
-            currentSpeedMps = 0.0,
-            trackingStartedAtMs = startMs,
-        )
-        assertEquals(AutoPauseAction.NO_CHANGE, stillEval.action)
-        assertTrue(stillEval.isAutoPaused)
-
-        // Two consecutive ticks >= 0.55 m/s should trigger AUTO_RESUME on the second tick
-        val move1 = detector.evaluate(
-            nowMillis = startMs + 49_000L,
-            hasValidGpsFix = true,
-            lastValidGpsTimestampMs = startMs + 49_000L,
+            lastValidGpsTimestampMs = startMs + 35_000L,
             currentSpeedMps = 0.60,
             trackingStartedAtMs = startMs,
         )
-        assertEquals(AutoPauseAction.NO_CHANGE, move1.action)
-        assertTrue(move1.isAutoPaused)
-
-        val move2 = detector.evaluate(
-            nowMillis = startMs + 50_000L,
-            hasValidGpsFix = true,
-            lastValidGpsTimestampMs = startMs + 50_000L,
-            currentSpeedMps = 0.65,
-            trackingStartedAtMs = startMs,
-        )
-        assertEquals(AutoPauseAction.AUTO_RESUME, move2.action)
-        assertFalse(move2.isAutoPaused)
-        assertEquals(AutoPauseReason.NONE, move2.reason)
+        assertEquals(AutoPauseAction.AUTO_RESUME, resumeEval.action)
+        assertFalse(resumeEval.isAutoPaused)
+        assertEquals(AutoPauseReason.NONE, resumeEval.reason)
     }
 
     @Test
-    fun autoResume_triggersImmediatelyOnStrongRuckingSpeed() {
+    fun instantStrongResume_requiresLastTwoTicksAtLeast085Mps() {
         val detector = AutoPauseDetector()
         val startMs = 5_000_000L
 
-        for (sec in 0L..46L) {
+        for (sec in 0L..30L) {
             val now = startMs + sec * 1_000L
             detector.evaluate(now, true, now, 0.0, startMs)
         }
         assertTrue(detector.isAutoPaused)
 
-        val strongMove = detector.evaluate(
-            nowMillis = startMs + 47_000L,
+        // Single strong tick (>= 0.85 m/s) should NOT resume immediately
+        val strong1 = detector.evaluate(
+            nowMillis = startMs + 31_000L,
             hasValidGpsFix = true,
-            lastValidGpsTimestampMs = startMs + 47_000L,
-            currentSpeedMps = 1.2, // >= 0.85 m/s strong resume threshold
+            lastValidGpsTimestampMs = startMs + 31_000L,
+            currentSpeedMps = 1.2,
             trackingStartedAtMs = startMs,
         )
-        assertEquals(AutoPauseAction.AUTO_RESUME, strongMove.action)
-        assertFalse(strongMove.isAutoPaused)
+        assertEquals(AutoPauseAction.NO_CHANGE, strong1.action)
+        assertTrue(strong1.isAutoPaused)
+
+        // Second consecutive strong tick (>= 0.85 m/s) triggers instant strong AUTO_RESUME
+        val strong2 = detector.evaluate(
+            nowMillis = startMs + 32_000L,
+            hasValidGpsFix = true,
+            lastValidGpsTimestampMs = startMs + 32_000L,
+            currentSpeedMps = 0.90,
+            trackingStartedAtMs = startMs,
+        )
+        assertEquals(AutoPauseAction.AUTO_RESUME, strong2.action)
+        assertFalse(strong2.isAutoPaused)
     }
 
     @Test
-    fun locationReturnsWhileStationary_staysPausedAndUpdatesReasonUntilRuckerMoves() {
+    fun locationReturnsWhileStationary_staysPausedUntilTwoStrongTicksOr5sAvg() {
         val detector = AutoPauseDetector()
         val startMs = 6_000_000L
 
@@ -232,24 +242,33 @@ class AutoPauseDetectorTest {
         assertTrue(returnedStill.isAutoPaused)
         assertEquals(AutoPauseReason.LOW_SPEED, returnedStill.reason)
 
-        // Rucker begins moving -> AUTO_RESUME
-        val resumed = detector.evaluate(
+        // Two consecutive strong moving ticks -> AUTO_RESUME
+        val move1 = detector.evaluate(
             nowMillis = startMs + 48_000L,
             hasValidGpsFix = true,
             lastValidGpsTimestampMs = startMs + 48_000L,
             currentSpeedMps = 1.3,
             trackingStartedAtMs = startMs,
         )
-        assertEquals(AutoPauseAction.AUTO_RESUME, resumed.action)
-        assertFalse(resumed.isAutoPaused)
+        assertEquals(AutoPauseAction.NO_CHANGE, move1.action)
+
+        val move2 = detector.evaluate(
+            nowMillis = startMs + 49_000L,
+            hasValidGpsFix = true,
+            lastValidGpsTimestampMs = startMs + 49_000L,
+            currentSpeedMps = 1.3,
+            trackingStartedAtMs = startMs,
+        )
+        assertEquals(AutoPauseAction.AUTO_RESUME, move2.action)
+        assertFalse(move2.isAutoPaused)
     }
 
     @Test
-    fun onManualResume_clearsAutoPauseStateAndIdleTimers() {
+    fun onManualResume_clearsAutoPauseStateAndStartsFresh30sWindow() {
         val detector = AutoPauseDetector()
         val startMs = 7_000_000L
 
-        for (sec in 0L..46L) {
+        for (sec in 0L..30L) {
             val now = startMs + sec * 1_000L
             detector.evaluate(now, true, now, 0.0, startMs)
         }
@@ -259,11 +278,11 @@ class AutoPauseDetectorTest {
         assertFalse(detector.isAutoPaused)
         assertEquals(AutoPauseReason.NONE, detector.currentReason)
 
-        // First tick after manual resume should start a fresh 45s countdown, not immediately re-pause
+        // First tick after manual resume starts a fresh 30s window, not immediate re-pause
         val nextEval = detector.evaluate(
-            nowMillis = startMs + 47_000L,
+            nowMillis = startMs + 31_000L,
             hasValidGpsFix = true,
-            lastValidGpsTimestampMs = startMs + 47_000L,
+            lastValidGpsTimestampMs = startMs + 31_000L,
             currentSpeedMps = 0.0,
             trackingStartedAtMs = startMs,
         )

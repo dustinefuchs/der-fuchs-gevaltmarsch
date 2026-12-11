@@ -11,6 +11,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.core.graphics.createBitmap
+import androidx.core.graphics.toColorInt
 import com.example.derfuchsgevaltmarsch.core.calculations.GpsLocationFilter
 import com.example.derfuchsgevaltmarsch.core.models.RuckSample
 import java.util.Locale
@@ -380,13 +381,19 @@ object SpeedHeatmapPalette {
 /**
  * Renders a small circular badge containing the Der Fuchs geometric fox head
  * onto a [Bitmap] for MapLibre SymbolLayer markers.
+ *
+ * When [haloColor] is provided (e.g., green when camera-locked or red when unlocked on the live map),
+ * a bright outer status halo is drawn around the fox badge.
  */
-fun createFoxMarkerBitmap(sizePx: Int = 84): Bitmap {
+fun createFoxMarkerBitmap(
+    sizePx: Int = 84,
+    haloColor: Int? = null,
+): Bitmap {
     val bitmap = createBitmap(sizePx, sizePx)
     val canvas = AndroidCanvas(bitmap)
     val cx = sizePx / 2f
     val cy = sizePx / 2f
-    val r = sizePx * 0.44f
+    val r = if (haloColor != null) sizePx * 0.31f else sizePx * 0.44f
 
     val fillPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
         style = AndroidPaint.Style.FILL
@@ -395,17 +402,29 @@ fun createFoxMarkerBitmap(sizePx: Int = 84): Bitmap {
         style = AndroidPaint.Style.STROKE
     }
 
-    // Subtle outer dark halo for readability over satellite imagery
-    fillPaint.color = AndroidColor.argb(110, 0, 0, 0)
-    canvas.drawCircle(cx, cy + r * 0.06f, r * 1.08f, fillPaint)
+    if (haloColor != null) {
+        val hr = AndroidColor.red(haloColor)
+        val hg = AndroidColor.green(haloColor)
+        val hb = AndroidColor.blue(haloColor)
+        // Outer translucent status halo
+        fillPaint.color = AndroidColor.argb(95, hr, hg, hb)
+        canvas.drawCircle(cx, cy, r * 1.54f, fillPaint)
+        // Inner vivid halo ring
+        fillPaint.color = AndroidColor.argb(185, hr, hg, hb)
+        canvas.drawCircle(cx, cy, r * 1.24f, fillPaint)
+    } else {
+        // Subtle outer dark halo for readability over satellite imagery
+        fillPaint.color = AndroidColor.argb(110, 0, 0, 0)
+        canvas.drawCircle(cx, cy + r * 0.06f, r * 1.08f, fillPaint)
+    }
 
     // Badge background circle
-    fillPaint.color = AndroidColor.parseColor("#141F27")
+    fillPaint.color = "#141F27".toColorInt()
     canvas.drawCircle(cx, cy, r, fillPaint)
 
-    // Crisp white border ring
-    strokePaint.color = AndroidColor.WHITE
-    strokePaint.strokeWidth = r * 0.14f
+    // Crisp border ring (colored accent when halo is active, white otherwise)
+    strokePaint.color = haloColor ?: AndroidColor.WHITE
+    strokePaint.strokeWidth = r * 0.16f
     canvas.drawCircle(cx, cy, r * 0.94f, strokePaint)
 
     fun px(nx: Float): Float = cx + nx * r
@@ -418,7 +437,7 @@ fun createFoxMarkerBitmap(sizePx: Int = 84): Bitmap {
         lineTo(px(-0.14f), py(-0.34f))
         close()
     }
-    fillPaint.color = AndroidColor.parseColor("#FF7E00")
+    fillPaint.color = "#FF7E00".toColorInt()
     canvas.drawPath(leftEar, fillPaint)
 
     // Right ear
@@ -428,7 +447,7 @@ fun createFoxMarkerBitmap(sizePx: Int = 84): Bitmap {
         lineTo(px(0.14f), py(-0.34f))
         close()
     }
-    fillPaint.color = AndroidColor.parseColor("#EB6B00")
+    fillPaint.color = "#EB6B00".toColorInt()
     canvas.drawPath(rightEar, fillPaint)
 
     // Dark ear tips
@@ -444,7 +463,7 @@ fun createFoxMarkerBitmap(sizePx: Int = 84): Bitmap {
         lineTo(px(0.36f), py(-0.48f))
         close()
     }
-    fillPaint.color = AndroidColor.parseColor("#182026")
+    fillPaint.color = "#182026".toColorInt()
     canvas.drawPath(leftTip, fillPaint)
     canvas.drawPath(rightTip, fillPaint)
 
@@ -460,7 +479,7 @@ fun createFoxMarkerBitmap(sizePx: Int = 84): Bitmap {
         lineTo(px(-0.38f), py(0.42f))
         close()
     }
-    fillPaint.color = AndroidColor.parseColor("#FF8400")
+    fillPaint.color = "#FF8400".toColorInt()
     canvas.drawPath(head, fillPaint)
 
     // Cream cheeks
@@ -478,13 +497,13 @@ fun createFoxMarkerBitmap(sizePx: Int = 84): Bitmap {
         lineTo(px(0.38f), py(0.42f))
         close()
     }
-    fillPaint.color = AndroidColor.parseColor("#FFF8EE")
+    fillPaint.color = "#FFF8EE".toColorInt()
     canvas.drawPath(leftCheek, fillPaint)
-    fillPaint.color = AndroidColor.parseColor("#F4E6D3")
+    fillPaint.color = "#F4E6D3".toColorInt()
     canvas.drawPath(rightCheek, fillPaint)
 
     // Eyes
-    fillPaint.color = AndroidColor.parseColor("#14191F")
+    fillPaint.color = "#14191F".toColorInt()
     canvas.drawCircle(px(-0.22f), py(0.04f), r * 0.09f, fillPaint)
     canvas.drawCircle(px(0.22f), py(0.04f), r * 0.09f, fillPaint)
 

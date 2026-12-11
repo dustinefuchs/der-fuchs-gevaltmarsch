@@ -4,7 +4,9 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -32,6 +34,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -116,48 +120,29 @@ fun PhoneHomeScreen(
             )
         },
     ) { padding ->
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(scrollState)
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .padding(padding),
         ) {
-            ProgressionCard(
-                workouts = workouts,
-                activeProfile = activeProfile,
-                selectedTimeframe = progressionTimeframe,
-                onSelectTimeframe = onProgressionTimeframeChange,
-                onOpenSettings = onOpenSettings,
-                bodyCompositionSamples = bodyCompositionSamples,
-            )
-
-            // Primary Action: Record Ruck on Phone
-            Button(
-                onClick = onOpenRecordRuck,
-                colors = if (isRecordingActive) {
-                    ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError,
-                    )
-                } else {
-                    ButtonDefaults.buttonColors()
-                },
-                shape = RoundedCornerShape(14.dp),
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(60.dp),
+                    .fillMaxSize()
+                    .verticalScroll(scrollState)
+                    .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 112.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Text(
-                    text = if (isRecordingActive) "●  Resume Active Ruck" else "▶  Record a Ruck on Phone",
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
+                ProgressionCard(
+                    workouts = workouts,
+                    activeProfile = activeProfile,
+                    selectedTimeframe = progressionTimeframe,
+                    onSelectTimeframe = onProgressionTimeframeChange,
+                    onOpenSettings = onOpenSettings,
+                    bodyCompositionSamples = bodyCompositionSamples,
                 )
-            }
 
-            // Primary Action: Open Workout Data View
-            FilledTonalButton(
+                // Primary Action: Open Workout Data View
+                FilledTonalButton(
                 onClick = onOpenDataView,
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
@@ -306,6 +291,47 @@ fun PhoneHomeScreen(
                         text = "$hrCount with HR  •  $noHrCount without HR",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            }
+
+            // Floating Primary Action: Record a Ruck on Phone pinned cleanly at the bottom
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                MaterialTheme.colorScheme.background.copy(alpha = 0.92f),
+                                MaterialTheme.colorScheme.background,
+                            ),
+                        ),
+                    )
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+            ) {
+                Button(
+                    onClick = onOpenRecordRuck,
+                    colors = if (isRecordingActive) {
+                        ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError,
+                        )
+                    } else {
+                        ButtonDefaults.buttonColors()
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(58.dp),
+                ) {
+                    Text(
+                        text = if (isRecordingActive) "●  Resume Active Ruck" else "▶  Record a Ruck on Phone",
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
                     )
                 }
             }
