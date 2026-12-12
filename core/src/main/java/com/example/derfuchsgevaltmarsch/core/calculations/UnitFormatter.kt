@@ -150,4 +150,32 @@ object UnitFormatter {
         }
         return "Drink ~$targetFormatted of water + electrolytes to fully rehydrate."
     }
+
+    // Steps, Cadence & Stride Length
+    fun formatSteps(steps: Long): String {
+        if (steps <= 0L) return "--"
+        return String.format(Locale.US, "%,d", steps)
+    }
+
+    fun formatCompactSteps(steps: Long): String {
+        if (steps <= 0L) return "--"
+        return when {
+            steps >= 100_000L -> String.format(Locale.US, "%.0fk", steps / 1_000.0)
+            steps >= 10_000L -> String.format(Locale.US, "%.1fk", steps / 1_000.0)
+            else -> String.format(Locale.US, "%,d", steps)
+        }
+    }
+
+    fun formatCadence(cadenceSpm: Double): String {
+        if (!cadenceSpm.isFinite() || cadenceSpm <= 0.0) return "--"
+        return "${cadenceSpm.roundToInt()} spm"
+    }
+
+    fun formatStrideLength(strideMeters: Double, elevationUnit: ElevationUnit): String {
+        if (!strideMeters.isFinite() || strideMeters <= 0.0) return "--"
+        return when (elevationUnit) {
+            ElevationUnit.METERS -> String.format(Locale.US, "%.2f m", strideMeters)
+            ElevationUnit.FEET -> String.format(Locale.US, "%.2f ft", strideMeters * FEET_PER_METER)
+        }
+    }
 }

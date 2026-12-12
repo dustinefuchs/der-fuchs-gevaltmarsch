@@ -11,6 +11,8 @@ import android.hardware.SensorManager
 import android.os.Build
 import android.view.Surface
 import android.view.WindowManager
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -20,10 +22,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -88,6 +93,14 @@ data class DynamicScaleBarSpec(
     val distanceMeters: Double,
 )
 
+@Immutable
+data class PowerGaugeState(
+    val fraction: Float,
+    val zoneIndex: Int,
+    val displayPower: String,
+    val isActive: Boolean,
+)
+
 /**
  * Pure compass heading (Magnetic vs True North) and dynamic cartographic scale bar math
  * for the live phone Full-Screen Map HUD.
@@ -98,6 +111,45 @@ object PhoneCompassAndScaleMath {
     private const val METERS_PER_FOOT = 0.3048
     private const val METERS_PER_YARD = 0.9144
     private const val METERS_PER_MILE = 1609.344
+    const val WATTS_PER_HORSEPOWER = 745.699872
+
+    /** Full-scale power calibration: 1.50 mechanical horsepower = 1118.55 W. */
+    const val POWER_GAUGE_MAX_WATTS = 1118.55
+
+    /**
+     * Maps live Pandolf metabolic power ([powerWatts], combining speed, uphill grade,
+     * pack load, and terrain factor) onto a normalized 0..1 speedometer arc with 5 equal
+     * 20% intensity zones, formatted in mechanical Horsepower (`hp`) for Imperial or
+     * Watts (`W`) for Metric/Standard distance units.
+     */
+    fun computePowerGaugeState(
+        powerWatts: Double,
+        useImperialHp: Boolean,
+    ): PowerGaugeState {
+        val safeWatts = if (powerWatts.isFinite() && powerWatts > 0.0) powerWatts else 0.0
+        val isActive = safeWatts > 1.0
+        val fraction = if (isActive) {
+            (safeWatts / POWER_GAUGE_MAX_WATTS).toFloat().coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+        val zoneIndex = if (isActive) {
+            (fraction * 5f).toInt().coerceIn(0, 4)
+        } else {
+            0
+        }
+        val displayPower = when {
+            !isActive -> "--"
+            useImperialHp -> String.format(Locale.US, "%.2f hp", safeWatts / WATTS_PER_HORSEPOWER)
+            else -> "${safeWatts.roundToInt()} W"
+        }
+        return PowerGaugeState(
+            fraction = fraction,
+            zoneIndex = zoneIndex,
+            displayPower = displayPower,
+            isActive = isActive,
+        )
+    }
 
     private data class ScaleCandidate(val meters: Double, val label: String)
 
@@ -605,18 +657,25 @@ fun HalfCompassMetricsDome(
         azimuthDeg = headingDegrees,
         hasLiveReading = headingState.hasLiveReading,
     )
+    val hrColor = if (isRedNv) Color(0xFFFF3B30) else Color(0xFFFF8A80)
+    val useImperialPower = units.distanceUnit == DistanceUnit.MILES || units.distanceUnit == DistanceUnit.YARDS
+    val livePowerWatts = if (trackingState == PhoneTrackingState.TRACKING) {
+        liveMetrics.currentPowerWatts
+    } else {
+        0.0
+    }
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 4.dp)
-            .height(236.dp),
+            .height(242.dp),
         contentAlignment = Alignment.BottomCenter,
     ) {
-        val topHeadroomDp = 30.dp
+        val topHeadroomDp = 28.dp
         val radiusDp = minOf(maxWidth * 0.495f, maxHeight - topHeadroomDp)
         val apexYDp = (maxHeight - radiusDp).coerceAtLeast(topHeadroomDp)
-        val bearingPillTopPadding = (apexYDp - 27.5.dp).coerceAtLeast(0.dp)
+        val bearingPillTopPadding = (apexYDp - 27.dp).coerceAtLeast(0.dp)
 
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
@@ -638,7 +697,7 @@ fun HalfCompassMetricsDome(
             drawPath(path = domePath, color = hudBg)
 
             // Subtle perimeter compass band tint (slight green = compass-synced, slight red = map-synced)
-            val bandMidRadius = radius - 17.dp.toPx()
+            val bandMidRadius = radius - 16.dp.toPx()
             drawArc(
                 color = outerRingGlowColor.copy(alpha = outerRingGlowColor.alpha * 0.45f),
                 startAngle = 180f,
@@ -646,11 +705,11 @@ fun HalfCompassMetricsDome(
                 useCenter = false,
                 topLeft = Offset(center.x - bandMidRadius, center.y - bandMidRadius),
                 size = Size(bandMidRadius * 2f, bandMidRadius * 2f),
-                style = Stroke(width = 34.dp.toPx()),
+                style = Stroke(width = 32.dp.toPx()),
             )
 
             // Inner arc dividing perimeter compass band from metric interior
-            val innerArcRadius = radius - 34.dp.toPx()
+            val innerArcRadius = radius - 32.dp.toPx()
             drawArc(
                 color = innerRingColor,
                 startAngle = 180f,
@@ -762,7 +821,7 @@ fun HalfCompassMetricsDome(
                     else -> if (worldDeg % 30 == 0) worldDeg.toString() else null
                 }
                 if (labelText != null && relDeg in -80f..80f) {
-                    val labelR = radius - 21.5.dp.toPx()
+                    val labelR = radius - 20.5.dp.toPx()
                     val lx = center.x + labelR * cosA
                     val ly = center.y + labelR * sinA
                     val textPaint = Paint().apply {
@@ -770,10 +829,10 @@ fun HalfCompassMetricsDome(
                         textAlign = Paint.Align.CENTER
                         typeface = if (isCardinal) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
                         textSize = when {
-                            worldDeg == 0 -> 14.5.sp.toPx()
-                            isCardinal -> 11.5.sp.toPx()
-                            isIntercardinal -> 9.5.sp.toPx()
-                            else -> 8.5.sp.toPx()
+                            worldDeg == 0 -> 14.sp.toPx()
+                            isCardinal -> 11.sp.toPx()
+                            isIntercardinal -> 9.sp.toPx()
+                            else -> 8.sp.toPx()
                         }
                         color = when {
                             worldDeg == 0 -> alwaysGreenNorth.toArgb()
@@ -818,14 +877,13 @@ fun HalfCompassMetricsDome(
             )
         }
 
-        // Interior live ruck metrics filling out the semicircle cleanly
+        // Balanced arched interior cockpit contoured cleanly inside the semicircle
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .padding(bottom = 10.dp),
+                .padding(bottom = 5.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             // Interactive Magnetic / True North toggle at the very top of the data
             Row(
@@ -838,108 +896,134 @@ fun HalfCompassMetricsDome(
             ) {
                 Text(
                     text = "MAG",
-                    fontSize = 9.5.sp,
-                    lineHeight = 11.sp,
+                    fontSize = 9.sp,
+                    lineHeight = 10.5.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = if (!useTrueNorth) Color.Black else labelColor,
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
                         .background(if (!useTrueNorth) accentColor else Color.Transparent)
                         .clickable(role = Role.Button) { onUseTrueNorthChange(false) }
-                        .padding(horizontal = 9.dp, vertical = 3.dp),
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
                 )
                 Text(
                     text = "TRUE",
-                    fontSize = 9.5.sp,
-                    lineHeight = 11.sp,
+                    fontSize = 9.sp,
+                    lineHeight = 10.5.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = if (useTrueNorth) Color.Black else labelColor,
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
                         .background(if (useTrueNorth) accentColor else Color.Transparent)
                         .clickable(role = Role.Button) { onUseTrueNorthChange(true) }
-                        .padding(horizontal = 9.dp, vertical = 3.dp),
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
                 )
             }
 
-            // Tier 1: Hero TIME & DIST with larger/bolder headers placed BELOW the numbers
+            Spacer(modifier = Modifier.height(2.dp))
+
+            // Tier 1: Hero TIME & DIST with bold headers placed below the numbers
             Row(
-                modifier = Modifier.fillMaxWidth(0.58f),
-                horizontalArrangement = Arrangement.SpaceEvenly,
+                modifier = Modifier.fillMaxWidth(0.54f),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 DomeHeroMetricCell(
                     value = formatDomeClock(liveMetrics.durationSeconds),
                     headerBelow = "TIME",
                     valueColor = valueColor,
                     headerColor = heroLabelColor,
+                    modifier = Modifier.weight(1f),
                 )
+                Spacer(modifier = Modifier.width(20.dp))
                 DomeHeroMetricCell(
                     value = UnitFormatter.formatDistance(liveMetrics.distanceMeters, units.distanceUnit),
                     headerBelow = "DIST",
                     valueColor = valueColor,
                     headerColor = heroLabelColor,
+                    modifier = Modifier.weight(1f),
                 )
             }
 
-            // Tier 2: Current Pace (drift-colored), Avg Pace, Elev Gain
+            // Lower arched cockpit:
+            // Symmetric left/right wings flanking dead-center lifted AVG + Power Gauge (+ ♥ BPM below)
             Row(
-                modifier = Modifier.fillMaxWidth(0.75f),
-                horizontalArrangement = Arrangement.SpaceEvenly,
+                modifier = Modifier.fillMaxWidth(0.86f),
+                verticalAlignment = Alignment.Bottom,
             ) {
-                DomeMetricCell(
-                    label = "CUR ${units.paceUnit.shortLabel}",
-                    value = UnitFormatter.formatPaceValue(liveMetrics.currentPaceSecPerMile, units.paceUnit),
-                    labelColor = labelColor,
-                    valueColor = curPaceColor,
-                )
-                DomeMetricCell(
-                    label = "AVG ${units.paceUnit.shortLabel}",
-                    value = UnitFormatter.formatPaceValue(liveMetrics.avgPaceSecPerMile, units.paceUnit),
-                    labelColor = labelColor,
-                    valueColor = valueColor,
-                )
-                DomeMetricCell(
-                    label = "ELEV",
-                    value = "+${UnitFormatter.formatElevation(liveMetrics.elevationGainMeters, units.elevationUnit)}",
-                    labelColor = labelColor,
-                    valueColor = valueColor,
-                )
-            }
-
-            // Tier 3: Pandolf Energy, MET, and strictly-gated ♥ HR (or Pack Load if no BLE HR synced)
-            Row(
-                modifier = Modifier.fillMaxWidth(0.84f),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-            ) {
-                DomeMetricCell(
-                    label = "ENERGY",
-                    value = UnitFormatter.formatEnergy(liveMetrics.caloriesPandolf, units.energyUnit),
-                    labelColor = labelColor,
-                    valueColor = valueColor,
-                    compact = true,
-                )
-                DomeMetricCell(
-                    label = "MET",
-                    value = String.format(Locale.US, "%.1f", liveMetrics.currentMet),
-                    labelColor = labelColor,
-                    valueColor = valueColor,
-                    compact = true,
-                )
-                if (liveMetrics.isExternalHrSynced) {
+                // Left wing: CUR tucked up & inward, ENERGY cleanly anchored bottom-left
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(bottom = 5.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
                     DomeMetricCell(
-                        label = "♥ HR",
-                        value = if (liveMetrics.currentHeartRate > 0) "${liveMetrics.currentHeartRate} bpm" else "--",
+                        label = "CUR ${units.paceUnit.shortLabel}",
+                        value = UnitFormatter.formatPaceValue(liveMetrics.currentPaceSecPerMile, units.paceUnit),
                         labelColor = labelColor,
-                        valueColor = if (isRedNv) Color(0xFFFF3B30) else Color(0xFFFF8A80),
-                        compact = true,
+                        valueColor = curPaceColor,
+                        modifier = Modifier.padding(start = 18.dp),
                     )
-                } else {
                     DomeMetricCell(
-                        label = "LOAD",
-                        value = UnitFormatter.formatWeight(liveMetrics.packWeightKg, units.weightUnit),
+                        label = "ENERGY",
+                        value = UnitFormatter.formatEnergy(liveMetrics.caloriesPandolf, units.energyUnit),
                         labelColor = labelColor,
                         valueColor = valueColor,
                         compact = true,
+                        modifier = Modifier.padding(end = 6.dp),
+                    )
+                }
+
+                // Dead-center spine: AVG lifted into upper pocket, Power Speedometer Gauge centered below,
+                // and strictly HR-gated ♥ BPM directly beneath Power with clear vertical separation.
+                Column(
+                    modifier = Modifier
+                        .width(104.dp)
+                        .offset(y = (-6).dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    DomeMetricCell(
+                        label = "AVG ${units.paceUnit.shortLabel}",
+                        value = UnitFormatter.formatPaceValue(liveMetrics.avgPaceSecPerMile, units.paceUnit),
+                        labelColor = labelColor,
+                        valueColor = valueColor,
+                        modifier = Modifier.offset(y = (-4).dp),
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    DomePowerSpeedometerGauge(
+                        powerWatts = livePowerWatts,
+                        useImperialHp = useImperialPower,
+                        isRedNv = isRedNv,
+                        labelColor = labelColor,
+                        hrColor = hrColor,
+                        showHr = liveMetrics.isExternalHrSynced,
+                        hrBpm = liveMetrics.currentHeartRate,
+                    )
+                }
+
+                // Right wing (exact mirror of Left wing): ELEV tucked up & inward, CAD bottom-right
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(bottom = 5.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    DomeMetricCell(
+                        label = "ELEV",
+                        value = "+${UnitFormatter.formatElevation(liveMetrics.elevationGainMeters, units.elevationUnit)}",
+                        labelColor = labelColor,
+                        valueColor = valueColor,
+                        modifier = Modifier.padding(end = 18.dp),
+                    )
+                    DomeMetricCell(
+                        label = "CAD",
+                        value = UnitFormatter.formatCadence(liveMetrics.currentCadenceSpm),
+                        labelColor = labelColor,
+                        valueColor = valueColor,
+                        compact = true,
+                        modifier = Modifier.padding(start = 6.dp),
                     )
                 }
             }
@@ -953,12 +1037,16 @@ private fun DomeHeroMetricCell(
     headerBelow: String,
     valueColor: Color,
     headerColor: Color,
+    modifier: Modifier = Modifier,
 ) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
         Text(
             text = value,
-            fontSize = 19.sp,
-            lineHeight = 21.sp,
+            fontSize = 17.5.sp,
+            lineHeight = 19.sp,
             fontWeight = FontWeight.ExtraBold,
             color = valueColor,
             maxLines = 1,
@@ -966,10 +1054,10 @@ private fun DomeHeroMetricCell(
         )
         Text(
             text = headerBelow,
-            fontSize = 10.5.sp,
-            lineHeight = 12.sp,
+            fontSize = 9.sp,
+            lineHeight = 10.sp,
             fontWeight = FontWeight.ExtraBold,
-            letterSpacing = 0.7.sp,
+            letterSpacing = 0.6.sp,
             color = headerColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -983,13 +1071,17 @@ private fun DomeMetricCell(
     value: String,
     labelColor: Color,
     valueColor: Color,
+    modifier: Modifier = Modifier,
     compact: Boolean = false,
 ) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
         Text(
             text = label,
             fontSize = 9.sp,
-            lineHeight = 10.5.sp,
+            lineHeight = 10.sp,
             fontWeight = FontWeight.Bold,
             color = labelColor,
             maxLines = 1,
@@ -997,13 +1089,181 @@ private fun DomeMetricCell(
         )
         Text(
             text = value,
-            fontSize = if (compact) 14.5.sp else 16.sp,
-            lineHeight = if (compact) 16.5.sp else 18.sp,
+            fontSize = if (compact) 14.5.sp else 15.5.sp,
+            lineHeight = if (compact) 16.sp else 17.sp,
             fontWeight = FontWeight.ExtraBold,
             color = valueColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+/**
+ * Centered speedometer-style live Power gauge driven by Pandolf metabolic power output
+ * (`hp` for Imperial units, `W` for Metric/Standard units; 1.50 hp / 1118.55 W full-scale),
+ * with strictly HR-gated `♥ BPM` displayed cleanly below when synced.
+ */
+@Composable
+private fun DomePowerSpeedometerGauge(
+    powerWatts: Double,
+    useImperialHp: Boolean,
+    isRedNv: Boolean,
+    labelColor: Color,
+    hrColor: Color,
+    showHr: Boolean,
+    hrBpm: Int,
+) {
+    val state = remember(powerWatts, useImperialHp) {
+        PhoneCompassAndScaleMath.computePowerGaugeState(
+            powerWatts = powerWatts,
+            useImperialHp = useImperialHp,
+        )
+    }
+    val animatedFraction by animateFloatAsState(
+        targetValue = state.fraction,
+        animationSpec = tween(durationMillis = 320),
+        label = "powerGaugeNeedle",
+    )
+
+    val zoneColors = if (isRedNv) {
+        listOf(
+            Color(0xFF5C1515),
+            Color(0xFF8C1D1D),
+            Color(0xFFC62828),
+            Color(0xFFE53935),
+            Color(0xFFFF3B30),
+        )
+    } else {
+        listOf(
+            Color(0xFF29B6F6), // 0..20%
+            Color(0xFF00E676), // 20..40%
+            Color(0xFFFFD600), // 40..60%
+            Color(0xFFFF9100), // 60..80%
+            Color(0xFFFF3D00), // 80..100%
+        )
+    }
+    val activeZoneColor = if (state.isActive) {
+        zoneColors[state.zoneIndex.coerceIn(0, zoneColors.lastIndex)]
+    } else {
+        labelColor
+    }
+    val needleColor = if (isRedNv) Color(0xFFFF6E66) else Color.White
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.width(100.dp),
+    ) {
+        Canvas(
+            modifier = Modifier
+                .width(80.dp)
+                .height(36.dp),
+        ) {
+            val strokeW = 5.6.dp.toPx()
+            val radius = minOf(size.width / 2f - strokeW / 2f - 1.dp.toPx(), size.height - strokeW / 2f - 3.dp.toPx())
+                .coerceAtLeast(10f)
+            val cx = size.width / 2f
+            val cy = size.height - 3.dp.toPx()
+            val topLeft = Offset(cx - radius, cy - radius)
+            val arcSize = Size(radius * 2f, radius * 2f)
+
+            // 5 segmented intensity bands across the 180° semicircle
+            val segmentCount = zoneColors.size
+            val gapDeg = 3f
+            val totalGap = gapDeg * (segmentCount - 1)
+            val segSweep = (180f - totalGap) / segmentCount
+            val needleAngleDeg = 180f + animatedFraction * 180f
+
+            for (i in 0 until segmentCount) {
+                val segStart = 180f + i * (segSweep + gapDeg)
+                val isLit = state.isActive && (segStart <= needleAngleDeg)
+                drawArc(
+                    color = zoneColors[i].copy(alpha = if (isLit) 0.96f else 0.28f),
+                    startAngle = segStart,
+                    sweepAngle = segSweep,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = Stroke(width = strokeW, cap = StrokeCap.Butt),
+                )
+            }
+
+            // Subtle inner tick marks at 0%, 25%, 50%, 75%, 100%
+            val tickOuterR = radius - strokeW * 0.65f
+            val tickInnerR = (tickOuterR - 3.dp.toPx()).coerceAtLeast(3f)
+            for (t in 0..4) {
+                val rad = Math.toRadians(180.0 + t * 45.0)
+                val cosA = cos(rad).toFloat()
+                val sinA = sin(rad).toFloat()
+                drawLine(
+                    color = labelColor.copy(alpha = 0.6f),
+                    start = Offset(cx + tickOuterR * cosA, cy + tickOuterR * sinA),
+                    end = Offset(cx + tickInnerR * cosA, cy + tickInnerR * sinA),
+                    strokeWidth = 1.1.dp.toPx(),
+                    cap = StrokeCap.Round,
+                )
+            }
+
+            // Tapered speedometer needle + glowing pivot hub
+            val needleRad = Math.toRadians(needleAngleDeg.toDouble())
+            val cosN = cos(needleRad).toFloat()
+            val sinN = sin(needleRad).toFloat()
+            val perpX = -sinN
+            val tipR = radius - 1.5.dp.toPx()
+            val halfBase = 1.9.dp.toPx()
+
+            val needlePath = Path().apply {
+                moveTo(cx + tipR * cosN, cy + tipR * sinN)
+                lineTo(cx + perpX * halfBase, cy + cosN * halfBase)
+                lineTo(cx - perpX * halfBase, cy - cosN * halfBase)
+                close()
+            }
+            drawPath(path = needlePath, color = needleColor)
+            drawCircle(
+                color = activeZoneColor,
+                radius = 3.3.dp.toPx(),
+                center = Offset(cx, cy),
+            )
+            drawCircle(
+                color = needleColor,
+                radius = 1.4.dp.toPx(),
+                center = Offset(cx, cy),
+            )
+        }
+
+        Text(
+            text = state.displayPower,
+            fontSize = 12.sp,
+            lineHeight = 13.sp,
+            fontWeight = FontWeight.ExtraBold,
+            color = activeZoneColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (showHr) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = if (hrBpm > 0) "♥ $hrBpm bpm" else "♥ --",
+                fontSize = 11.5.sp,
+                lineHeight = 13.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = hrColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        } else {
+            Text(
+                text = "POWER",
+                fontSize = 7.5.sp,
+                lineHeight = 9.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.6.sp,
+                color = labelColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+        }
     }
 }
 

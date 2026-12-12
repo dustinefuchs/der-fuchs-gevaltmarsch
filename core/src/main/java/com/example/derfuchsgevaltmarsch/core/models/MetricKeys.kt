@@ -1,0 +1,61 @@
+package com.example.derfuchsgevaltmarsch.core.models
+
+/**
+ * Canonical, version-stable keys for the extensible [Workout.extraMetrics],
+ * [RuckSample.extraMetrics], and [SettingsProfile.extraBiometrics] maps.
+ *
+ * Storing future Health Connect and sensor metrics under namespaced, immutable string keys
+ * lets new app versions record and sync additional telemetry without destructive database
+ * migrations or breaking deserialization of older workouts, backups, or Wear sync payloads.
+ *
+ * Rules for adding new keys:
+ * 1. Never rename or change the unit of an existing key — encode the unit in the key suffix
+ *    (e.g. `_bpm`, `_kcal`, `_watts`, `_ms`, `_pct`, `_ml`, `_hours`, `_kg`, `_count`).
+ * 2. Keep all values finite (`Double.isFinite()`); omit absent/unmeasured metrics rather than
+ *    writing sentinel zeros.
+ * 3. Always document new keys in `docs/HEALTH_CONNECT_METRICS_PLAN.md`.
+ */
+@Suppress("unused")
+object MetricKeys {
+    // Active / Total Energy & Power (already populated from Pandolf / Corrected MET)
+    const val ACTIVE_CALORIES_KCAL = "active_calories_kcal"
+    const val TOTAL_CALORIES_KCAL = "total_calories_kcal"
+    const val AVG_POWER_WATTS = "avg_power_watts"
+    const val MAX_POWER_WATTS = "max_power_watts"
+
+    // Vitals & Recovery Context (populated when available from Health Connect / sensors)
+    const val RESTING_HR_BPM = "resting_hr_bpm"
+    const val SLEEP_DURATION_HOURS = "sleep_duration_hours"
+    const val HRV_RMSSD_MS = "hrv_rmssd_ms"
+    const val SPO2_AVG_PCT = "spo2_avg_pct"
+    const val RESPIRATORY_RATE_RPM = "respiratory_rate_rpm"
+    const val SKIN_TEMP_DELTA_C = "skin_temp_delta_c"
+
+    // Activity & Hydration Extensions
+    const val FLOORS_CLIMBED = "floors_climbed"
+    const val HYDRATION_INTAKE_ML = "hydration_intake_ml"
+    const val MODERATE_INTENSITY_MIN = "moderate_intensity_min"
+    const val VIGOROUS_INTENSITY_MIN = "vigorous_intensity_min"
+
+    // Extended Smart-Scale Body Composition
+    const val BODY_WATER_MASS_KG = "body_water_mass_kg"
+    const val BONE_MASS_KG = "bone_mass_kg"
+    const val BASAL_METABOLIC_RATE_KCAL_DAY = "bmr_kcal_per_day"
+
+    /**
+     * Returns a defensive, non-null map containing only blank-free keys and finite values.
+     * Safe to call on legacy Gson-deserialized maps that may arrive as `null`.
+     */
+    fun sanitize(raw: Map<String, Double>?): Map<String, Double> {
+        if (raw.isNullOrEmpty()) return emptyMap()
+        val cleaned = LinkedHashMap<String, Double>(raw.size)
+        for ((k, v) in raw) {
+            @Suppress("USELESS_ELVIS")
+            val safeKey: String = k ?: continue
+            if (safeKey.isNotBlank() && v.isFinite()) {
+                cleaned[safeKey] = v
+            }
+        }
+        return cleaned
+    }
+}

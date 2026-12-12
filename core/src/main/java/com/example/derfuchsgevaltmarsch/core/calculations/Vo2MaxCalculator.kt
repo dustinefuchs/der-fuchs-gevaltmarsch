@@ -206,11 +206,31 @@ object Vo2MaxCalculator {
     }
 
     /**
-     * Classifies an average heart rate as an aerobic training zone relative to age-predicted HRmax.
+     * Classifies an average heart rate as an aerobic training zone.
+     *
+     * When a real [restingHeartRate] is available (e.g. synced from Health Connect), uses the
+     * Karvonen Heart Rate Reserve (`%HRR`) scale for superior physiological precision; otherwise
+     * falls back to age-predicted `%HRmax`.
      */
-    fun heartRateZoneLabel(avgHeartRate: Int, ageYears: Int = DEFAULT_AGE_YEARS): String {
+    fun heartRateZoneLabel(
+        avgHeartRate: Int,
+        ageYears: Int = DEFAULT_AGE_YEARS,
+        restingHeartRate: Int? = null,
+    ): String {
         if (avgHeartRate <= 0) return "--"
-        val pctMax = (avgHeartRate / estimateMaxHeartRate(ageYears)) * 100.0
+        val hrMax = estimateMaxHeartRate(ageYears)
+        val validRhr = restingHeartRate?.takeIf { it in 35..110 && hrMax - it >= 40.0 }
+        if (validRhr != null) {
+            val pctHrr = (((avgHeartRate - validRhr) / (hrMax - validRhr)) * 100.0).coerceIn(0.0, 120.0)
+            return when {
+                pctHrr >= 90.0 -> "Zone 5 (Peak • ${pctHrr.roundToInt()}% HRR)"
+                pctHrr >= 80.0 -> "Zone 4 (Threshold • ${pctHrr.roundToInt()}% HRR)"
+                pctHrr >= 70.0 -> "Zone 3 (Tempo • ${pctHrr.roundToInt()}% HRR)"
+                pctHrr >= 60.0 -> "Zone 2 (Endurance • ${pctHrr.roundToInt()}% HRR)"
+                else -> "Zone 1 (Recovery • ${pctHrr.roundToInt()}% HRR)"
+            }
+        }
+        val pctMax = (avgHeartRate / hrMax) * 100.0
         return when {
             pctMax >= 90.0 -> "Zone 5 (Peak • ${pctMax.roundToInt()}% HRmax)"
             pctMax >= 80.0 -> "Zone 4 (Threshold • ${pctMax.roundToInt()}% HRmax)"
@@ -221,16 +241,19 @@ object Vo2MaxCalculator {
     }
 
     /**
-     * Builds detailed VO2 max feedback calibrated to the user's optional birth-date age and gender.
+     * Builds detailed VO2 max feedback calibrated to the user's optional birth-date age, gender,
+     * and optional resting heart rate.
      */
     fun buildFeedback(
         vo2Max: Double,
         ageYears: Int?,
         gender: ProfileGender = ProfileGender.UNSPECIFIED,
+        restingHeartRate: Int? = null,
     ): Vo2MaxFeedback {
         val bracket = normBracketForAge(ageYears, gender)
         val tier = fitnessCategory(vo2Max, ageYears, gender)
         val hrMax = estimateMaxHeartRate(ageYears ?: DEFAULT_AGE_YEARS).roundToInt()
+        val validRhr = restingHeartRate?.takeIf { it in 35..110 }
 
         if (vo2Max <= 0.0) {
             return Vo2MaxFeedback(
@@ -252,12 +275,13 @@ object Vo2MaxCalculator {
             else -> null
         }
 
+        val rhrSuffix = if (validRhr != null) ", RHR $validRhr bpm" else ""
         val summary = when {
-            ageYears != null -> "$tier aerobic capacity for age $ageYears (${bracket.label} norms; Est. HRmax $hrMax bpm)."
+            ageYears != null -> "$tier aerobic capacity for age $ageYears (${bracket.label} norms; Est. HRmax $hrMax bpm$rhrSuffix)."
             gender == ProfileGender.MALE || gender == ProfileGender.FEMALE ->
-                "$tier aerobic capacity (${bracket.label} norms). Add your optional Birth Date in Settings for age-calibrated HRmax & VO2 max feedback."
+                "$tier aerobic capacity (${bracket.label} norms$rhrSuffix). Add your optional Birth Date in Settings for age-calibrated HRmax & VO2 max feedback."
             else ->
-                "$tier aerobic capacity (general adult baseline). Add your optional Gender & Birth Date in Settings for personalized HRmax & VO2 max feedback."
+                "$tier aerobic capacity (general adult baseline$rhrSuffix). Add your optional Gender & Birth Date in Settings for personalized HRmax & VO2 max feedback."
         }
 
         val nextHint = when {

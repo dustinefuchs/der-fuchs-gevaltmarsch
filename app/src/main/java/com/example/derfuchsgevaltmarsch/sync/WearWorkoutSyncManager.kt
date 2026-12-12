@@ -3,6 +3,7 @@ package com.example.derfuchsgevaltmarsch.sync
 import android.content.Context
 import android.net.Uri
 import android.util.Log
+import com.example.derfuchsgevaltmarsch.core.models.SettingsProfileStorage
 import com.example.derfuchsgevaltmarsch.core.models.Workout
 import com.example.derfuchsgevaltmarsch.core.sync.WorkoutSyncProtocol
 import com.example.derfuchsgevaltmarsch.db.WorkoutDatabase
@@ -91,7 +92,13 @@ object WearWorkoutSyncManager {
 
         if (isNew && syncToHealthConnect && HealthConnectManager.isAvailable(appCtx)) {
             runCatching {
-                HealthConnectManager.writeWorkoutToHealthConnect(appCtx, workout)
+                val activeProfile = SettingsProfileStorage(appCtx).loadInitialState().activeProfile
+                HealthConnectManager.writeWorkoutToHealthConnect(
+                    context = appCtx,
+                    workout = workout,
+                    metCalibration = activeProfile.correctedMetCalibration(),
+                    restingHeartRateBpm = activeProfile.restingHeartRateBpmOrNull(),
+                )
             }
         }
 

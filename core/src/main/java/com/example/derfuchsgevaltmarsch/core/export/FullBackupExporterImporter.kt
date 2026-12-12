@@ -3,7 +3,6 @@ package com.example.derfuchsgevaltmarsch.core.export
 import com.example.derfuchsgevaltmarsch.core.models.BodyCompositionSample
 import com.example.derfuchsgevaltmarsch.core.models.CalorieCalculationPreference
 import com.example.derfuchsgevaltmarsch.core.models.ProfileStoreState
-import com.example.derfuchsgevaltmarsch.core.models.TerrainType
 import com.example.derfuchsgevaltmarsch.core.models.UserSettings
 import com.example.derfuchsgevaltmarsch.core.models.Workout
 import com.google.gson.Gson
@@ -35,7 +34,7 @@ data class FullBackupArchive(
  */
 object FullBackupExporterImporter {
 
-    const val CURRENT_SCHEMA_VERSION = 1
+    const val CURRENT_SCHEMA_VERSION = 2
     const val APP_NAME = "Der Fuchs Gevaltmarsch"
     const val MIME_TYPE_JSON = "application/json"
 
@@ -140,23 +139,7 @@ object FullBackupExporterImporter {
         )
     }
 
-    private fun normalizeWorkout(workout: Workout): Workout {
-        @Suppress("USELESS_ELVIS")
-        val safeId = workout.id?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
-        @Suppress("USELESS_ELVIS")
-        val safeTerrain = workout.terrain ?: TerrainType.DEFAULT
-        @Suppress("USELESS_ELVIS")
-        val safeSamples = workout.samples ?: emptyList()
-        @Suppress("USELESS_ELVIS")
-        val safeSplits = workout.splits ?: emptyList()
-
-        return workout.copy(
-            id = safeId,
-            terrain = safeTerrain,
-            samples = safeSamples,
-            splits = safeSplits,
-        )
-    }
+    private fun normalizeWorkout(workout: Workout): Workout = workout.normalized()
 
     private fun normalizeSettings(settings: UserSettings): UserSettings {
         @Suppress("USELESS_ELVIS")

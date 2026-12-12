@@ -51,7 +51,9 @@ import androidx.compose.ui.unit.sp
 import com.example.derfuchsgevaltmarsch.core.calculations.CorrectedMetCalibration
 import com.example.derfuchsgevaltmarsch.core.calculations.PandolfCalculator
 import com.example.derfuchsgevaltmarsch.core.calculations.UnitFormatter
+import com.example.derfuchsgevaltmarsch.core.calculations.Vo2MaxCalculator
 import com.example.derfuchsgevaltmarsch.core.models.BodyCompositionSample
+import com.example.derfuchsgevaltmarsch.core.models.MetricKeys
 import com.example.derfuchsgevaltmarsch.core.models.NightModePreference
 import com.example.derfuchsgevaltmarsch.core.models.SettingsProfile
 import com.example.derfuchsgevaltmarsch.core.models.UnitPreferences
@@ -62,6 +64,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 enum class ProgressionTimeframe(
     val label: String,
@@ -81,6 +84,9 @@ enum class ProgressionMetricKey(val label: String) {
     AVG_MET("Avg MET"),
     PACK_LOAD("Pack Load"),
     AVG_HR("Avg HR"),
+    STEPS("Steps"),
+    CADENCE("Cadence"),
+    VO2_MAX("VO2 Max"),
     BODY_WEIGHT("Weight"),
     BODY_FAT("Body Fat %"),
     MUSCLE_MASS("Muscle %"),
@@ -107,6 +113,9 @@ data class RuckDatapointAnchor(
     val workout: Workout,
     val xFraction: Float,
     val avgMet: Double,
+    val steps: Long = 0L,
+    val avgCadenceSpm: Double = 0.0,
+    val vo2Max: Double? = null,
     val matchedWeightKg: Double?,
     val matchedWeightTimestampMillis: Long?,
     val matchedBodyFatPercent: Double?,
@@ -126,6 +135,9 @@ data class ProgressionChartData(
     val averageMet: Double?,
     val averagePackWeightKg: Double?,
     val averageHeartRate: Int?,
+    val totalSteps: Long = 0L,
+    val averageCadenceSpm: Double? = null,
+    val averageVo2Max: Double? = null,
     val latestWeightKg: Double?,
     val weightDeltaKg: Double?,
     val latestBodyFatPercent: Double?,
@@ -231,6 +243,35 @@ object ProgressionSeriesBuilder {
                 metCalibration = calibrationFor(workout),
             )
         }
+        val stepValues = filteredWorkouts.map { it.effectiveTotalSteps() }
+        val cadenceValues = filteredWorkouts.map { it.effectiveAvgCadenceSpm() }
+
+        // Strictly HR-gated VO2 Max: only calculated for workouts that recorded real heart rate.
+        val profileRhr = activeProfile?.effectiveRestingHeartRateBpm() ?: Vo2MaxCalculator.DEFAULT_RESTING_HR
+        val vo2Values = filteredWorkouts.map { workout ->
+            val hasRealHr = workout.avgHeartRate > 0 || workout.samples.any { it.heartRate > 0 }
+            if (!hasRealHr) {
+                null
+            } else {
+                val ageAtWorkout = activeProfile?.effectiveAgeYears(workout.startTimeEpochMillis)
+                    ?: Vo2MaxCalculator.DEFAULT_AGE_YEARS
+                val rhrForWorkout = workout.extraMetric(MetricKeys.RESTING_HR_BPM)?.roundToInt()
+                    ?.takeIf { it in 35..110 }
+                    ?: profileRhr
+                val recomputed = Vo2MaxCalculator.estimateFromWorkout(
+                    workout = workout,
+                    ageYears = ageAtWorkout,
+                    restingHeartRate = rhrForWorkout,
+                    metCalibration = calibrationFor(workout),
+                )
+                when {
+                    recomputed in 20.0..85.0 -> recomputed
+                    workout.estimatedVo2Max in 20.0..85.0 -> workout.estimatedVo2Max
+                    else -> null
+                }
+            }
+        }
+
         val avgMetPeriod = metValues.takeIf { it.isNotEmpty() }?.average()
         val avgPackPeriod = filteredWorkouts.takeIf { it.isNotEmpty() }
             ?.map { it.packWeightKg }
@@ -240,6 +281,9 @@ object ProgressionSeriesBuilder {
             ?.map { it.avgHeartRate }
             ?.average()
             ?.toInt()
+        val totalStepsPeriod = stepValues.sum()
+        val avgCadencePeriod = cadenceValues.filter { it > 0.0 }.takeIf { it.isNotEmpty() }?.average()
+        val avgVo2MaxPeriod = vo2Values.filterNotNull().takeIf { it.isNotEmpty() }?.average()
 
         val weightPoints = filteredBody.mapNotNull { s ->
             s.weightKg?.takeIf { it > 0.0 }?.let { s.timestampEpochMillis to it }
@@ -275,6 +319,9 @@ object ProgressionSeriesBuilder {
                 averageMet = null,
                 averagePackWeightKg = null,
                 averageHeartRate = null,
+                totalSteps = 0L,
+                averageCadenceSpm = null,
+                averageVo2Max = null,
                 latestWeightKg = null,
                 weightDeltaKg = null,
                 latestBodyFatPercent = null,
@@ -315,6 +362,9 @@ object ProgressionSeriesBuilder {
                 workout = workout,
                 xFraction = xForTimestamp(ts, idx, filteredWorkouts.size),
                 avgMet = metValues[idx],
+                steps = stepValues[idx],
+                avgCadenceSpm = cadenceValues[idx],
+                vo2Max = vo2Values[idx],
                 matchedWeightKg = matchedW?.second,
                 matchedWeightTimestampMillis = matchedW?.first,
                 matchedBodyFatPercent = matchedBf?.second,
@@ -349,34 +399,38 @@ object ProgressionSeriesBuilder {
 
         fun buildWorkoutSeries(
             key: ProgressionMetricKey,
-            extractor: (Workout) -> Double?,
+            extractor: (Int, Workout) -> Double?,
         ): ProgressionMetricSeries? {
-            val pairs = filteredWorkouts.mapNotNull { workout ->
-                val value = extractor(workout)?.coerceAtLeast(0.0) ?: return@mapNotNull null
+            val pairs = filteredWorkouts.mapIndexedNotNull { idx, workout ->
+                val value = extractor(idx, workout)?.coerceAtLeast(0.0) ?: return@mapIndexedNotNull null
                 workout.startTimeEpochMillis to value
             }
             return buildSeriesFromPairs(key, pairs)
         }
 
         val seriesList = buildList {
-            buildWorkoutSeries(ProgressionMetricKey.DISTANCE) { it.distanceMeters }?.let(::add)
-            buildWorkoutSeries(ProgressionMetricKey.ELEVATION) { it.totalElevationGainMeters }?.let(::add)
-            buildWorkoutSeries(ProgressionMetricKey.ENERGY) { it.caloriesPandolf }?.let(::add)
-            buildWorkoutSeries(ProgressionMetricKey.AVG_MET) { workout ->
-                PandolfCalculator.calculateAverageMet(
-                    totalCaloriesKcal = workout.caloriesPandolf,
-                    bodyWeightKg = workout.bodyWeightKg,
-                    durationSeconds = workout.durationSeconds,
-                    metCalibration = calibrationFor(workout),
-                )
-            }?.let(::add)
-            buildWorkoutSeries(ProgressionMetricKey.PACK_LOAD) { it.packWeightKg }?.let(::add)
+            buildWorkoutSeries(ProgressionMetricKey.DISTANCE) { _, w -> w.distanceMeters }?.let(::add)
+            buildWorkoutSeries(ProgressionMetricKey.ELEVATION) { _, w -> w.totalElevationGainMeters }?.let(::add)
+            buildWorkoutSeries(ProgressionMetricKey.ENERGY) { _, w -> w.caloriesPandolf }?.let(::add)
+            buildWorkoutSeries(ProgressionMetricKey.AVG_MET) { idx, _ -> metValues[idx] }?.let(::add)
+            buildWorkoutSeries(ProgressionMetricKey.PACK_LOAD) { _, w -> w.packWeightKg }?.let(::add)
             // Strictly HR-gated: only include Avg HR line if workouts in this window actually have HR data
-            buildWorkoutSeries(ProgressionMetricKey.AVG_HR) { workout ->
-                if (workout.avgHeartRate > 0) workout.avgHeartRate.toDouble() else null
+            buildWorkoutSeries(ProgressionMetricKey.AVG_HR) { _, w ->
+                if (w.avgHeartRate > 0) w.avgHeartRate.toDouble() else null
             }?.let(::add)
 
-            // Body composition trends from Health Connect / manual weigh-ins
+            // Row 3: Steps, Cadence, and strictly HR-gated VO2 Max
+            buildWorkoutSeries(ProgressionMetricKey.STEPS) { idx, _ ->
+                stepValues[idx].takeIf { it > 0L }?.toDouble()
+            }?.let(::add)
+            buildWorkoutSeries(ProgressionMetricKey.CADENCE) { idx, _ ->
+                cadenceValues[idx].takeIf { it > 0.0 }
+            }?.let(::add)
+            buildWorkoutSeries(ProgressionMetricKey.VO2_MAX) { idx, _ ->
+                vo2Values[idx]
+            }?.let(::add)
+
+            // Row 4: Body composition trends from Health Connect / manual weigh-ins
             buildSeriesFromPairs(ProgressionMetricKey.BODY_WEIGHT, weightPoints)?.let(::add)
             buildSeriesFromPairs(ProgressionMetricKey.BODY_FAT, fatPoints)?.let(::add)
             buildSeriesFromPairs(ProgressionMetricKey.MUSCLE_MASS, musclePoints)?.let(::add)
@@ -393,6 +447,9 @@ object ProgressionSeriesBuilder {
             averageMet = avgMetPeriod,
             averagePackWeightKg = avgPackPeriod,
             averageHeartRate = avgHrPeriod,
+            totalSteps = totalStepsPeriod,
+            averageCadenceSpm = avgCadencePeriod,
+            averageVo2Max = avgVo2MaxPeriod,
             latestWeightKg = latestWeight,
             weightDeltaKg = weightDelta,
             latestBodyFatPercent = latestFat,
@@ -623,8 +680,9 @@ fun ProgressionCard(
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            // Clean 3x3 Matrix of Interactive Metric Buttons
-            ProgressionMetricMatrix3x3(
+            // Compact 3x4 Matrix of Interactive Metric Buttons (~203dp total, matching prior 3x3 height)
+            // Row 3 houses Steps, Cadence, and strictly HR-gated VO2 Max.
+            ProgressionMetricMatrix3x4(
                 chartData = chartData,
                 selectedAnchor = selectedAnchor,
                 availableKeys = availableKeys,
@@ -646,7 +704,7 @@ fun ProgressionCard(
 }
 
 @Composable
-private fun ProgressionMetricMatrix3x3(
+private fun ProgressionMetricMatrix3x4(
     chartData: ProgressionChartData,
     selectedAnchor: RuckDatapointAnchor?,
     availableKeys: Set<ProgressionMetricKey>,
@@ -659,13 +717,14 @@ private fun ProgressionMetricMatrix3x3(
         listOf(
             listOf(ProgressionMetricKey.DISTANCE, ProgressionMetricKey.ELEVATION, ProgressionMetricKey.ENERGY),
             listOf(ProgressionMetricKey.AVG_MET, ProgressionMetricKey.PACK_LOAD, ProgressionMetricKey.AVG_HR),
+            listOf(ProgressionMetricKey.STEPS, ProgressionMetricKey.CADENCE, ProgressionMetricKey.VO2_MAX),
             listOf(ProgressionMetricKey.BODY_WEIGHT, ProgressionMetricKey.BODY_FAT, ProgressionMetricKey.MUSCLE_MASS),
         )
     }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         rows.forEach { rowKeys ->
             Row(
@@ -693,8 +752,8 @@ private fun ProgressionMetricMatrix3x3(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .heightIn(min = 64.dp)
-                            .clip(RoundedCornerShape(9.dp))
+                            .heightIn(min = 47.dp)
+                            .clip(RoundedCornerShape(8.dp))
                             .background(
                                 when {
                                     isHighlightedPoint -> color.copy(alpha = 0.14f)
@@ -709,10 +768,10 @@ private fun ProgressionMetricMatrix3x3(
                                     isVisible -> color.copy(alpha = 0.45f)
                                     else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
                                 },
-                                shape = RoundedCornerShape(9.dp),
+                                shape = RoundedCornerShape(8.dp),
                             )
                             .clickable(enabled = hasSeries) { onToggleMetric(key) }
-                            .padding(horizontal = 6.dp, vertical = 8.dp),
+                            .padding(horizontal = 5.dp, vertical = 4.dp),
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
@@ -723,15 +782,15 @@ private fun ProgressionMetricMatrix3x3(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(7.dp)
+                                    .size(6.dp)
                                     .clip(CircleShape)
                                     .background(if (isVisible) color else color.copy(alpha = 0.28f)),
                             )
-                            Spacer(modifier = Modifier.width(4.dp))
+                            Spacer(modifier = Modifier.width(3.dp))
                             Text(
                                 text = key.label,
-                                fontSize = 10.sp,
-                                lineHeight = 13.sp,
+                                fontSize = 9.5.sp,
+                                lineHeight = 11.sp,
                                 fontWeight = FontWeight.Medium,
                                 textAlign = TextAlign.Center,
                                 color = if (isVisible) {
@@ -743,12 +802,12 @@ private fun ProgressionMetricMatrix3x3(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        Spacer(modifier = Modifier.height(4.dp))
+                        Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = valueText,
                             modifier = Modifier.fillMaxWidth(),
-                            fontSize = 12.5.sp,
-                            lineHeight = 16.sp,
+                            fontSize = 12.sp,
+                            lineHeight = 14.sp,
                             fontWeight = FontWeight.Bold,
                             textAlign = TextAlign.Center,
                             color = if (isVisible) {
@@ -1081,6 +1140,9 @@ private fun RuckDatapointAnchor.matchedTimestampFor(key: ProgressionMetricKey): 
     -> workout.startTimeEpochMillis
 
     ProgressionMetricKey.AVG_HR -> if (workout.avgHeartRate > 0) workout.startTimeEpochMillis else null
+    ProgressionMetricKey.STEPS -> if (steps > 0L) workout.startTimeEpochMillis else null
+    ProgressionMetricKey.CADENCE -> if (avgCadenceSpm > 0.0) workout.startTimeEpochMillis else null
+    ProgressionMetricKey.VO2_MAX -> if (vo2Max != null) workout.startTimeEpochMillis else null
     ProgressionMetricKey.BODY_WEIGHT -> matchedWeightTimestampMillis
     ProgressionMetricKey.BODY_FAT -> matchedBodyFatTimestampMillis
     ProgressionMetricKey.MUSCLE_MASS -> matchedMuscleTimestampMillis
@@ -1101,6 +1163,15 @@ internal fun formatMatrixButtonValue(
             ProgressionMetricKey.AVG_MET -> String.format(Locale.US, "%.1f MET", selectedAnchor.avgMet)
             ProgressionMetricKey.PACK_LOAD -> UnitFormatter.formatWeight(w.packWeightKg, units.weightUnit)
             ProgressionMetricKey.AVG_HR -> if (w.avgHeartRate > 0) "${w.avgHeartRate} bpm" else "No HR"
+            ProgressionMetricKey.STEPS -> if (selectedAnchor.steps > 0L) {
+                UnitFormatter.formatCompactSteps(selectedAnchor.steps)
+            } else {
+                "--"
+            }
+            ProgressionMetricKey.CADENCE -> UnitFormatter.formatCadence(selectedAnchor.avgCadenceSpm)
+            ProgressionMetricKey.VO2_MAX -> selectedAnchor.vo2Max?.let {
+                String.format(Locale.US, "%.1f", it)
+            } ?: if (w.avgHeartRate <= 0) "No HR" else "--"
             ProgressionMetricKey.BODY_WEIGHT -> selectedAnchor.matchedWeightKg?.let {
                 formatBodyWeight(it, units.weightUnit)
             } ?: "--"
@@ -1137,6 +1208,17 @@ internal fun formatMatrixButtonValue(
             UnitFormatter.formatWeight(it, units.weightUnit)
         } ?: "--"
         ProgressionMetricKey.AVG_HR -> chartData.averageHeartRate?.let { "$it bpm" } ?: "--"
+        ProgressionMetricKey.STEPS -> if (chartData.totalSteps > 0L) {
+            UnitFormatter.formatCompactSteps(chartData.totalSteps)
+        } else {
+            "--"
+        }
+        ProgressionMetricKey.CADENCE -> chartData.averageCadenceSpm?.let {
+            UnitFormatter.formatCadence(it)
+        } ?: "--"
+        ProgressionMetricKey.VO2_MAX -> chartData.averageVo2Max?.let {
+            String.format(Locale.US, "%.1f", it)
+        } ?: "--"
         ProgressionMetricKey.BODY_WEIGHT -> chartData.latestWeightKg?.let {
             formatBodyWeight(it, units.weightUnit)
         } ?: "--"
@@ -1160,6 +1242,9 @@ internal fun metricColor(
         ProgressionMetricKey.AVG_MET -> Color(0xFFFF8A80)
         ProgressionMetricKey.PACK_LOAD -> Color(0xFFB71C1C)
         ProgressionMetricKey.AVG_HR -> Color(0xFFFF1744)
+        ProgressionMetricKey.STEPS -> Color(0xFFFF5722)
+        ProgressionMetricKey.CADENCE -> Color(0xFFFFAB91)
+        ProgressionMetricKey.VO2_MAX -> Color(0xFFFF1744)
         ProgressionMetricKey.BODY_WEIGHT -> Color(0xFFFF5252)
         ProgressionMetricKey.BODY_FAT -> Color(0xFFFF9E80)
         ProgressionMetricKey.MUSCLE_MASS -> Color(0xFFE53935)
@@ -1172,6 +1257,9 @@ internal fun metricColor(
         ProgressionMetricKey.AVG_MET -> Color(0xFF8E24AA) // Vivid Purple
         ProgressionMetricKey.PACK_LOAD -> Color(0xFF00897B) // Tactical Teal
         ProgressionMetricKey.AVG_HR -> Color(0xFFD32F2F) // Crimson Red
+        ProgressionMetricKey.STEPS -> Color(0xFF00ACC1) // Crisp Cyan
+        ProgressionMetricKey.CADENCE -> Color(0xFFFFB300) // Gold Amber
+        ProgressionMetricKey.VO2_MAX -> Color(0xFFE91E63) // Vibrant Rose
         ProgressionMetricKey.BODY_WEIGHT -> Color(0xFF3949AB) // Deep Indigo
         ProgressionMetricKey.BODY_FAT -> Color(0xFFEC407A) // Coral Magenta
         ProgressionMetricKey.MUSCLE_MASS -> Color(0xFF7CB342) // Olive Emerald

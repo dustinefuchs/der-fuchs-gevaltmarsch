@@ -58,10 +58,10 @@ object WorkoutSyncProtocol {
         val json = GZIPInputStream(ByteArrayInputStream(compressedBytes)).use { gzip ->
             gzip.bufferedReader(Charsets.UTF_8).readText()
         }
-        return gson.fromJson(json, Workout::class.java)
+        return gson.fromJson(json, Workout::class.java).normalized()
     }
 
-    fun encodeWorkoutJson(workout: Workout): String = gson.toJson(workout)
+    fun encodeWorkoutJson(workout: Workout): String = gson.toJson(workout.normalized())
 
-    fun decodeWorkoutJson(json: String): Workout = gson.fromJson(json, Workout::class.java)
+    fun decodeWorkoutJson(json: String): Workout = gson.fromJson(json, Workout::class.java).normalized()
 }

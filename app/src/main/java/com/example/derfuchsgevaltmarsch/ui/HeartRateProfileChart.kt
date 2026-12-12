@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.derfuchsgevaltmarsch.core.models.NightModePreference
@@ -51,7 +52,7 @@ fun HeartRateProfileChart(
     selectedSampleIndex: Int = 0,
     modifier: Modifier = Modifier
         .fillMaxWidth()
-        .height(145.dp),
+        .height(112.dp),
 ) {
     val validHrs = remember(samples) { samples.map { it.heartRate }.filter { it > 0 } }
     if (samples.isEmpty() || validHrs.isEmpty()) return
@@ -88,37 +89,53 @@ fun HeartRateProfileChart(
 
     Card(
         modifier = modifier,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(10.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 10.dp, vertical = 5.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = "Max $rawMaxHr bpm • Min $rawMinHr bpm",
-                    fontSize = 10.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = "HEART RATE (BPM)",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = "Max $rawMaxHr • Min $rawMinHr",
+                        fontSize = 9.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         modifier = Modifier
-                            .size(7.dp)
+                            .size(6.5.dp)
                             .clip(CircleShape)
                             .background(activeSpeedColor),
                     )
-                    Spacer(modifier = Modifier.width(5.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = "$selectedHr bpm",
-                        fontSize = 12.sp,
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
                     )
                 }
             }
@@ -127,12 +144,12 @@ fun HeartRateProfileChart(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .padding(top = 6.dp, bottom = 2.dp),
+                    .padding(top = 2.dp),
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    val padX = 12.dp.toPx()
-                    val padTop = 12.dp.toPx()
-                    val padBottom = 10.dp.toPx()
+                    val padX = 10.dp.toPx()
+                    val padTop = 8.dp.toPx()
+                    val padBottom = 7.dp.toPx()
                     val chartW = (size.width - padX * 2f).coerceAtLeast(1f)
                     val chartH = (size.height - padTop - padBottom).coerceAtLeast(1f)
 
@@ -226,8 +243,8 @@ fun HeartRateProfileChart(
 
                     // Continuous single-path speed-heatmap glow aura + crisp core curve
                     if (coreStops.size >= 2) {
-                        val glowWidth = 6.dp.toPx()
-                        val coreWidth = 2.8.dp.toPx()
+                        val glowWidth = 5.2.dp.toPx()
+                        val coreWidth = 2.5.dp.toPx()
                         drawPath(
                             path = curvePath,
                             brush = Brush.horizontalGradient(
@@ -262,15 +279,15 @@ fun HeartRateProfileChart(
 
                     drawLine(
                         color = crosshairColor.copy(alpha = 0.7f),
-                        start = Offset(activeX, padTop * 0.4f),
+                        start = Offset(activeX, padTop * 0.35f),
                         end = Offset(activeX, baselineY),
-                        strokeWidth = 1.4.dp.toPx(),
-                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f)),
+                        strokeWidth = 1.3.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(7f, 5f)),
                     )
 
                     drawSmallFoxIcon(
                         center = Offset(activeX, activeY),
-                        radiusPx = 10.5.dp.toPx(),
+                        radiusPx = 9.dp.toPx(),
                     )
                 }
             }

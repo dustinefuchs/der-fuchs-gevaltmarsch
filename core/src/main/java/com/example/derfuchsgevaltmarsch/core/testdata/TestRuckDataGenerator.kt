@@ -16,6 +16,7 @@ import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -433,6 +434,16 @@ object TestRuckDataGenerator {
         val initialHr = if (config.includeHeartRate) (config.baseHeartRate - 8).coerceAtLeast(100) else 0
         var maxHr = initialHr
         val initialSpeedMps = (config.targetSpeedMps * 0.82).coerceIn(0.75, 2.50)
+        // Typical rucking stride length ~0.76 m, slightly shorter with heavier pack load
+        val baseStrideMeters = (0.80 - (config.packWeightKg / 250.0)).coerceIn(0.66, 0.84)
+        val initialCadenceSpm = ((initialSpeedMps / baseStrideMeters) * 60.0).coerceIn(85.0, 155.0)
+        val initialWatts = PandolfCalculator.calculateMetabolicRateWatts(
+            bodyWeightKg = config.bodyWeightKg,
+            packWeightKg = config.packWeightKg,
+            speedMetersPerSec = initialSpeedMps,
+            gradePercent = 0.0,
+            terrain = config.terrain,
+        )
 
         samples.add(
             RuckSample(
@@ -449,6 +460,9 @@ object TestRuckDataGenerator {
                 elevationGainSoFarMeters = 0.0,
                 caloriesPandolfSoFar = 0.0,
                 caloriesHeartRateSoFar = 0.0,
+                stepsSoFar = 0L,
+                cadenceSpm = initialCadenceSpm,
+                powerWatts = initialWatts,
             ),
         )
         if (config.includeHeartRate) {
@@ -457,6 +471,7 @@ object TestRuckDataGenerator {
 
         val dtSec = config.sampleIntervalSec.toDouble()
         var routeDist = 0.0
+        var stepsSoFarDouble = 0.0
         var stepIndex = 0
         val maxSteps = 600
 
@@ -518,14 +533,20 @@ object TestRuckDataGenerator {
                 elevGainSoFar += deltaElev
             }
 
-            pandolfSoFar += PandolfCalculator.calculateSegmentCalories(
+            val stepWatts = PandolfCalculator.calculateMetabolicRateWatts(
                 bodyWeightKg = config.bodyWeightKg,
                 packWeightKg = config.packWeightKg,
                 speedMetersPerSec = actualSpeed,
                 gradePercent = gradePct,
-                durationSeconds = stepDtSec,
                 terrain = config.terrain,
             )
+            pandolfSoFar += PandolfCalculator.wattsToCalories(stepWatts, stepDtSec)
+
+            val gradeStrideFactor = if (gradePct > 0.0) (1.0 - gradePct * 0.012).coerceAtLeast(0.80) else 1.0
+            val stepStrideM = (baseStrideMeters * gradeStrideFactor).coerceIn(0.55, 0.95)
+            val deltaSteps = (actualDeltaDist / stepStrideM).coerceAtLeast(0.0)
+            stepsSoFarDouble += deltaSteps
+            val sampleCadenceSpm = ((deltaSteps / stepDtSec) * 60.0).coerceIn(75.0, 175.0)
 
             val hr = if (config.includeHeartRate) {
                 val warmupRamp = (elapsedSec / 300.0).coerceIn(0.0, 1.0)
@@ -573,6 +594,9 @@ object TestRuckDataGenerator {
                     elevationGainSoFarMeters = elevGainSoFar,
                     caloriesPandolfSoFar = pandolfSoFar,
                     caloriesHeartRateSoFar = if (config.includeHeartRate) hrCalSoFar else 0.0,
+                    stepsSoFar = stepsSoFarDouble.roundToLong(),
+                    cadenceSpm = sampleCadenceSpm,
+                    powerWatts = stepWatts,
                 ),
             )
 
@@ -582,6 +606,17 @@ object TestRuckDataGenerator {
         }
 
         val endTimeMillis = startTimeMillis + (elapsedSec * 1000L)
+        val totalSteps = stepsSoFarDouble.roundToLong()
+        val avgCadenceSpm = if (totalSteps > 0L && elapsedSec > 0L) {
+            totalSteps.toDouble() / (elapsedSec.toDouble() / 60.0)
+        } else {
+            0.0
+        }
+        val avgStrideMeters = if (totalSteps > 0L && distSoFar > 0.0) {
+            (distSoFar / totalSteps.toDouble()).coerceIn(0.2, 2.5)
+        } else {
+            0.0
+        }
         val avgHr = if (config.includeHeartRate && samples.isNotEmpty()) {
             (hrSum / samples.size).toInt()
         } else {
@@ -649,6 +684,9 @@ object TestRuckDataGenerator {
             terrain = config.terrain,
             samples = samples,
             splits = splits,
+            totalSteps = totalSteps,
+            avgCadenceSpm = avgCadenceSpm,
+            avgStrideLengthMeters = avgStrideMeters,
         )
     }
 

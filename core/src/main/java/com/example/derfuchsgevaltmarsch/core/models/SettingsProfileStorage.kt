@@ -115,6 +115,9 @@ class SettingsProfileStorage(context: Context) {
         updateBodyComposition: Boolean = false,
         bodyFatPercent: Double? = null,
         muscleMassPercent: Double? = null,
+        updateRestingHeartRate: Boolean = false,
+        restingHeartRateBpm: Int? = null,
+        restingHeartRateUpdatedAtEpochMillis: Long? = null,
     ): ProfileStoreState {
         val current = loadState()
         val updatedList = current.profiles.map { profile ->
@@ -138,6 +141,20 @@ class SettingsProfileStorage(context: Context) {
                         muscleMassPercent ?: profile.muscleMassPercent
                     } else {
                         profile.muscleMassPercent
+                    },
+                    restingHeartRateBpm = if (updateRestingHeartRate) {
+                        restingHeartRateBpm
+                    } else {
+                        profile.restingHeartRateBpm
+                    },
+                    restingHeartRateUpdatedAtEpochMillis = if (updateRestingHeartRate) {
+                        if (restingHeartRateBpm != null) {
+                            restingHeartRateUpdatedAtEpochMillis ?: System.currentTimeMillis()
+                        } else {
+                            null
+                        }
+                    } else {
+                        profile.restingHeartRateUpdatedAtEpochMillis
                     },
                 ).normalized()
             } else {
@@ -163,6 +180,8 @@ class SettingsProfileStorage(context: Context) {
         useCorrectedMet: Boolean = false,
         bodyFatPercent: Double? = null,
         muscleMassPercent: Double? = null,
+        restingHeartRateBpm: Int? = null,
+        restingHeartRateUpdatedAtEpochMillis: Long? = null,
     ): ProfileStoreState {
         val current = loadState()
         val trimmed = name.trim().ifEmpty { "Custom ${current.profiles.size + 1}" }
@@ -177,6 +196,8 @@ class SettingsProfileStorage(context: Context) {
             useCorrectedMet = useCorrectedMet,
             bodyFatPercent = bodyFatPercent,
             muscleMassPercent = muscleMassPercent,
+            restingHeartRateBpm = restingHeartRateBpm,
+            restingHeartRateUpdatedAtEpochMillis = restingHeartRateUpdatedAtEpochMillis,
             isBuiltIn = false,
         ).normalized()
         val nextDefaultId = if (setAsDefault) newProfile.id else current.defaultProfileId

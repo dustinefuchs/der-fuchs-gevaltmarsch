@@ -356,6 +356,7 @@ fun SatelliteMapView(
     onMetersPerPixelChange: ((Double) -> Unit)? = null,
     initialCameraSnapshot: MapCameraSnapshot? = null,
     onCameraSnapshotChange: ((MapCameraSnapshot) -> Unit)? = null,
+    cornerRadius: Dp = if (isFullScreen) 0.dp else 12.dp,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -757,7 +758,7 @@ fun SatelliteMapView(
 
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(if (isFullScreen) 0.dp else 12.dp))
+            .clip(RoundedCornerShape(cornerRadius))
             .onSizeChanged { newSize ->
                 mapViewportSize = newSize
             }

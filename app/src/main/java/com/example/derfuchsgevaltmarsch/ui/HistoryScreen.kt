@@ -57,10 +57,12 @@ import com.example.derfuchsgevaltmarsch.core.calculations.Vo2MaxCalculator
 import kotlin.math.abs
 import com.example.derfuchsgevaltmarsch.core.export.CsvExporterImporter
 import com.example.derfuchsgevaltmarsch.core.models.BodyCompositionSample
+import com.example.derfuchsgevaltmarsch.core.models.MetricKeys
 import com.example.derfuchsgevaltmarsch.core.models.NightModePreference
 import com.example.derfuchsgevaltmarsch.core.models.SettingsProfile
 import com.example.derfuchsgevaltmarsch.core.models.UnitPreferences
 import com.example.derfuchsgevaltmarsch.core.models.Workout
+import kotlin.math.roundToInt
 import com.example.derfuchsgevaltmarsch.core.testdata.TestRuckDataGenerator
 import com.example.derfuchsgevaltmarsch.db.WorkoutDatabase
 import com.example.derfuchsgevaltmarsch.db.toEntity
@@ -431,12 +433,16 @@ fun WorkoutCard(
 
             val isRedNv = LocalNightMode.current == NightModePreference.RED_NIGHT_VISION
             val hasHr = workout.avgHeartRate > 0 || workout.samples.any { it.heartRate > 0 }
+            val rhrForWorkout = workout.extraMetric(MetricKeys.RESTING_HR_BPM)?.roundToInt()
+                ?.takeIf { it in 35..110 }
+                ?: activeProfile?.restingHeartRateBpmOrNull()
             val effectiveVo2Max = if (!hasHr) {
                 0.0
-            } else if (ageAtWorkout != null || metCalibration.isCorrected) {
+            } else if (ageAtWorkout != null || metCalibration.isCorrected || rhrForWorkout != null) {
                 Vo2MaxCalculator.estimateFromWorkout(
                     workout = workout,
                     ageYears = ageAtWorkout ?: Vo2MaxCalculator.DEFAULT_AGE_YEARS,
+                    restingHeartRate = rhrForWorkout ?: Vo2MaxCalculator.DEFAULT_RESTING_HR,
                     metCalibration = metCalibration,
                 ).takeIf { it > 0.0 } ?: workout.estimatedVo2Max
             } else if (workout.estimatedVo2Max > 0.0) {
@@ -496,6 +502,27 @@ fun WorkoutCard(
                     fontWeight = if (effectiveVo2Max > 0.0) FontWeight.SemiBold else FontWeight.Normal,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+
+            val totalSteps = workout.effectiveTotalSteps()
+            val avgCadence = workout.effectiveAvgCadenceSpm()
+            if (totalSteps > 0L || avgCadence > 0.0) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = if (totalSteps > 0L) "${UnitFormatter.formatSteps(totalSteps)} steps" else "",
+                        fontSize = 10.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                    )
+                    Text(
+                        text = if (avgCadence > 0.0) "Cadence ${UnitFormatter.formatCadence(avgCadence)}" else "",
+                        fontSize = 10.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                    )
+                }
             }
         }
     }

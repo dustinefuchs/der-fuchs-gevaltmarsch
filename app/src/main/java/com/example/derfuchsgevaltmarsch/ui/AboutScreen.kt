@@ -90,7 +90,7 @@ fun AboutScreen(
             AboutSectionCard(title = "1. USER GUIDE — HOW TO OPERATE") {
                 SubSectionHeading("Recording a Ruck on Phone")
                 BulletLine("Tap the floating ▶ Record a Ruck on Phone button at the bottom of the Main Screen (or History view).")
-                BulletLine("Configure Pack Weight using the 4 custom presets or 1 lb / 1 kg steps, set Target Pace (±15s), and pick your Terrain Surface. Your last-used defaults are remembered automatically.")
+                BulletLine("Configure Pack Weight using the 4 custom presets or 1 lb / 1 kg steps, set Target Pace (±15s), and pick your Terrain Surface. Your last-used defaults are remembered automatically. If your selected pack weight exceeds 1/3 of your profile body weight, a Heavy Pack Warning reminds you on both Phone and Watch that loads over 1/3 body weight are not recommended before letting you lower the weight or start anyway.")
                 BulletLine("External BLE HR Monitor (Optional): Tap Scan BLE HR Monitor to pair any standard Bluetooth Low Energy chest strap or armband (Heart Rate Service 0x180D / 0x2A37). When unpaired, all HR-dependent stats (BPM, Keytel HR Energy, HR graph, and VO2 Max) stay hidden and phone recording runs on GPS, barometer/altitude, and Pandolf load physics.")
                 BulletLine("Tap the floating ▶ Start Phone Ruck button. During GPS warmup ('Chasing GPS Lock'), wait for a crisp satellite lock or tap ▶ Start Now Anyway.")
                 BulletLine("Active Controls: Pause / Resume, Stop & Save (with confirmation), and 🔒 Pocket Lock float cleanly at the bottom of the screen while all metric cards scroll smoothly above them.")
@@ -107,7 +107,7 @@ fun AboutScreen(
 
                 SubSectionHeading("Interactive Live Map, Full-Screen Half-Compass & Fox Halo (Phone & Watch)")
                 BulletLine("Full-Screen Map & Embedded North Arrow (Phone): Embedded (non-full-screen) maps display a compact rotating bright-green North arrow badge below ⛶ Full so you always see North as the map rotates. Tap ⛶ Full in the top-left corner of the live recording map or any saved workout map to expand edge-to-edge with 1-finger panning, pinch-to-zoom, and 2-finger rotation. Tap ✕ Exit or press Android Back to return immediately.")
-                BulletLine("Live Half-Compass & Scale HUD (Phone Full-Screen): During an active phone ruck, a semicircular Half-Compass rises along the bottom displaying your bearing along the curved perimeter (with always-green N and North arrow even in Red Night Vision), a one-tap MAG | TRUE North toggle (applying live GPS magnetic declination), and live ruck telemetry inside the dome. Along the far bottom, the Speed Heatmap key doubles as a dynamic cartographic Scale Bar that resizes in real time as you zoom.")
+                BulletLine("Live Half-Compass & Scale HUD (Phone Full-Screen): During an active phone ruck, a semicircular Half-Compass rises along the bottom displaying your bearing along the curved perimeter (with always-green N and North arrow even in Red Night Vision), a one-tap MAG | TRUE North toggle (applying live GPS magnetic declination), and arched live ruck telemetry inside the dome — featuring a dead-center 5-zone speedometer Power gauge (live Pandolf metabolic power in Horsepower hp for Imperial or Watts W for Metric/Standard) beneath Avg pace, symmetric Cur pace / Elevation and Energy / Cadence side wings, plus strictly HR-gated ♥ BPM directly below Power when synced. Along the far bottom, the Speed Heatmap key doubles as a dynamic cartographic Scale Bar that resizes in real time as you zoom.")
                 BulletLine("Heading-Up Rotation & Compass-Map Sync (Phone & Watch): When Locked to the rucker, the navigation map stays strictly centered and automatically rotates heading-up to match your live compass direction (aligned with True or Magnetic North, falling back to North-up if no compass heading is available), and the outer compass ring glows slight green. Manual pan and rotation are locked out while Locked (pinch-to-zoom remains centered on your icon) — double-tap anywhere on the map to Unlock first. While Unlocked, you can freely pan, zoom, and rotate while the compass locks to the map's bearing (in True or Magnetic North) and the outer compass ring turns slight red; double-tap again to snap back centered on the rucker. The map always faces the exact True or Magnetic value shown on the compass graphic.")
                 BulletLine("Fox / Rucker Halo Status: A Green halo means the map is Locked (heading-up & compass-coordinated; pan/rotate guarded); a Red halo means the map is Unlocked for free exploration (compass locked to map bearing).")
                 BulletLine("Gesture Navigation: On scrolled card views and the Watch map, use 2 fingers to pan, pinch-to-zoom, and twist-rotate (after double-tapping to unlock in live mode) so single-finger swipes keep scrolling/paging smoothly. Inside the Phone Full-Screen Map, single-finger panning, pinch-to-zoom, and 2-finger rotation work naturally once unlocked.")
@@ -123,32 +123,33 @@ fun AboutScreen(
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
 
-                SubSectionHeading("Progression Analytics & Interactive Relative Metrics Graph")
+                SubSectionHeading("Progression Analytics & Interactive 3×4 Metric Matrix")
                 BulletLine("Available on both the Main Screen and Workout Data View. Switch between Weekly (7d), Monthly (30d), Yearly (365d), and All-Time windows using the 4-way selector.")
-                BulletLine("All active workout metrics (Distance, Elev Gain, Energy, Avg MET, Pack Load, Avg HR) and body-composition metrics (Weight, Body Fat %, Muscle %) are plotted together as continuous color-coded lines scaled 0–100% against each metric's period peak.")
-                BulletLine("Inspect a Single Ruck: Tap or drag horizontally across the Relative Metrics graph to snap the vertical cursor to any ruck. Matching points highlight on every visible curve and the 3×3 button matrix below switches from period totals/averages to that individual ruck's exact numbers (showing paired weigh-ins within ±48h, No HR for non-HR rucks, or -- when unavailable). Tap the same ruck again or tap Period Sum ✕ to return to period summaries.")
-                BulletLine("Toggle Curves: Tap any button in the 3×3 metric matrix to show or hide its line on the graph.")
+                BulletLine("All active workout metrics (Distance, Elev Gain, Energy, Avg MET, Pack Load, Avg HR, Steps, Cadence, and strictly HR-gated VO2 Max) and body-composition metrics (Weight, Body Fat %, Muscle %) are plotted together as continuous color-coded lines scaled 0–100% against each metric's period peak.")
+                BulletLine("Inspect a Single Ruck: Tap or drag horizontally across the Relative Metrics graph to snap the vertical cursor to any ruck. Matching points highlight on every visible curve and the compact 3×4 button matrix below (with Steps, Cadence, and VO2 Max in Row 3) switches from period totals/averages to that individual ruck's exact numbers (showing paired weigh-ins within ±48h, No HR for non-HR rucks, or -- when unavailable). Tap the same ruck again or tap Period Sum ✕ to return to period summaries.")
+                BulletLine("Toggle Curves: Tap any button in the 3×4 metric matrix to show or hide its line on the graph.")
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
 
-                SubSectionHeading("Health Connect & Body Composition Tracking")
-                BulletLine("Open Settings (⚙️) → Health Connect to grant read/write permissions for workouts and body metrics.")
-                BulletLine("Import Body Stats pulls Height, Weight, Body Fat %, and Lean Body Mass (converted to Muscle Mass %) from Health Connect, updates your active profile biometrics, and syncs them to your Wear OS watch.")
-                BulletLine("Send Rucks exports recorded workouts (exercise session, distance, elevation gained, active calories, and heart rate only when recorded) using deterministic IDs so re-syncing never creates duplicates. Enable Auto-Send Completed Rucks for automatic exports after every march.")
+                SubSectionHeading("Health Connect, Overlap-Free Steps & Resting HR")
+                BulletLine("Open Settings (⚙️) → Health Connect to grant read/write permissions for workouts, GPS routes, steps/cadence, vitals, and body metrics.")
+                BulletLine("Import Stats & RHR pulls Height, Weight, Body Fat %, Lean Body Mass (converted to Muscle Mass %), and Resting Heart Rate from Health Connect, updates your active profile biometrics, and syncs them automatically to your Wear OS watch.")
+                BulletLine("Send Rucks exports complete sessions — ExerciseSession (Hiking off-road / Walking paved), GPS ExerciseRoute, ExerciseLaps (splits), active vs. pause ExerciseSegments, Distance, ElevationGained, Speed, Pandolf Power (Watts), cleanly split Total & Active Calories (so resting BMR is never double-counted), overlap-free Steps & StepsCadence, plus strictly HR-gated HeartRate and VO2 Max records — using deterministic IDs so re-syncing updates in place without duplicates.")
+                BulletLine("Overlap-Free Steps & Cadence: Before writing Steps or StepsCadence, Der Fuchs checks existing Health Connect step/cadence records across your workout window (e.g., Samsung Health or Wear OS pedometer) and subtracts every occupied interval so steps and cadence are never double-counted.")
                 BulletLine("Use Log Body Stats in Settings to record manual Weight, Height, Body Fat %, and Muscle Mass % check-ins at any time, with an option to write them back to Health Connect.")
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
 
                 SubSectionHeading("Workout Data View, Maps & Fox Time Scrubber")
                 BulletLine("Tap 📊 Workout Data View on the Main Screen to open your history (long-hold any ruck card to delete it) and tap any workout for full post-march analysis.")
-                BulletLine("Toggle between Satellite and Topographic maps directly on the map overlay. Track segments, the Elevation Profile, and the Heart Rate Profile all share the same continuous thermal speed heatmap.")
-                BulletLine("Drag the Route Time Scrubber or press ▶ Play to move the Fox marker simultaneously along the map track, elevation profile, and (when recorded) heart-rate chart while inspecting instantaneous Speed, Distance, Elevation, and HR.")
+                BulletLine("Toggle between Satellite and Topographic maps directly on the map overlay. The Map tile, Elevation Profile, Cadence Profile, and (when recorded) Heart Rate Profile all carry compact in-tile headers and share the same continuous thermal speed heatmap so all four fit together on one screen.")
+                BulletLine("Drag the floating Route Time Scrubber at the bottom or press ▶ Play to move the Fox marker simultaneously along the map track, Elevation, Cadence, and Heart Rate charts while inspecting instantaneous Pace, Distance, Elevation, Cadence, and HR.")
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
 
-                SubSectionHeading("Profiles, Gender, Birth Date, Corrected MET & Full Backup")
-                BulletLine("Open Settings (⚙️) to create named profiles with custom units, optional Gender (Not Set, Male, Female, Other), height/weight biometrics, an optional Birth Date (type YYYY-MM-DD or tap 📅 Pick), optional Corrected MET calibration, and 4 pack weight presets synced across phone & watch.")
-                BulletLine("Optional Gender & Birth Date automatically calibrate Tanaka HRmax, Heart Rate training zones, gender-aware Keytel HR energy, Recovery Time, and sex- & age-stratified VO2 Max feedback on both new and past HR workouts (defaults to age 30 / general adult norms if left blank).")
+                SubSectionHeading("Profiles, Gender, Birth Date, Resting HR, Corrected MET & Full Backup")
+                BulletLine("Open Settings (⚙️) to create named profiles with custom units, optional Gender (Not Set, Male, Female, Other), height/weight biometrics, an optional Birth Date (type YYYY-MM-DD or tap 📅 Pick), optional Resting Heart Rate (auto-synced from Health Connect or entered manually), optional Corrected MET calibration, and 4 pack weight presets synced across phone & watch.")
+                BulletLine("Optional Gender, Birth Date, and Resting HR automatically calibrate Tanaka HRmax, Karvonen Heart Rate Reserve (%HRR) training zones, gender-aware Keytel HR energy, Recovery Time, and sex- & age-stratified VO2 Max feedback on both new and past HR workouts (defaults to age 30 / 60 bpm RHR / general adult norms if left blank).")
                 BulletLine("Enabling Use Corrected MET replaces the fixed 3.5 mL/kg/min 1-MET assumption with your individualized Resting Metabolic Rate (RMR) derived from gender, age, height, weight, and latest body composition across all live and post-workout MET, Pandolf, Progression, and VO2 Max calculations.")
                 BulletLine("Choose System, Light, Dark, or Red Night Vision mode for low-light field visibility.")
                 BulletLine("Load or clear the built-in 1.5-year sample dataset (35 mixed HR and phone-only non-HR rucks plus 35 trending Weight, Body Fat %, and Muscle Mass % check-ins) from the Main Screen or Settings to explore analytics safely without affecting real logs.")
@@ -241,7 +242,8 @@ fun AboutScreen(
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
 
-                SubSectionHeading("Pace, Splits, Auto-Pause & Elevation Gain")
+                SubSectionHeading("Pace, Steps, Cadence, Splits, Auto-Pause & Elevation Gain")
+                BulletLine("Steps, Cadence & Stride (Phone & Watch): Hardware step counter/detector tracks pause-safe step counts, 15-second rolling cadence (spm), and average stride length (distance ÷ steps) during active marching without counting paused steps.")
                 BulletLine("Current Pace: derived from instantaneous GPS speed (1609.344 / V for min/mi; 1000 / V for min/km). Average Pace = active elapsed time / total distance.")
                 BulletLine("Target Pace Alerts: triggers haptic vibration when current pace drifts beyond Target Pace ± 60 seconds (rate-limited to every 30s).")
                 BulletLine("Auto-Pause & Auto-Resume (ON by default, configurable in Settings): Auto-pauses if your last 30-second rolling average speed drops below 0.35 m/s (~0.78 mph) or if valid GPS fixes stop for over 45 seconds. Resumes automatically when fresh GPS returns and either your last 5-second rolling average speed is ≥ 0.55 m/s (~1.23 mph) or the last 2 consecutive ticks are ≥ 0.85 m/s (~1.90 mph). Manual Pause always waits until you tap Resume.")
@@ -249,9 +251,9 @@ fun AboutScreen(
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
 
-                SubSectionHeading("Estimated VO2 Max & Age/Gender-Calibrated Feedback (Requires HR Data)")
+                SubSectionHeading("Estimated VO2 Max & RHR/Age/Gender-Calibrated Feedback (Requires HR Data)")
                 Text(
-                    text = "Combines Pandolf load/terrain MET demand (standard or Corrected MET) with submaximal Heart Rate Reserve (%HRR ≈ %VO2R, Swain & Leutholtz / ACSM) and Tanaka age-predicted HRmax. Optional Gender and Birth Date personalize HRmax, HR zones, Keytel HR kcal, and ACSM/Cooper VO2 Max tier thresholds. Hidden whenever a workout has no HR data.",
+                    text = "Combines Pandolf load/terrain MET demand (standard or Corrected MET) with submaximal Heart Rate Reserve (%HRR ≈ %VO2R, Swain & Leutholtz / ACSM), Tanaka age-predicted HRmax, and your Resting Heart Rate (Health Connect or manual). When a real Resting HR is set, HR training zones switch automatically to Karvonen %HRR (more accurate than raw %HRmax) and Recovery Time scales by HRR strain. Hidden whenever a workout has no HR data.",
                     fontSize = 12.sp,
                     lineHeight = 17.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -263,7 +265,7 @@ fun AboutScreen(
                         "Working VO2 = Avg MET × Rest VO2\n" +
                         "%HRR        = clamp((AvgHR − RestHR) / (HRmax − RestHR), 0.25..1.0)\n" +
                         "VO2 Max     = Rest VO2 + (Working VO2 − Rest VO2) / %HRR  [20..85]\n" +
-                        "HR Zones    = Z1 <60% • Z2 60–70% • Z3 70–80% • Z4 80–90% • Z5 ≥90% HRmax",
+                        "Karvonen HRR Zones (with RHR): Z1 <50% • Z2 50–60% • Z3 60–70% • Z4 70–85% • Z5 ≥85% HRR",
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
@@ -316,7 +318,7 @@ fun AboutScreen(
             // Section 4: Data Formats, Health Connect & Units
             AboutSectionCard(title = "4. EXPORT FORMATS, HEALTH CONNECT & UNITS") {
                 BulletLine("Direct Downloads Folder: GPX, KML, single-workout CSV, Export All CSV, and Full Backups (.json) save directly into Downloads/DerFuchsGevaltmarsch/ with a 1-tap Share button right after saving.")
-                BulletLine("Health Connect Sync: Exports ExerciseSession, Distance, ElevationGained, ActiveCaloriesBurned, and conditional HeartRate records (omitted when no HR monitor was used); imports and writes Height, Weight, BodyFat, and LeanBodyMass records.")
+                BulletLine("Health Connect Sync: Exports ExerciseSession (with GPS ExerciseRoute, ExerciseLaps, and active/pause ExerciseSegments), Distance, ElevationGained, Speed, Pandolf Power (Watts), Total & Active Calories (resting RMR separated), overlap-free Steps & StepsCadence, plus strictly HR-gated HeartRate and VO2 Max; imports Height, Weight, BodyFat, LeanBodyMass, and RestingHeartRate.")
                 BulletLine("GPX / KML: standard GPS route tracks (latitude, longitude, elevation, timestamps) for mapping tools and third-party fitness importers.")
                 BulletLine("CSV: single-workout spreadsheet with metadata header (pack weight, body weight, terrain, VO2 Max) and configurable thinning interval, plus Export All CSV in Settings for a combined spreadsheet of every recorded ruck.")
                 BulletLine("Full Backup (.json): lossless versioned archive containing every workout (all samples & splits), all body-composition check-ins, all custom profiles, biometrics, pack presets, night mode, and map preferences.")

@@ -39,7 +39,9 @@ import com.example.derfuchsgevaltmarsch.core.calculations.PandolfCalculator
 import com.example.derfuchsgevaltmarsch.core.calculations.PostWorkoutInsightsCalculator
 import com.example.derfuchsgevaltmarsch.core.calculations.RawGpsFix
 import com.example.derfuchsgevaltmarsch.core.calculations.SplitCalculator
+import com.example.derfuchsgevaltmarsch.core.calculations.StepCadenceTracker
 import com.example.derfuchsgevaltmarsch.core.calculations.Vo2MaxCalculator
+import com.example.derfuchsgevaltmarsch.core.models.MetricKeys
 import com.example.derfuchsgevaltmarsch.core.models.ProfileGender
 import com.example.derfuchsgevaltmarsch.core.models.RuckSample
 import com.example.derfuchsgevaltmarsch.core.models.TerrainType
@@ -93,6 +95,10 @@ data class LiveMetrics(
     val caloriesHeartRate: Double = 0.0,
     val currentMet: Double = 0.0,
     val estimatedVo2Max: Double = 0.0,
+    val totalSteps: Long = 0L,
+    val currentCadenceSpm: Double = 0.0,
+    val avgCadenceSpm: Double = 0.0,
+    val avgStrideLengthMeters: Double = 0.0,
     val terrain: TerrainType = TerrainType.DEFAULT,
     val isPaceOffTarget: Boolean = false,
     val isAutoPaused: Boolean = false,
@@ -129,6 +135,7 @@ class RuckTrackingService : Service(), SensorEventListener {
     private var bodyWeightKg: Double = 80.0
     private var userAgeYears: Int = Vo2MaxCalculator.DEFAULT_AGE_YEARS
     private var userGender: ProfileGender = ProfileGender.UNSPECIFIED
+    private var userRestingHeartRate: Int? = null
     private var metCalibration: CorrectedMetCalibration = CorrectedMetCalibration.STANDARD
     private var targetPaceSecPerMile: Double = 900.0 // 15 min/mile
     private var targetPaceToleranceSec: Double = 60.0
@@ -148,6 +155,7 @@ class RuckTrackingService : Service(), SensorEventListener {
     private val gpsFilter = GpsLocationFilter()
     private var hasBackfilledInitialGps: Boolean = false
     private val elevationTracker = ElevationTracker()
+    private val stepCadenceTracker = StepCadenceTracker()
     private val autoPauseDetector = AutoPauseDetector()
     private var isAutoPausedSession: Boolean = false
     private var lastValidGpsTimestampMs: Long = 0L
@@ -226,6 +234,7 @@ class RuckTrackingService : Service(), SensorEventListener {
         terrain: TerrainType = TerrainType.DEFAULT,
         userAge: Int = Vo2MaxCalculator.DEFAULT_AGE_YEARS,
         userGender: ProfileGender = ProfileGender.UNSPECIFIED,
+        restingHeartRate: Int? = null,
         metCalibration: CorrectedMetCalibration = CorrectedMetCalibration.STANDARD,
         paceDriftVibrationEnabled: Boolean = this.paceDriftVibrationEnabled,
         autoPauseEnabled: Boolean = this.autoPauseEnabled,
@@ -238,6 +247,7 @@ class RuckTrackingService : Service(), SensorEventListener {
         this.bodyWeightKg = bodyWeight
         this.userAgeYears = userAge.coerceIn(14, 90)
         this.userGender = userGender
+        this.userRestingHeartRate = restingHeartRate?.takeIf { it in 35..110 }
         this.metCalibration = metCalibration
         this.targetPaceSecPerMile = targetPace
         this.terrain = terrain
@@ -256,6 +266,7 @@ class RuckTrackingService : Service(), SensorEventListener {
         }
         gpsFilter.reset(warmupStartTimeMillis)
         elevationTracker.reset()
+        stepCadenceTracker.reset()
         autoPauseDetector.reset()
         isAutoPausedSession = false
         hasBackfilledInitialGps = false
@@ -337,6 +348,7 @@ class RuckTrackingService : Service(), SensorEventListener {
         pausedAccumulatedMs = 0L
         lastPauseTimeMs = 0L
         elevationTracker.markRebaselineOnNextReading()
+        stepCadenceTracker.reset()
         autoPauseDetector.reset()
         isAutoPausedSession = false
         gradeWindow.clear()
@@ -402,6 +414,7 @@ class RuckTrackingService : Service(), SensorEventListener {
         autoPauseDetector.onManualResume()
         _trackingState.value = TrackingState.TRACKING
         elevationTracker.markRebaselineOnNextReading()
+        stepCadenceTracker.markRebaselineOnNextReading()
         gradeWindow.clear()
         _liveMetrics.value = _liveMetrics.value.copy(
             isAutoPaused = false,
@@ -434,8 +447,16 @@ class RuckTrackingService : Service(), SensorEventListener {
         val avgHr = if (hrs.isNotEmpty()) hrs.average().toInt() else 0
         val maxHr = if (hrs.isNotEmpty()) hrs.maxOrNull() ?: 0 else 0
 
+        val effectiveRhr = userRestingHeartRate ?: Vo2MaxCalculator.DEFAULT_RESTING_HR
         val sweatLoss = PostWorkoutInsightsCalculator.estimateSweatLossMl(durationSec, totalCaloriesPandolf, packWeightKg)
-        val recoveryHours = PostWorkoutInsightsCalculator.estimateRecoveryTimeHours(durationSec, bodyWeightKg, packWeightKg, avgHr, userAgeYears)
+        val recoveryHours = PostWorkoutInsightsCalculator.estimateRecoveryTimeHours(
+            durationSeconds = durationSec,
+            bodyWeightKg = bodyWeightKg,
+            packWeightKg = packWeightKg,
+            avgHeartRate = avgHr,
+            userAge = userAgeYears,
+            restingHeartRate = userRestingHeartRate,
+        )
         val avgMet = PandolfCalculator.calculateAverageMet(
             totalCaloriesKcal = totalCaloriesPandolf,
             bodyWeightKg = bodyWeightKg,
@@ -446,10 +467,31 @@ class RuckTrackingService : Service(), SensorEventListener {
             avgMet = avgMet,
             avgHeartRate = avgHr,
             ageYears = userAgeYears,
+            restingHeartRate = effectiveRhr,
             durationSeconds = durationSec,
             distanceMeters = totalDistanceMeters,
             metCalibration = metCalibration,
         )
+
+        val finalSteps = stepCadenceTracker.totalSteps
+        val avgCadenceSpm = stepCadenceTracker.averageCadenceSpm(durationSec)
+        val avgStrideMeters = stepCadenceTracker.averageStrideLengthMeters(totalDistanceMeters)
+        val energySplit = PandolfCalculator.splitActiveAndTotalCalories(
+            totalCaloriesKcal = totalCaloriesPandolf,
+            bodyWeightKg = bodyWeightKg,
+            durationSeconds = durationSec,
+            metCalibration = metCalibration,
+        )
+        val powerValues = recordedSamples.map { it.powerWatts }.filter { it > 0.0 }
+        val extraMetrics = buildMap {
+            put(MetricKeys.ACTIVE_CALORIES_KCAL, energySplit.activeKcal)
+            put(MetricKeys.TOTAL_CALORIES_KCAL, energySplit.totalKcal)
+            if (powerValues.isNotEmpty()) {
+                put(MetricKeys.AVG_POWER_WATTS, powerValues.average())
+                put(MetricKeys.MAX_POWER_WATTS, powerValues.max())
+            }
+            userRestingHeartRate?.let { put(MetricKeys.RESTING_HR_BPM, it.toDouble()) }
+        }
 
         val splits = SplitCalculator.computeSplits(recordedSamples)
 
@@ -473,7 +515,11 @@ class RuckTrackingService : Service(), SensorEventListener {
             estimatedVo2Max = estimatedVo2Max,
             terrain = terrain,
             samples = recordedSamples,
-            splits = splits
+            splits = splits,
+            totalSteps = finalSteps,
+            avgCadenceSpm = avgCadenceSpm,
+            avgStrideLengthMeters = avgStrideMeters,
+            extraMetrics = extraMetrics,
         )
 
         sendWorkoutToPhoneDataLayer(workout)
@@ -591,10 +637,16 @@ class RuckTrackingService : Service(), SensorEventListener {
             avgMet = runningAvgMet,
             avgHeartRate = runningAvgHr,
             ageYears = userAgeYears,
+            restingHeartRate = userRestingHeartRate ?: Vo2MaxCalculator.DEFAULT_RESTING_HR,
             durationSeconds = elapsedSec,
             distanceMeters = totalDistanceMeters,
             metCalibration = metCalibration,
         )
+
+        val currentSteps = stepCadenceTracker.totalSteps
+        val liveCadenceSpm = stepCadenceTracker.currentCadenceSpm(now)
+        val avgCadenceSpm = stepCadenceTracker.averageCadenceSpm(elapsedSec)
+        val avgStrideMeters = stepCadenceTracker.averageStrideLengthMeters(totalDistanceMeters)
 
         val sampleLat = if (gpsFilter.hasValidFix) gpsFilter.currentLatitude else 0.0
         val sampleLon = if (gpsFilter.hasValidFix) gpsFilter.currentLongitude else 0.0
@@ -612,7 +664,10 @@ class RuckTrackingService : Service(), SensorEventListener {
             distanceSoFarMeters = totalDistanceMeters,
             elevationGainSoFarMeters = totalElevationGainMeters,
             caloriesPandolfSoFar = totalCaloriesPandolf,
-            caloriesHeartRateSoFar = totalCaloriesHeartRate
+            caloriesHeartRateSoFar = totalCaloriesHeartRate,
+            stepsSoFar = currentSteps,
+            cadenceSpm = liveCadenceSpm,
+            powerWatts = metabolicWatts,
         )
         synchronized(samples) {
             samples.add(sample)
@@ -635,6 +690,10 @@ class RuckTrackingService : Service(), SensorEventListener {
             caloriesHeartRate = totalCaloriesHeartRate,
             currentMet = currentMet,
             estimatedVo2Max = liveVo2Max,
+            totalSteps = currentSteps,
+            currentCadenceSpm = liveCadenceSpm,
+            avgCadenceSpm = avgCadenceSpm,
+            avgStrideLengthMeters = avgStrideMeters,
             terrain = terrain,
             isPaceOffTarget = isOffTarget,
             isAutoPaused = false,
@@ -666,6 +725,7 @@ class RuckTrackingService : Service(), SensorEventListener {
             pausedAccumulatedMs += (now - lastPauseTimeMs)
             isAutoPausedSession = false
             elevationTracker.markRebaselineOnNextReading()
+            stepCadenceTracker.markRebaselineOnNextReading()
             gradeWindow.clear()
             _trackingState.value = TrackingState.TRACKING
             _liveMetrics.value = _liveMetrics.value.copy(
@@ -925,6 +985,19 @@ class RuckTrackingService : Service(), SensorEventListener {
         if (hrSensor != null) {
             sensorManager.registerListener(this, hrSensor, SensorManager.SENSOR_DELAY_NORMAL)
         }
+
+        val stepCounter = sensorManager.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)
+        if (stepCounter != null) {
+            runCatching {
+                sensorManager.registerListener(this, stepCounter, SensorManager.SENSOR_DELAY_NORMAL)
+            }
+        }
+        val stepDetector = sensorManager.getDefaultSensor(Sensor.TYPE_STEP_DETECTOR)
+        if (stepDetector != null) {
+            runCatching {
+                sensorManager.registerListener(this, stepDetector, SensorManager.SENSOR_DELAY_NORMAL)
+            }
+        }
     }
 
     private fun unregisterSensors() {
@@ -946,6 +1019,21 @@ class RuckTrackingService : Service(), SensorEventListener {
                 val hr = event.values[0].toInt()
                 if (hr > 0) {
                     currentHeartRate = hr
+                }
+            }
+            Sensor.TYPE_STEP_COUNTER -> {
+                if (_trackingState.value == TrackingState.TRACKING) {
+                    stepCadenceTracker.recordHardwareStepCounter(
+                        cumulativeSinceReboot = event.values[0].toDouble(),
+                        timestampMillis = System.currentTimeMillis(),
+                    )
+                }
+            }
+            Sensor.TYPE_STEP_DETECTOR -> {
+                if (_trackingState.value == TrackingState.TRACKING) {
+                    stepCadenceTracker.recordStepDetectorEvent(
+                        timestampMillis = System.currentTimeMillis(),
+                    )
                 }
             }
         }

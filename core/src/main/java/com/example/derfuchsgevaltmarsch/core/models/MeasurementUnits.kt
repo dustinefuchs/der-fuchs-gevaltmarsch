@@ -242,6 +242,9 @@ data class SettingsProfile(
     val useCorrectedMet: Boolean = false,
     val bodyFatPercent: Double? = null,
     val muscleMassPercent: Double? = null,
+    val restingHeartRateBpm: Int? = null,
+    val restingHeartRateUpdatedAtEpochMillis: Long? = null,
+    val extraBiometrics: Map<String, Double> = emptyMap(),
     val isBuiltIn: Boolean = false,
 ) {
     /**
@@ -258,6 +261,19 @@ data class SettingsProfile(
         referenceEpochMillis: Long = System.currentTimeMillis(),
         defaultAge: Int = DEFAULT_AGE_YEARS,
     ): Int = ageYearsOrNull(referenceEpochMillis) ?: defaultAge
+
+    /**
+     * Returns the user's measured/synced resting heart rate when within valid physiological bounds,
+     * or `null` if unset.
+     */
+    fun restingHeartRateBpmOrNull(): Int? =
+        restingHeartRateBpm?.takeIf { it in MIN_RESTING_HEART_RATE_BPM..MAX_RESTING_HEART_RATE_BPM }
+
+    /**
+     * Returns the user's measured/synced resting heart rate or [defaultBpm] (60 bpm) when unset.
+     */
+    fun effectiveRestingHeartRateBpm(defaultBpm: Int = DEFAULT_RESTING_HEART_RATE_BPM): Int =
+        restingHeartRateBpmOrNull() ?: defaultBpm
 
     /**
      * Returns the resolved [com.example.derfuchsgevaltmarsch.core.calculations.CorrectedMetCalibration]
@@ -297,6 +313,9 @@ data class SettingsProfile(
         val safeGender: ProfileGender = gender ?: ProfileGender.UNSPECIFIED
         val safeBodyFat = bodyFatPercent?.takeIf { it in 3.0..65.0 }
         val safeMusclePct = muscleMassPercent?.takeIf { it in 15.0..95.0 }
+        val safeRhr = restingHeartRateBpm?.takeIf { it in MIN_RESTING_HEART_RATE_BPM..MAX_RESTING_HEART_RATE_BPM }
+        val safeRhrTs = if (safeRhr != null) restingHeartRateUpdatedAtEpochMillis?.takeIf { it > 0L } else null
+        val safeExtraBiometrics = MetricKeys.sanitize(extraBiometrics)
         return copy(
             units = safeUnits,
             userBodyWeightKg = safeWeight,
@@ -305,6 +324,9 @@ data class SettingsProfile(
             gender = safeGender,
             bodyFatPercent = safeBodyFat,
             muscleMassPercent = safeMusclePct,
+            restingHeartRateBpm = safeRhr,
+            restingHeartRateUpdatedAtEpochMillis = safeRhrTs,
+            extraBiometrics = safeExtraBiometrics,
         )
     }
 
@@ -316,6 +338,9 @@ data class SettingsProfile(
         const val MIN_USER_HEIGHT_CM = 100.0
         const val MAX_USER_HEIGHT_CM = 240.0
         const val DEFAULT_AGE_YEARS = 30
+        const val DEFAULT_RESTING_HEART_RATE_BPM = 60
+        const val MIN_RESTING_HEART_RATE_BPM = 35
+        const val MAX_RESTING_HEART_RATE_BPM = 110
     }
 }
 

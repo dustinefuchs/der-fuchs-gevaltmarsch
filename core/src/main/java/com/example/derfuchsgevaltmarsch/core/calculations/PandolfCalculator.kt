@@ -194,4 +194,36 @@ object PandolfCalculator {
         terrainFactor = terrain.pandolfFactor,
         metCalibration = metCalibration,
     )
+
+    /**
+     * Separates total Pandolf metabolic expenditure into resting (basal/RMR) calories and net
+     * active calories over [durationSeconds] so Health Connect `TotalCaloriesBurnedRecord` and
+     * `ActiveCaloriesBurnedRecord` never double-count resting metabolism.
+     */
+    fun splitActiveAndTotalCalories(
+        totalCaloriesKcal: Double,
+        bodyWeightKg: Double,
+        durationSeconds: Long,
+        metCalibration: CorrectedMetCalibration = CorrectedMetCalibration.STANDARD,
+    ): PandolfEnergyBreakdown {
+        val safeTotal = if (totalCaloriesKcal.isFinite()) max(0.0, totalCaloriesKcal) else 0.0
+        if (safeTotal <= 0.0 || durationSeconds <= 0L) {
+            return PandolfEnergyBreakdown(totalKcal = safeTotal, restingKcal = 0.0, activeKcal = safeTotal)
+        }
+        val w = max(30.0, bodyWeightKg)
+        val hours = durationSeconds.toDouble() / 3600.0
+        val restingKcal = (w * hours * metCalibration.rmrKcalPerKgPerHr).coerceAtMost(safeTotal)
+        val activeKcal = (safeTotal - restingKcal).coerceAtLeast(0.0)
+        return PandolfEnergyBreakdown(
+            totalKcal = safeTotal,
+            restingKcal = restingKcal,
+            activeKcal = activeKcal,
+        )
+    }
 }
+
+data class PandolfEnergyBreakdown(
+    val totalKcal: Double,
+    val restingKcal: Double,
+    val activeKcal: Double,
+)

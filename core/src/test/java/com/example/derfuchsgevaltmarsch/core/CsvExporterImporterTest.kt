@@ -120,13 +120,13 @@ class CsvExporterImporterTest {
         assertEquals(3, lines.size)
 
         val headerCols = lines[0].split(",")
-        assertEquals(24, headerCols.size)
+        assertEquals(27, headerCols.size)
         assertEquals("workout_id", headerCols.first())
-        assertEquals("split_count", headerCols.last())
+        assertEquals("avg_stride_m", headerCols.last())
 
         // Row 1 should be the newer workout
         val newerCols = lines[1].split(",")
-        assertEquals(24, newerCols.size)
+        assertEquals(27, newerCols.size)
         assertEquals("newer-id-2", newerCols[0])
         assertEquals("1800", newerCols[3])
         assertEquals("2.000", newerCols[5]) // 3218.688 m == 2.000 mi

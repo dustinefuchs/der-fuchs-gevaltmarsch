@@ -246,4 +246,48 @@ class PhoneCompassAndScaleMathTest {
         // Valid preserved viewport across embedded <-> full-screen transitions
         assertTrue(MapCameraSnapshot(35.6812, 139.7671, 16.4, 128.5).isValid())
     }
+
+    @Test
+    fun powerGaugeFormatsHorsepowerAndWattsAndMapsZonesCleanly() {
+        val idle = PhoneCompassAndScaleMath.computePowerGaugeState(0.0, useImperialHp = true)
+        assertEquals(0f, idle.fraction, 0.001f)
+        assertEquals(false, idle.isActive)
+        assertEquals("--", idle.displayPower)
+
+        // 1.00 mechanical horsepower = 745.7 W -> 66.7% of 1.50 hp full scale -> zone 3 (60..80%)
+        val oneHp = PhoneCompassAndScaleMath.computePowerGaugeState(
+            powerWatts = PhoneCompassAndScaleMath.WATTS_PER_HORSEPOWER,
+            useImperialHp = true,
+        )
+        assertEquals(true, oneHp.isActive)
+        assertEquals("1.00 hp", oneHp.displayPower)
+        assertEquals(3, oneHp.zoneIndex)
+        assertEquals(2f / 3f, oneHp.fraction, 0.01f)
+
+        // Same physical wattage in Metric/Standard formats as Watts with identical needle fraction
+        val metricWatts = PhoneCompassAndScaleMath.computePowerGaugeState(
+            powerWatts = 635.4,
+            useImperialHp = false,
+        )
+        val imperialSameWatts = PhoneCompassAndScaleMath.computePowerGaugeState(
+            powerWatts = 635.4,
+            useImperialHp = true,
+        )
+        assertEquals("635 W", metricWatts.displayPower)
+        assertEquals("0.85 hp", imperialSameWatts.displayPower)
+        assertEquals(metricWatts.fraction, imperialSameWatts.fraction, 0.0001f)
+        assertEquals(2, metricWatts.zoneIndex)
+
+        // Clamps cleanly at 1.50 hp / 1118.55 W full scale
+        val maxPower = PhoneCompassAndScaleMath.computePowerGaugeState(1500.0, useImperialHp = false)
+        assertEquals(1f, maxPower.fraction, 0.001f)
+        assertEquals(4, maxPower.zoneIndex)
+        assertEquals("1500 W", maxPower.displayPower)
+
+        // Guards non-finite and negative readings
+        val invalid = PhoneCompassAndScaleMath.computePowerGaugeState(Double.NaN, useImperialHp = false)
+        assertEquals(0f, invalid.fraction, 0.001f)
+        assertEquals(false, invalid.isActive)
+        assertEquals("--", invalid.displayPower)
+    }
 }

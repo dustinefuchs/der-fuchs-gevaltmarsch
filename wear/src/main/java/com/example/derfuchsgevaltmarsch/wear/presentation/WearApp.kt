@@ -48,6 +48,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -56,12 +57,14 @@ import androidx.wear.compose.material.ButtonDefaults
 import androidx.wear.compose.material.MaterialTheme
 import androidx.wear.compose.material.OutlinedButton
 import androidx.wear.compose.material.Text
+import com.example.derfuchsgevaltmarsch.core.calculations.PackWeightSafety
 import com.example.derfuchsgevaltmarsch.core.calculations.PandolfCalculator
 import com.example.derfuchsgevaltmarsch.core.calculations.UnitFormatter
 import com.example.derfuchsgevaltmarsch.core.calculations.Vo2MaxCalculator
 import com.example.derfuchsgevaltmarsch.core.models.BirthDateUtils
 import com.example.derfuchsgevaltmarsch.core.models.LastRuckDefaults
 import com.example.derfuchsgevaltmarsch.core.models.MapTypePreference
+import com.example.derfuchsgevaltmarsch.core.models.MetricKeys
 import com.example.derfuchsgevaltmarsch.core.models.NightModePreference
 import com.example.derfuchsgevaltmarsch.core.models.PaceUnit
 import com.example.derfuchsgevaltmarsch.core.models.ProfileStoreState
@@ -211,6 +214,7 @@ fun WearApp(
                                     workout = lastCompletedWorkout,
                                     units = units,
                                     birthDateIso = activeProfile.birthDateIso,
+                                    activeProfile = activeProfile,
                                     onDone = onDismissSummary,
                                 )
                             } else {
@@ -475,17 +479,23 @@ fun SetupScreen(
         mutableStateOf(lastRuckDefaults.terrain)
     }
     var terrainDropdownExpanded by remember { mutableStateOf(initialTerrainDropdownExpanded) }
+    var showHeavyPackWarning by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = showHeavyPackWarning) {
+        showHeavyPackWarning = false
+    }
 
     val scrollState = rememberScrollState()
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(scrollState)
-            .padding(horizontal = 16.dp, vertical = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(scrollState)
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
         // Circular Fox-with-Ruck icon surrounded by selectable settings cog
         WearSettingsCogButton(
             onClick = onOpenSettings,
@@ -665,11 +675,15 @@ fun SetupScreen(
 
         Button(
             onClick = {
-                val canonicalSecPerMile = UnitFormatter.paceSecToCanonicalSecPerMile(
-                    paceSecInUnit = targetPaceMinutesInUnit * 60.0,
-                    unit = units.paceUnit,
-                )
-                onStart(packWeightKg, canonicalSecPerMile, selectedTerrain)
+                if (PackWeightSafety.isExceedingOneThirdBodyWeight(packWeightKg, activeProfile.userBodyWeightKg)) {
+                    showHeavyPackWarning = true
+                } else {
+                    val canonicalSecPerMile = UnitFormatter.paceSecToCanonicalSecPerMile(
+                        paceSecInUnit = targetPaceMinutesInUnit * 60.0,
+                        unit = units.paceUnit,
+                    )
+                    onStart(packWeightKg, canonicalSecPerMile, selectedTerrain)
+                }
             },
             colors = ButtonDefaults.primaryButtonColors(
                 backgroundColor = palette.primaryAccent,
@@ -707,6 +721,94 @@ fun SetupScreen(
                     color = palette.secondaryAccent,
                     fontWeight = FontWeight.SemiBold,
                 )
+            }
+        }
+        }
+
+        if (showHeavyPackWarning) {
+            val assessment = PackWeightSafety.assess(
+                packWeightKg = packWeightKg,
+                bodyWeightKg = activeProfile.userBodyWeightKg,
+            )
+            val packLabel = UnitFormatter.formatWeight(assessment.packWeightKg, units.weightUnit)
+            val maxLabel = UnitFormatter.formatWeight(assessment.maxRecommendedPackWeightKg, units.weightUnit)
+            val pctLabel = String.format(Locale.US, "%.0f%%", assessment.percentOfBodyWeight)
+            val warningScroll = rememberScrollState()
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(palette.background)
+                    .verticalScroll(warningScroll)
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Text(
+                    text = "⚠ Heavy Pack",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = palette.alertColor,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(modifier = Modifier.height(5.dp))
+                Text(
+                    text = "$packLabel ($pctLabel of body wt) exceeds 1/3 body weight (max $maxLabel).",
+                    fontSize = 10.sp,
+                    lineHeight = 13.sp,
+                    color = palette.textPrimary,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Carrying over 1/3 body weight is not recommended.",
+                    fontSize = 9.5.sp,
+                    lineHeight = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.textMuted,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Button(
+                    onClick = { showHeavyPackWarning = false },
+                    colors = ButtonDefaults.primaryButtonColors(
+                        backgroundColor = palette.primaryAccent,
+                        contentColor = palette.onPrimaryAccent,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth(0.76f)
+                        .height(30.dp),
+                ) {
+                    Text(
+                        text = "LOWER WEIGHT",
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.onPrimaryAccent,
+                    )
+                }
+                Spacer(modifier = Modifier.height(5.dp))
+                OutlinedButton(
+                    onClick = {
+                        showHeavyPackWarning = false
+                        val canonicalSecPerMile = UnitFormatter.paceSecToCanonicalSecPerMile(
+                            paceSecInUnit = targetPaceMinutesInUnit * 60.0,
+                            unit = units.paceUnit,
+                        )
+                        onStart(packWeightKg, canonicalSecPerMile, selectedTerrain)
+                    },
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.textPrimary),
+                    border = ButtonDefaults.outlinedButtonBorder(borderColor = palette.surfaceBorder),
+                    modifier = Modifier
+                        .fillMaxWidth(0.76f)
+                        .height(28.dp),
+                ) {
+                    Text(
+                        text = "START ANYWAY",
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.textPrimary,
+                    )
+                }
             }
         }
     }
@@ -879,6 +981,12 @@ fun ActiveTrackingScreen(
     val avgPaceStr = UnitFormatter.formatPace(liveMetrics.avgPaceSecPerMile, units.paceUnit)
     val elevStr = UnitFormatter.formatElevation(liveMetrics.elevationGainMeters, units.elevationUnit)
     val pandolfStr = UnitFormatter.formatEnergy(liveMetrics.caloriesPandolf, units.energyUnit)
+    val stepsStr = UnitFormatter.formatCompactSteps(liveMetrics.totalSteps)
+    val cadenceStr = if (liveMetrics.currentCadenceSpm > 0.0) {
+        liveMetrics.currentCadenceSpm.toInt().toString()
+    } else {
+        "--"
+    }
     val vo2Str = if (liveMetrics.estimatedVo2Max > 0.0) {
         String.format(Locale.US, "%.1f", liveMetrics.estimatedVo2Max)
     } else {
@@ -997,58 +1105,76 @@ fun ActiveTrackingScreen(
 
             Spacer(modifier = Modifier.height(2.dp))
 
-            // Vitals & Climbing Row: HR | Elev | MET
+            // Vitals, Climbing & Energy Row (widest equator of round watch): HR | Elev | MET | Pandolf
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceEvenly,
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(text = "HR", fontSize = 7.5.sp, color = palette.textMuted)
+                    Text(text = "HR", fontSize = 7.sp, color = palette.textMuted)
                     Text(
                         text = if (liveMetrics.currentHeartRate > 0) liveMetrics.currentHeartRate.toString() else "--",
-                        fontSize = 10.5.sp,
+                        fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = palette.heartRateColor,
                     )
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(text = "Elev", fontSize = 7.5.sp, color = palette.textMuted)
+                    Text(text = "Elev", fontSize = 7.sp, color = palette.textMuted)
                     Text(
                         text = elevStr,
-                        fontSize = 10.5.sp,
+                        fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = palette.elevationColor,
                     )
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(text = "MET", fontSize = 7.5.sp, color = palette.textMuted)
+                    Text(text = "MET", fontSize = 7.sp, color = palette.textMuted)
                     Text(
                         text = String.format(Locale.US, "%.1f", liveMetrics.currentMet),
-                        fontSize = 10.5.sp,
+                        fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = palette.metColor,
+                    )
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(text = "kcal", fontSize = 7.sp, color = palette.textMuted)
+                    Text(
+                        text = pandolfStr,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.pandolfColor,
                     )
                 }
             }
 
             Spacer(modifier = Modifier.height(1.dp))
 
-            // Energy & VO2 Max Row: Pandolf | VO2 Max
+            // Steps, Cadence & VO2 Max Row
             Row(
-                modifier = Modifier.fillMaxWidth(0.86f),
+                modifier = Modifier.fillMaxWidth(0.90f),
                 horizontalArrangement = Arrangement.SpaceEvenly,
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(text = "Pandolf", fontSize = 7.5.sp, color = palette.textMuted)
+                    Text(text = "Steps", fontSize = 7.sp, color = palette.textMuted)
                     Text(
-                        text = pandolfStr,
+                        text = stepsStr,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = palette.pandolfColor,
+                        color = palette.textPrimary,
                     )
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(text = "VO2 Max", fontSize = 7.5.sp, color = palette.textMuted)
+                    Text(text = "Cad", fontSize = 7.sp, color = palette.textMuted)
+                    Text(
+                        text = cadenceStr,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.secondaryAccent,
+                    )
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(text = "VO2", fontSize = 7.sp, color = palette.textMuted)
                     Text(
                         text = vo2Str,
                         fontSize = 10.sp,
@@ -1138,10 +1264,16 @@ fun WorkoutSummaryScreen(
         referenceEpochMillis = workout.startTimeEpochMillis,
         bodyWeightKgOverride = workout.bodyWeightKg,
     ) ?: com.example.derfuchsgevaltmarsch.core.calculations.CorrectedMetCalibration.STANDARD
-    val effectiveVo2Max = if (ageAtWorkout != null || metCalibration.isCorrected) {
+    val rhrForWorkout = workout.extraMetric(MetricKeys.RESTING_HR_BPM)?.toInt()
+        ?.takeIf { it in 35..110 }
+        ?: activeProfile?.restingHeartRateBpmOrNull()
+    val effectiveVo2Max = if (workout.avgHeartRate <= 0 && workout.samples.none { it.heartRate > 0 }) {
+        0.0
+    } else if (ageAtWorkout != null || metCalibration.isCorrected || rhrForWorkout != null) {
         Vo2MaxCalculator.estimateFromWorkout(
             workout = workout,
             ageYears = ageAtWorkout ?: Vo2MaxCalculator.DEFAULT_AGE_YEARS,
+            restingHeartRate = rhrForWorkout ?: Vo2MaxCalculator.DEFAULT_RESTING_HR,
             metCalibration = metCalibration,
         ).takeIf { it > 0.0 } ?: workout.estimatedVo2Max
     } else if (workout.estimatedVo2Max > 0.0) {
@@ -1203,6 +1335,15 @@ fun WorkoutSummaryScreen(
             fontSize = 11.sp,
             color = palette.pandolfColor,
         )
+        val totalSteps = workout.effectiveTotalSteps()
+        val avgCadence = workout.effectiveAvgCadenceSpm()
+        if (totalSteps > 0L || avgCadence > 0.0) {
+            Text(
+                text = "Steps: ${UnitFormatter.formatSteps(totalSteps)} • ${UnitFormatter.formatCadence(avgCadence)}",
+                fontSize = 11.sp,
+                color = palette.textPrimary,
+            )
+        }
         if (effectiveVo2Max > 0.0) {
             Text(
                 text = "VO2 Max: ${String.format(Locale.US, "%.1f", effectiveVo2Max)} (${Vo2MaxCalculator.fitnessCategory(effectiveVo2Max, ageAtWorkout, effectiveGender)})",

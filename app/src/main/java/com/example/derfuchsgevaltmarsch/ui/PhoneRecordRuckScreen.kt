@@ -76,6 +76,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.derfuchsgevaltmarsch.core.calculations.AutoPauseReason
 import com.example.derfuchsgevaltmarsch.core.calculations.GpsLocationFilter
+import com.example.derfuchsgevaltmarsch.core.calculations.PackWeightSafety
 import com.example.derfuchsgevaltmarsch.core.calculations.UnitFormatter
 import com.example.derfuchsgevaltmarsch.core.models.MapTypePreference
 import com.example.derfuchsgevaltmarsch.core.models.NightModePreference
@@ -144,7 +145,16 @@ fun PhoneRecordRuckScreen(
         mutableStateOf(lastDefaults.terrain)
     }
     var showStopConfirmDialog by remember { mutableStateOf(false) }
+    var showHeavyPackWarningDialog by remember { mutableStateOf(false) }
     var showPowerSaverStartDialog by remember { mutableStateOf(false) }
+    val bodyWeightKg = profileState.activeProfile.userBodyWeightKg
+    val proceedToPowerSaverOrStart: () -> Unit = {
+        if (isPowerSaveModeOn()) {
+            showPowerSaverStartDialog = true
+        } else {
+            onStartRuck(selectedPackWeightKg, targetPaceSecPerMile, selectedTerrain)
+        }
+    }
     var isFullScreenMap by remember { mutableStateOf(false) }
     var followRucker by remember { mutableStateOf(true) }
     var useTrueNorth by remember { mutableStateOf(true) }
@@ -227,10 +237,10 @@ fun PhoneRecordRuckScreen(
                     onConnectHrMonitor = onConnectHrMonitor,
                     onDisconnectHrMonitor = onDisconnectHrMonitor,
                     onStartRuck = {
-                        if (isPowerSaveModeOn()) {
-                            showPowerSaverStartDialog = true
+                        if (PackWeightSafety.isExceedingOneThirdBodyWeight(selectedPackWeightKg, bodyWeightKg)) {
+                            showHeavyPackWarningDialog = true
                         } else {
-                            onStartRuck(selectedPackWeightKg, targetPaceSecPerMile, selectedTerrain)
+                            proceedToPowerSaverOrStart()
                         }
                     },
                 )
@@ -291,6 +301,51 @@ fun PhoneRecordRuckScreen(
                 onUnlock = { onTogglePocketLock(false) },
             )
         }
+    }
+
+    if (showHeavyPackWarningDialog) {
+        val assessment = PackWeightSafety.assess(
+            packWeightKg = selectedPackWeightKg,
+            bodyWeightKg = bodyWeightKg,
+        )
+        val isRedNv = LocalNightMode.current == NightModePreference.RED_NIGHT_VISION
+        val packLabel = UnitFormatter.formatWeight(assessment.packWeightKg, units.weightUnit)
+        val maxRecommendedLabel = UnitFormatter.formatWeight(assessment.maxRecommendedPackWeightKg, units.weightUnit)
+        val bodyLabel = UnitFormatter.formatWeight(assessment.bodyWeightKg, units.weightUnit)
+        val pctLabel = String.format(Locale.US, "%.0f%%", assessment.percentOfBodyWeight)
+
+        AlertDialog(
+            onDismissRequest = { showHeavyPackWarningDialog = false },
+            title = {
+                Text(
+                    text = "⚠ Heavy Pack Warning",
+                    fontWeight = FontWeight.Bold,
+                    color = if (isRedNv) Color(0xFFFF3B30) else MaterialTheme.colorScheme.error,
+                )
+            },
+            text = {
+                Text(
+                    "Your selected pack weight ($packLabel, $pctLabel of your $bodyLabel body weight) exceeds 1/3 of your body weight (max recommended: $maxRecommendedLabel).\n\nRucking with more than 1/3 of your body weight is not recommended and increases the risk of joint, back, and overuse injuries.\n\nWould you like to lower your pack weight or start anyway?",
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = { showHeavyPackWarningDialog = false },
+                ) {
+                    Text("Lower Weight")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showHeavyPackWarningDialog = false
+                        proceedToPowerSaverOrStart()
+                    },
+                ) {
+                    Text("Start Anyway")
+                }
+            },
+        )
     }
 
     if (showPowerSaverStartDialog) {
@@ -1346,6 +1401,26 @@ private fun PhoneActiveTrackingContent(
                     StatItem(
                         title = "Current MET",
                         value = String.format(Locale.US, "%.1f MET", liveMetrics.currentMet),
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    StatItem(
+                        title = "Steps",
+                        value = UnitFormatter.formatSteps(liveMetrics.totalSteps),
+                    )
+                    StatItem(
+                        title = "Cadence",
+                        value = UnitFormatter.formatCadence(liveMetrics.currentCadenceSpm),
+                    )
+                    StatItem(
+                        title = "Avg Stride",
+                        value = UnitFormatter.formatStrideLength(
+                            liveMetrics.avgStrideLengthMeters,
+                            units.elevationUnit,
+                        ),
                     )
                 }
             }

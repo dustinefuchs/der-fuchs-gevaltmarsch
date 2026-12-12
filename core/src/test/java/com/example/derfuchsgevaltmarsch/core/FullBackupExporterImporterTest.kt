@@ -53,7 +53,7 @@ class FullBackupExporterImporterTest {
             exportedAtEpochMillis = 1_760_000_555_000L,
         )
 
-        assertTrue(json.contains("\"schemaVersion\": 1"))
+        assertTrue(json.contains("\"schemaVersion\": ${FullBackupExporterImporter.CURRENT_SCHEMA_VERSION}"))
         assertTrue(json.contains("Dustin Alpine"))
 
         val restored = FullBackupExporterImporter.importFromJson(json)

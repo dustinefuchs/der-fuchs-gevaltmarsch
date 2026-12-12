@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.derfuchsgevaltmarsch.core.calculations.CorrectedMetCalibration
 import com.example.derfuchsgevaltmarsch.core.calculations.PandolfCalculator
+import com.example.derfuchsgevaltmarsch.core.calculations.PostWorkoutInsightsCalculator
 import com.example.derfuchsgevaltmarsch.core.calculations.SplitCalculator
 import com.example.derfuchsgevaltmarsch.core.calculations.UnitFormatter
 import com.example.derfuchsgevaltmarsch.core.calculations.Vo2MaxCalculator
@@ -68,6 +69,7 @@ import com.example.derfuchsgevaltmarsch.core.models.BirthDateUtils
 import com.example.derfuchsgevaltmarsch.core.models.BodyCompositionSample
 import com.example.derfuchsgevaltmarsch.core.models.DistanceUnit
 import com.example.derfuchsgevaltmarsch.core.models.MapTypePreference
+import com.example.derfuchsgevaltmarsch.core.models.MetricKeys
 import com.example.derfuchsgevaltmarsch.core.models.MileSplit
 import com.example.derfuchsgevaltmarsch.core.models.NightModePreference
 import com.example.derfuchsgevaltmarsch.core.models.PaceUnit
@@ -85,6 +87,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.milliseconds
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -131,6 +134,9 @@ fun WorkoutDetailScreen(
     val hasHeartRate = remember(workout) {
         PhoneHrGate.hasHeartRateData(workout)
     }
+    val hasCadenceData = remember(workout.samples) {
+        workout.samples.any { it.cadenceSpm.isFinite() && it.cadenceSpm > 0.0 }
+    }
     val effectiveBirthDateIso = activeProfile?.birthDateIso ?: birthDateIso
     val effectiveGender = activeProfile?.gender ?: ProfileGender.UNSPECIFIED
     val ageAtWorkout = remember(effectiveBirthDateIso, workout.startTimeEpochMillis) {
@@ -153,13 +159,18 @@ fun WorkoutDetailScreen(
             muscleMassPercentOverride = nearestMuscle,
         )
     }
-    val effectiveVo2Max = remember(workout, ageAtWorkout, hasHeartRate, metCalibration) {
+    val workoutRhr = remember(workout, activeProfile) {
+        workout.extraMetric(MetricKeys.RESTING_HR_BPM)?.roundToInt()?.takeIf { it in 35..110 }
+            ?: activeProfile?.restingHeartRateBpmOrNull()
+    }
+    val effectiveVo2Max = remember(workout, ageAtWorkout, hasHeartRate, metCalibration, workoutRhr) {
         if (!hasHeartRate) {
             0.0
-        } else if (ageAtWorkout != null || metCalibration.isCorrected) {
+        } else if (ageAtWorkout != null || metCalibration.isCorrected || workoutRhr != null) {
             Vo2MaxCalculator.estimateFromWorkout(
                 workout = workout,
                 ageYears = ageAtWorkout ?: Vo2MaxCalculator.DEFAULT_AGE_YEARS,
+                restingHeartRate = workoutRhr ?: Vo2MaxCalculator.DEFAULT_RESTING_HR,
                 metCalibration = metCalibration,
             ).takeIf { it > 0.0 } ?: workout.estimatedVo2Max
         } else if (workout.estimatedVo2Max > 0.0) {
@@ -168,8 +179,27 @@ fun WorkoutDetailScreen(
             Vo2MaxCalculator.estimateFromWorkout(workout)
         }
     }
-    val vo2Feedback = remember(effectiveVo2Max, ageAtWorkout, effectiveGender) {
-        Vo2MaxCalculator.buildFeedback(effectiveVo2Max, ageAtWorkout, effectiveGender)
+    val vo2Feedback = remember(effectiveVo2Max, ageAtWorkout, effectiveGender, workoutRhr) {
+        Vo2MaxCalculator.buildFeedback(
+            vo2Max = effectiveVo2Max,
+            ageYears = ageAtWorkout,
+            gender = effectiveGender,
+            restingHeartRate = workoutRhr,
+        )
+    }
+    val effectiveRecoveryHours = remember(workout, hasHeartRate, ageAtWorkout, workoutRhr) {
+        if (hasHeartRate && workoutRhr != null && workout.avgHeartRate > 0) {
+            PostWorkoutInsightsCalculator.estimateRecoveryTimeHours(
+                durationSeconds = workout.durationSeconds,
+                bodyWeightKg = workout.bodyWeightKg,
+                packWeightKg = workout.packWeightKg,
+                avgHeartRate = workout.avgHeartRate,
+                userAge = ageAtWorkout ?: Vo2MaxCalculator.DEFAULT_AGE_YEARS,
+                restingHeartRate = workoutRhr,
+            )
+        } else {
+            workout.recoveryTimeHours
+        }
     }
     val (minSpeedMps, maxSpeedMps) = remember(workout.samples) {
         SpeedHeatmapPalette.computeSpeedBounds(workout.samples)
@@ -224,7 +254,7 @@ fun WorkoutDetailScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(16.dp)
+                .padding(horizontal = 12.dp, vertical = 10.dp)
                 .verticalScroll(scrollState, enabled = !isMapGestureActive),
         ) {
             Text(text = dateStr, fontSize = 13.sp, color = Color.Gray)
@@ -365,60 +395,102 @@ fun WorkoutDetailScreen(
                             )
                         }
                     }
+
+                    val totalSteps = workout.effectiveTotalSteps()
+                    val avgCadence = workout.effectiveAvgCadenceSpm()
+                    val avgStride = workout.effectiveAvgStrideLengthMeters()
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        StatItem(
+                            title = "Steps",
+                            value = UnitFormatter.formatSteps(totalSteps),
+                        )
+                        StatItem(
+                            title = "Avg Cadence",
+                            value = UnitFormatter.formatCadence(avgCadence),
+                        )
+                        StatItem(
+                            title = "Avg Stride",
+                            value = UnitFormatter.formatStrideLength(avgStride, units.elevationUnit),
+                        )
+                    }
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
-            // Route Map (Satellite or Topographic) with Rucking Speed Heatmap & Fox Marker
-            Text(
-                text = if (mapType == MapTypePreference.TOPOGRAPHIC) {
-                    "TOPOGRAPHIC SPEED HEATMAP"
-                } else {
-                    "SATELLITE SPEED HEATMAP"
-                },
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color.Gray,
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            if (isFullScreenMap) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(245.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant),
-                )
-            } else {
-                SatelliteMapView(
-                    samples = workout.samples,
-                    selectedSampleIndex = selectedSampleIndex,
-                    units = units,
-                    mapType = mapType,
-                    onMapTypeChange = onMapTypeChange,
-                    isLiveMode = false,
-                    showFollowToggle = false,
-                    isFullScreen = false,
-                    initialCameraSnapshot = savedMapCamera,
-                    onCameraSnapshotChange = { savedMapCamera = it },
-                    onToggleFullScreen = { isFullScreenMap = true },
-                    onMapGestureActiveChange = { isMapGestureActive = it },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(245.dp),
-                )
+            // Route Map (Satellite or Topographic) with integrated header inside the tile
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(240.dp),
+                shape = RoundedCornerShape(10.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+            ) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 3.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = if (mapType == MapTypePreference.TOPOGRAPHIC) {
+                                "TOPOGRAPHIC SPEED HEATMAP"
+                            } else {
+                                "SATELLITE SPEED HEATMAP"
+                            },
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = "Tap ⛶ Full to expand",
+                            fontSize = 9.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                            maxLines = 1,
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                    ) {
+                        if (isFullScreenMap) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                            )
+                        } else {
+                            SatelliteMapView(
+                                samples = workout.samples,
+                                selectedSampleIndex = selectedSampleIndex,
+                                units = units,
+                                mapType = mapType,
+                                onMapTypeChange = onMapTypeChange,
+                                isLiveMode = false,
+                                showFollowToggle = false,
+                                isFullScreen = false,
+                                cornerRadius = 0.dp,
+                                initialCameraSnapshot = savedMapCamera,
+                                onCameraSnapshotChange = { savedMapCamera = it },
+                                onToggleFullScreen = { isFullScreenMap = true },
+                                onMapGestureActiveChange = { isMapGestureActive = it },
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                    }
+                }
             }
 
             if (workout.samples.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(14.dp))
-
-                Text(
-                    text = "ELEVATION PROFILE (${units.elevationUnit.shortLabel.uppercase(Locale.US)})",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.Gray,
-                )
                 Spacer(modifier = Modifier.height(6.dp))
                 ElevationProfileChart(
                     samples = workout.samples,
@@ -426,51 +498,33 @@ fun WorkoutDetailScreen(
                     elevationUnit = units.elevationUnit,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(128.dp),
+                        .height(112.dp),
+                )
+            }
+
+            if (hasCadenceData) {
+                Spacer(modifier = Modifier.height(6.dp))
+                CadenceProfileChart(
+                    samples = workout.samples,
+                    selectedSampleIndex = selectedSampleIndex,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(112.dp),
                 )
             }
 
             if (hasHeartRate) {
-                Spacer(modifier = Modifier.height(14.dp))
-
-                Text(
-                    text = "HEART RATE PROFILE (BPM)",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.Gray,
-                )
                 Spacer(modifier = Modifier.height(6.dp))
                 HeartRateProfileChart(
                     samples = workout.samples,
                     selectedSampleIndex = selectedSampleIndex,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(128.dp),
+                        .height(112.dp),
                 )
             }
 
-            if (workout.samples.size >= 2) {
-                Spacer(modifier = Modifier.height(12.dp))
-                FoxTimeScrubberCard(
-                    samples = workout.samples,
-                    selectedSampleIndex = selectedSampleIndex,
-                    sliderPosition = sliderPosition,
-                    isPlaying = isPlaying,
-                    minSpeedMps = minSpeedMps,
-                    maxSpeedMps = maxSpeedMps,
-                    hasHeartRate = hasHeartRate,
-                    units = units,
-                    onSliderChange = { newPos ->
-                        isPlaying = false
-                        sliderPosition = newPos
-                    },
-                    onTogglePlay = {
-                        isPlaying = !isPlaying
-                    },
-                )
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
             // Post-Workout Insights Card
             Card(
@@ -520,6 +574,7 @@ fun WorkoutDetailScreen(
                             val hrZone = Vo2MaxCalculator.heartRateZoneLabel(
                                 avgHeartRate = workout.avgHeartRate,
                                 ageYears = ageAtWorkout ?: Vo2MaxCalculator.DEFAULT_AGE_YEARS,
+                                restingHeartRate = workoutRhr,
                             )
                             Text(
                                 text = "❤️ Avg Effort: $hrZone",
@@ -548,7 +603,7 @@ fun WorkoutDetailScreen(
 
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "🔋 Est. Recovery Time: ${workout.recoveryTimeHours.toInt()} Hours",
+                        text = "🔋 Est. Recovery Time: ${effectiveRecoveryHours.roundToInt()} Hours",
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
@@ -688,8 +743,35 @@ fun WorkoutDetailScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(96.dp))
+            // Generous bottom scroll clearance so Insights, Splits, and Export/Share stay completely readable above the floating scrubber
+            Spacer(modifier = Modifier.height(if (workout.samples.size >= 2) 136.dp else 48.dp))
+            Spacer(modifier = Modifier.navigationBarsPadding())
         }
+        }
+
+        if (workout.samples.size >= 2 && !isFullScreenMap) {
+            FoxTimeScrubberCard(
+                samples = workout.samples,
+                selectedSampleIndex = selectedSampleIndex,
+                sliderPosition = sliderPosition,
+                isPlaying = isPlaying,
+                minSpeedMps = minSpeedMps,
+                maxSpeedMps = maxSpeedMps,
+                hasHeartRate = hasHeartRate,
+                hasCadence = hasCadenceData,
+                units = units,
+                onSliderChange = { newPos ->
+                    isPlaying = false
+                    sliderPosition = newPos
+                },
+                onTogglePlay = {
+                    isPlaying = !isPlaying
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            )
         }
 
         if (isFullScreenMap) {
@@ -965,6 +1047,8 @@ fun FoxTimeScrubberCard(
     units: UnitPreferences,
     onSliderChange: (Float) -> Unit,
     onTogglePlay: () -> Unit,
+    modifier: Modifier = Modifier,
+    hasCadence: Boolean = false,
 ) {
     val safeIndex = selectedSampleIndex.coerceIn(0, samples.lastIndex)
     val sample = samples[safeIndex]
@@ -986,111 +1070,105 @@ fun FoxTimeScrubberCard(
         0.0
     }
 
+    val isRedNightVision = LocalNightMode.current == NightModePreference.RED_NIGHT_VISION
+    val isDarkContainer = MaterialTheme.colorScheme.secondaryContainer.luminance() < 0.5f
+    val accentColor = if (isRedNightVision) Color(0xFFFF3B30) else Color(0xFFFF9800)
+    val elevationTint = when {
+        isRedNightVision -> Color(0xFFFF6E66)
+        isDarkContainer -> Color(0xFF81C784)
+        else -> Color(0xFF2E7D32)
+    }
+    val cadenceTint = when {
+        isRedNightVision -> Color(0xFFFF8A80)
+        isDarkContainer -> Color(0xFF4DD0E1)
+        else -> Color(0xFF00838F)
+    }
+    val hrTint = when {
+        isRedNightVision -> Color(0xFFFF3B30)
+        isDarkContainer -> Color(0xFFFF8A80)
+        else -> Color(0xFFC62828)
+    }
+
     Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+        modifier = modifier
+            .fillMaxWidth()
+            .border(
+                width = 1.dp,
+                color = if (isRedNightVision) Color(0x88CC3333) else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
+                shape = RoundedCornerShape(14.dp),
+            ),
+        shape = RoundedCornerShape(14.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (isRedNightVision) {
+                Color(0xF51A0404)
+            } else {
+                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.96f)
+            },
+        ),
     ) {
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)) {
+        Column(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            // Single compact row: Play/Pause + Slider + Elapsed/Total clock
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = "ROUTE TIME SCRUBBER",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    )
-                    Text(
-                        text = "${formatElapsedClock(elapsedSec)} / ${formatElapsedClock(totalSec)}",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
                 FilledTonalIconButton(
                     onClick = onTogglePlay,
-                    modifier = Modifier.size(30.dp),
+                    modifier = Modifier.size(28.dp),
                 ) {
                     Text(
                         text = if (isPlaying) "⏸" else "▶",
-                        fontSize = 12.sp,
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                     )
                 }
+
+                Slider(
+                    value = sliderPosition,
+                    onValueChange = onSliderChange,
+                    valueRange = 0f..1f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = accentColor,
+                        activeTrackColor = accentColor,
+                        inactiveTrackColor = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.24f),
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(24.dp),
+                )
+
+                Text(
+                    text = "${formatElapsedClock(elapsedSec)}/${formatElapsedClock(totalSec)}",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                )
             }
 
-            Slider(
-                value = sliderPosition,
-                onValueChange = onSliderChange,
-                valueRange = 0f..1f,
-                colors = SliderDefaults.colors(
-                    thumbColor = Color(0xFFFF9800),
-                    activeTrackColor = Color(0xFFFF9800),
-                    inactiveTrackColor = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.22f),
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(36.dp),
-            )
-
-            Spacer(modifier = Modifier.height(4.dp))
-
-            val isRedNightVision = LocalNightMode.current == NightModePreference.RED_NIGHT_VISION
-            val isDarkContainer = MaterialTheme.colorScheme.secondaryContainer.luminance() < 0.5f
-            val elevationTint = when {
-                isRedNightVision -> Color(0xFFFF6E66)
-                isDarkContainer -> Color(0xFF81C784)
-                else -> Color(0xFF2E7D32)
-            }
-            val hrTint = when {
-                isRedNightVision -> Color(0xFFFF3B30)
-                isDarkContainer -> Color(0xFFFF8A80)
-                else -> Color(0xFFC62828)
-            }
-            val useMetricSpeed = units.paceUnit == PaceUnit.MIN_PER_KM ||
-                units.distanceUnit == DistanceUnit.KILOMETERS ||
-                units.distanceUnit == DistanceUnit.METERS
-            val speedPrimaryText = UnitFormatter.formatPace(samplePaceSecPerMile, units.paceUnit)
-            val speedSubText = if (sample.speedMetersPerSec > 0.05) {
-                if (useMetricSpeed) {
-                    String.format(Locale.US, "%.1f km/h", sample.speedMetersPerSec * 3.6)
-                } else {
-                    String.format(Locale.US, "%.1f mph", sample.speedMetersPerSec * 2.2369363)
-                }
-            } else {
-                null
-            }
-            val hrValueText = when {
-                hasHeartRate && sample.heartRate > 0 -> "${sample.heartRate} bpm"
-                hasHeartRate -> "--"
-                else -> "No HR"
-            }
-
+            // Compact live scrubber readout strip (Pace | Dist | Elev | [Cad] | [HR])
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(IntrinsicSize.Max),
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 ScrubberMetricTile(
-                    label = "Speed",
-                    value = speedPrimaryText,
-                    secondaryValue = speedSubText,
+                    label = "Pace ${units.paceUnit.shortLabel}",
+                    value = UnitFormatter.formatPaceValue(samplePaceSecPerMile, units.paceUnit),
                     dotColor = speedColor,
                     valueColor = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier
-                        .weight(1.15f)
+                        .weight(1.08f)
                         .fillMaxHeight(),
                 )
                 ScrubberMetricTile(
-                    label = "Distance",
+                    label = "Dist",
                     value = UnitFormatter.formatDistance(sample.distanceSoFarMeters, units.distanceUnit),
                     dotColor = MaterialTheme.colorScheme.primary,
                     valueColor = MaterialTheme.colorScheme.onSurface,
@@ -1099,27 +1177,36 @@ fun FoxTimeScrubberCard(
                         .fillMaxHeight(),
                 )
                 ScrubberMetricTile(
-                    label = "Elevation",
+                    label = "Elev",
                     value = UnitFormatter.formatElevation(sample.elevationMeters, units.elevationUnit),
                     dotColor = elevationTint,
                     valueColor = elevationTint,
                     modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
-                )
-                ScrubberMetricTile(
-                    label = "HR",
-                    value = hrValueText,
-                    dotColor = if (hasHeartRate) hrTint else hrTint.copy(alpha = 0.35f),
-                    valueColor = if (hasHeartRate) {
-                        hrTint
-                    } else {
-                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
-                    },
-                    modifier = Modifier
                         .weight(0.95f)
                         .fillMaxHeight(),
                 )
+                if (hasCadence) {
+                    ScrubberMetricTile(
+                        label = "Cad",
+                        value = UnitFormatter.formatCadence(sample.cadenceSpm),
+                        dotColor = cadenceTint,
+                        valueColor = cadenceTint,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                    )
+                }
+                if (hasHeartRate) {
+                    ScrubberMetricTile(
+                        label = "HR",
+                        value = if (sample.heartRate > 0) "${sample.heartRate} bpm" else "--",
+                        dotColor = hrTint,
+                        valueColor = hrTint,
+                        modifier = Modifier
+                            .weight(0.95f)
+                            .fillMaxHeight(),
+                    )
+                }
             }
         }
     }
@@ -1132,14 +1219,13 @@ private fun ScrubberMetricTile(
     dotColor: Color,
     valueColor: Color,
     modifier: Modifier = Modifier,
-    secondaryValue: String? = null,
 ) {
     Column(
         modifier = modifier
-            .heightIn(min = 52.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.72f))
-            .padding(horizontal = 4.dp, vertical = 6.dp),
+            .heightIn(min = 32.dp)
+            .clip(RoundedCornerShape(7.dp))
+            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.74f))
+            .padding(horizontal = 3.dp, vertical = 3.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -1150,47 +1236,33 @@ private fun ScrubberMetricTile(
         ) {
             Box(
                 modifier = Modifier
-                    .size(6.dp)
+                    .size(5.dp)
                     .clip(CircleShape)
                     .background(dotColor),
             )
-            Spacer(modifier = Modifier.width(4.dp))
+            Spacer(modifier = Modifier.width(3.dp))
             Text(
                 text = label,
-                fontSize = 9.5.sp,
-                lineHeight = 12.sp,
+                fontSize = 8.5.sp,
+                lineHeight = 10.sp,
                 fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
                 textAlign = TextAlign.Center,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = value,
             modifier = Modifier.fillMaxWidth(),
-            fontSize = 11.5.sp,
-            lineHeight = 14.sp,
+            fontSize = 10.5.sp,
+            lineHeight = 12.sp,
             fontWeight = FontWeight.Bold,
             color = valueColor,
             textAlign = TextAlign.Center,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        if (secondaryValue != null) {
-            Text(
-                text = secondaryValue,
-                modifier = Modifier.fillMaxWidth(),
-                fontSize = 9.sp,
-                lineHeight = 11.sp,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
     }
 }
 

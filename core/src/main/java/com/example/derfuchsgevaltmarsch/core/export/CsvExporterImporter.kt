@@ -16,8 +16,8 @@ import java.util.UUID
 object CsvExporterImporter {
 
     private const val HEADER_META_PREFIX = "# META:"
-    private const val CSV_HEADER = "timestamp_ms,iso_time,latitude,longitude,elevation_m,heart_rate_bpm,speed_m_s,pace_sec_km,pace_sec_mile,grade_pct,distance_so_far_m,elevation_gain_m,calories_pandolf,calories_hr"
-    private const val ALL_WORKOUTS_CSV_HEADER = "workout_id,start_iso_utc,end_iso_utc,duration_sec,distance_m,distance_mi,elevation_gain_m,elevation_gain_ft,pack_weight_kg,pack_weight_lb,body_weight_kg,body_weight_lb,terrain,avg_pace_sec_km,avg_pace_sec_mile,avg_hr_bpm,max_hr_bpm,calories_pandolf_kcal,calories_hr_kcal,estimated_vo2max,sweat_loss_ml,recovery_hours,sample_count,split_count"
+    private const val CSV_HEADER = "timestamp_ms,iso_time,latitude,longitude,elevation_m,heart_rate_bpm,speed_m_s,pace_sec_km,pace_sec_mile,grade_pct,distance_so_far_m,elevation_gain_m,calories_pandolf,calories_hr,steps_so_far,cadence_spm,power_watts"
+    private const val ALL_WORKOUTS_CSV_HEADER = "workout_id,start_iso_utc,end_iso_utc,duration_sec,distance_m,distance_mi,elevation_gain_m,elevation_gain_ft,pack_weight_kg,pack_weight_lb,body_weight_kg,body_weight_lb,terrain,avg_pace_sec_km,avg_pace_sec_mile,avg_hr_bpm,max_hr_bpm,calories_pandolf_kcal,calories_hr_kcal,estimated_vo2max,sweat_loss_ml,recovery_hours,sample_count,split_count,total_steps,avg_cadence_spm,avg_stride_m"
     const val MIME_TYPE_CSV = "text/csv"
 
     fun defaultAllWorkoutsCsvFileName(epochMillis: Long = System.currentTimeMillis()): String {
@@ -74,7 +74,10 @@ object CsvExporterImporter {
             sb.append("${formatCsvDouble(w.sweatLossMl, 1)},")
             sb.append("${formatCsvDouble(w.recoveryTimeHours, 2)},")
             sb.append("${w.samples.size},")
-            sb.append("${w.splits.size}\n")
+            sb.append("${w.splits.size},")
+            sb.append("${w.effectiveTotalSteps()},")
+            sb.append("${formatCsvDouble(w.effectiveAvgCadenceSpm(), 1)},")
+            sb.append("${formatCsvDouble(w.effectiveAvgStrideLengthMeters(), 2)}\n")
         }
         return sb.toString()
     }
@@ -98,7 +101,7 @@ object CsvExporterImporter {
         }
 
         val sb = StringBuilder()
-        sb.append("$HEADER_META_PREFIX id=${workout.id},startTime=${workout.startTimeEpochMillis},endTime=${workout.endTimeEpochMillis},durationSec=${workout.durationSeconds},packWeightKg=${workout.packWeightKg},bodyWeightKg=${workout.bodyWeightKg},terrain=${workout.terrain.name},vo2Max=${workout.estimatedVo2Max}\n")
+        sb.append("$HEADER_META_PREFIX id=${workout.id},startTime=${workout.startTimeEpochMillis},endTime=${workout.endTimeEpochMillis},durationSec=${workout.durationSeconds},packWeightKg=${workout.packWeightKg},bodyWeightKg=${workout.bodyWeightKg},terrain=${workout.terrain.name},vo2Max=${workout.estimatedVo2Max},totalSteps=${workout.effectiveTotalSteps()},avgCadenceSpm=${formatCsvDouble(workout.effectiveAvgCadenceSpm(), 1)},avgStrideM=${formatCsvDouble(workout.effectiveAvgStrideLengthMeters(), 3)}\n")
         sb.append("$CSV_HEADER\n")
 
         val interval = maxOf(1, thinningIntervalSec)
@@ -121,7 +124,10 @@ object CsvExporterImporter {
             sb.append("${sample.distanceSoFarMeters},")
             sb.append("${sample.elevationGainSoFarMeters},")
             sb.append("${sample.caloriesPandolfSoFar},")
-            sb.append("${sample.caloriesHeartRateSoFar}\n")
+            sb.append("${sample.caloriesHeartRateSoFar},")
+            sb.append("${sample.stepsSoFar},")
+            sb.append("${formatCsvDouble(sample.cadenceSpm, 1)},")
+            sb.append("${formatCsvDouble(sample.powerWatts, 1)}\n")
         }
 
         return sb.toString()
@@ -136,6 +142,9 @@ object CsvExporterImporter {
         var bodyWeightKg = 80.0
         var terrain = TerrainType.DEFAULT
         var importedVo2Max = 0.0
+        var importedTotalSteps = 0L
+        var importedAvgCadence = 0.0
+        var importedAvgStride = 0.0
 
         val lines = csvContent.lines()
         val samples = mutableListOf<RuckSample>()
@@ -161,6 +170,9 @@ object CsvExporterImporter {
                             "bodyWeightKg" -> bodyWeightKg = value.toDoubleOrNull() ?: bodyWeightKg
                             "terrain" -> terrain = TerrainType.fromNameOrDefault(value)
                             "vo2Max" -> importedVo2Max = value.toDoubleOrNull() ?: importedVo2Max
+                            "totalSteps" -> importedTotalSteps = value.toLongOrNull() ?: importedTotalSteps
+                            "avgCadenceSpm" -> importedAvgCadence = value.toDoubleOrNull() ?: importedAvgCadence
+                            "avgStrideM" -> importedAvgStride = value.toDoubleOrNull() ?: importedAvgStride
                         }
                     }
                 }
@@ -184,6 +196,9 @@ object CsvExporterImporter {
                 val elevGain = tokens[11].toDoubleOrNull() ?: 0.0
                 val calPandolf = tokens[12].toDoubleOrNull() ?: 0.0
                 val calHr = tokens[13].toDoubleOrNull() ?: 0.0
+                val stepsSoFar = tokens.getOrNull(14)?.toLongOrNull() ?: 0L
+                val cadenceSpm = tokens.getOrNull(15)?.toDoubleOrNull() ?: 0.0
+                val powerWatts = tokens.getOrNull(16)?.toDoubleOrNull() ?: 0.0
 
                 samples.add(
                     RuckSample(
@@ -199,8 +214,11 @@ object CsvExporterImporter {
                         distanceSoFarMeters = dist,
                         elevationGainSoFarMeters = elevGain,
                         caloriesPandolfSoFar = calPandolf,
-                        caloriesHeartRateSoFar = calHr
-                    )
+                        caloriesHeartRateSoFar = calHr,
+                        stepsSoFar = stepsSoFar,
+                        cadenceSpm = cadenceSpm,
+                        powerWatts = powerWatts,
+                    ),
                 )
             }
         }
@@ -209,6 +227,7 @@ object CsvExporterImporter {
         val totalElevGain = samples.lastOrNull()?.elevationGainSoFarMeters ?: 0.0
         val totalCalPandolf = samples.lastOrNull()?.caloriesPandolfSoFar ?: 0.0
         val totalCalHr = samples.lastOrNull()?.caloriesHeartRateSoFar ?: 0.0
+        val finalSteps = importedTotalSteps.takeIf { it > 0L } ?: (samples.lastOrNull()?.stepsSoFar ?: 0L)
 
         val validHrs = samples.map { it.heartRate }.filter { it > 0 }
         val avgHr = if (validHrs.isNotEmpty()) validHrs.average().toInt() else 0
@@ -222,6 +241,20 @@ object CsvExporterImporter {
 
         val avgPaceKm = if (totalDist > 0) (computedDurationSec.toDouble() / (totalDist / 1000.0)) else 0.0
         val avgPaceMile = if (totalDist > 0) (computedDurationSec.toDouble() / (totalDist / 1609.344)) else 0.0
+        val finalCadence = if (importedAvgCadence > 0.0) {
+            importedAvgCadence
+        } else if (finalSteps > 0L && computedDurationSec > 0L) {
+            finalSteps.toDouble() / (computedDurationSec.toDouble() / 60.0)
+        } else {
+            0.0
+        }
+        val finalStride = if (importedAvgStride > 0.0) {
+            importedAvgStride
+        } else if (finalSteps > 0L && totalDist > 0.0) {
+            (totalDist / finalSteps.toDouble()).coerceIn(0.2, 2.5)
+        } else {
+            0.0
+        }
 
         val sweatLoss = PostWorkoutInsightsCalculator.estimateSweatLossMl(computedDurationSec, totalCalPandolf, packWeightKg)
         val recoveryHours = PostWorkoutInsightsCalculator.estimateRecoveryTimeHours(computedDurationSec, bodyWeightKg, packWeightKg, avgHr, 30)
@@ -259,7 +292,10 @@ object CsvExporterImporter {
             estimatedVo2Max = computedVo2Max,
             terrain = terrain,
             samples = samples,
-            splits = splits
-        )
+            splits = splits,
+            totalSteps = finalSteps,
+            avgCadenceSpm = finalCadence,
+            avgStrideLengthMeters = finalStride,
+        ).normalized()
     }
 }

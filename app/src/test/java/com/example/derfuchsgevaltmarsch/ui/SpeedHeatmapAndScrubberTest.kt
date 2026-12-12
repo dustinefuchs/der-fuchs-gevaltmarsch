@@ -180,4 +180,22 @@ class SpeedHeatmapAndScrubberTest {
         assertEquals(0.0, track.gradientStops[0].progress, 1e-9)
         assertEquals(1.0, track.gradientStops[1].progress, 1e-9)
     }
+
+    @Test
+    fun continuousCadenceSeriesAnchorsLeadingWarmupAndInterpolatesGaps() {
+        val samples = listOf(
+            sample(tsMillis = 0L, speedMps = 1.3).copy(cadenceSpm = 0.0),
+            sample(tsMillis = 1000L, speedMps = 1.4).copy(cadenceSpm = 110.0),
+            sample(tsMillis = 2000L, speedMps = 1.4).copy(cadenceSpm = 0.0),
+            sample(tsMillis = 3000L, speedMps = 1.5).copy(cadenceSpm = 120.0),
+            sample(tsMillis = 4000L, speedMps = 1.5).copy(cadenceSpm = 0.0),
+        )
+        val series = buildContinuousCadenceSeries(samples)
+        assertEquals(5, series.size)
+        assertEquals(110.0, series[0], 0.01) // leading warmup anchored to first valid
+        assertEquals(110.0, series[1], 0.01)
+        assertEquals(115.0, series[2], 0.01) // mid dropout interpolated smoothly
+        assertEquals(120.0, series[3], 0.01)
+        assertEquals(120.0, series[4], 0.01) // trailing zero anchored cleanly
+    }
 }

@@ -194,7 +194,8 @@ class ProgressionSeriesBuilderTest {
         val workouts = listOf(workout(id = "only", daysAgo = 1, avgHeartRate = 148))
 
         val data = ProgressionSeriesBuilder.buildChartData(workouts, ProgressionTimeframe.WEEKLY, nowMs)
-        assertEquals(6, data.series.size)
+        // Distance, Elevation, Energy, Avg MET, Pack Load, Avg HR, and HR-gated VO2 Max
+        assertEquals(7, data.series.size)
         data.series.forEach { series ->
             assertEquals(1, series.points.size)
             assertEquals(0.5f, series.points.first().xFraction, 0.001f)
@@ -371,8 +372,61 @@ class ProgressionSeriesBuilderTest {
         val anchor1 = data.ruckAnchors[1]
         assertEquals("8.00 km", formatMatrixButtonValue(ProgressionMetricKey.DISTANCE, data, anchor1, units))
         assertEquals("No HR", formatMatrixButtonValue(ProgressionMetricKey.AVG_HR, data, anchor1, units))
+        assertEquals("No HR", formatMatrixButtonValue(ProgressionMetricKey.VO2_MAX, data, anchor1, units))
         assertEquals("82.0 kg", formatMatrixButtonValue(ProgressionMetricKey.BODY_WEIGHT, data, anchor1, units))
         assertEquals("--", formatMatrixButtonValue(ProgressionMetricKey.BODY_FAT, data, anchor1, units))
         assertEquals("--", formatMatrixButtonValue(ProgressionMetricKey.MUSCLE_MASS, data, anchor1, units))
+    }
+
+    @Test
+    fun matrix3x4_populatesStepsCadenceAndStrictlyHrGatedVo2Max() {
+        val wHr = workout(
+            id = "ruck-hr-steps",
+            daysAgo = 5,
+            distanceMeters = 6000.0,
+            elevationGainMeters = 140.0,
+            caloriesPandolf = 700.0,
+            packWeightKg = 16.0,
+            avgHeartRate = 148,
+        ).copy(
+            totalSteps = 7500L,
+            avgCadenceSpm = 118.0,
+            avgStrideLengthMeters = 0.80,
+            estimatedVo2Max = 44.5,
+        )
+        val wNoHr = workout(
+            id = "ruck-nohr-steps",
+            daysAgo = 1,
+            distanceMeters = 5000.0,
+            elevationGainMeters = 90.0,
+            caloriesPandolf = 560.0,
+            packWeightKg = 14.0,
+            avgHeartRate = 0,
+        ).copy(
+            totalSteps = 6200L,
+            avgCadenceSpm = 114.0,
+            avgStrideLengthMeters = 0.806,
+            estimatedVo2Max = 49.0, // Should STILL be strictly gated out because avgHeartRate == 0!
+        )
+
+        val data = ProgressionSeriesBuilder.buildChartData(
+            workouts = listOf(wHr, wNoHr),
+            timeframe = ProgressionTimeframe.MONTHLY,
+            nowEpochMillis = nowMs,
+        )
+
+        assertEquals(13_700L, data.totalSteps)
+        assertEquals(116.0, data.averageCadenceSpm ?: 0.0, 0.01)
+        assertTrue("HR workout must produce VO2 Max", (data.averageVo2Max ?: 0.0) in 20.0..85.0)
+        assertEquals(1, data.series.first { it.key == ProgressionMetricKey.VO2_MAX }.points.size)
+        assertEquals(2, data.series.first { it.key == ProgressionMetricKey.STEPS }.points.size)
+        assertEquals(2, data.series.first { it.key == ProgressionMetricKey.CADENCE }.points.size)
+
+        val units = UnitPreferences.Metric
+        assertEquals("13.7k", formatMatrixButtonValue(ProgressionMetricKey.STEPS, data, null, units))
+        assertEquals("116 spm", formatMatrixButtonValue(ProgressionMetricKey.CADENCE, data, null, units))
+        assertEquals("No HR", formatMatrixButtonValue(ProgressionMetricKey.VO2_MAX, data, data.ruckAnchors[1], units))
+        assertEquals("7,500", formatMatrixButtonValue(ProgressionMetricKey.STEPS, data, data.ruckAnchors[0], units))
+        assertEquals("118 spm", formatMatrixButtonValue(ProgressionMetricKey.CADENCE, data, data.ruckAnchors[0], units))
     }
 }

@@ -255,6 +255,7 @@ class MainActivity : ComponentActivity() {
                         terrain = terrain,
                         userAge = active.effectiveAgeYears(),
                         userGender = active.gender,
+                        restingHeartRate = active.restingHeartRateBpmOrNull(),
                         metCalibration = active.correctedMetCalibration(),
                         paceDriftVibrationEnabled = saved.isPaceDriftVibrationEnabled,
                         autoPauseEnabled = saved.isAutoPauseEnabled,
@@ -279,6 +280,7 @@ class MainActivity : ComponentActivity() {
     private fun requestPermissions() {
         val permissions = mutableListOf(
             Manifest.permission.BODY_SENSORS,
+            Manifest.permission.ACTIVITY_RECOGNITION,
             Manifest.permission.ACCESS_FINE_LOCATION,
             Manifest.permission.ACCESS_COARSE_LOCATION,
         )

@@ -5,18 +5,28 @@ import android.content.Intent
 import androidx.core.net.toUri
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.HealthConnectFeatures
-import androidx.health.connect.client.feature.ExperimentalFeatureAvailabilityApi
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.ActiveCaloriesBurnedRecord
 import androidx.health.connect.client.records.BodyFatRecord
 import androidx.health.connect.client.records.DistanceRecord
 import androidx.health.connect.client.records.ElevationGainedRecord
+import androidx.health.connect.client.records.ExerciseLap
+import androidx.health.connect.client.records.ExerciseRoute
+import androidx.health.connect.client.records.ExerciseSegment
 import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.HeartRateRecord
 import androidx.health.connect.client.records.HeightRecord
 import androidx.health.connect.client.records.LeanBodyMassRecord
+import androidx.health.connect.client.records.PowerRecord
 import androidx.health.connect.client.records.Record
+import androidx.health.connect.client.records.RestingHeartRateRecord
+import androidx.health.connect.client.records.SpeedRecord
+import androidx.health.connect.client.records.StepsCadenceRecord
+import androidx.health.connect.client.records.StepsRecord
+import androidx.health.connect.client.records.TotalCaloriesBurnedRecord
+import androidx.health.connect.client.records.Vo2MaxRecord
 import androidx.health.connect.client.records.WeightRecord
+import androidx.health.connect.client.records.metadata.Device
 import androidx.health.connect.client.records.metadata.Metadata
 import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
@@ -24,13 +34,25 @@ import androidx.health.connect.client.units.Energy
 import androidx.health.connect.client.units.Length
 import androidx.health.connect.client.units.Mass
 import androidx.health.connect.client.units.Percentage
+import androidx.health.connect.client.units.Power
+import androidx.health.connect.client.units.Velocity
+import com.example.derfuchsgevaltmarsch.core.calculations.CorrectedMetCalibration
+import com.example.derfuchsgevaltmarsch.core.calculations.GpsLocationFilter
+import com.example.derfuchsgevaltmarsch.core.calculations.HealthConnectOverlapResolver
+import com.example.derfuchsgevaltmarsch.core.calculations.PandolfCalculator
+import com.example.derfuchsgevaltmarsch.core.calculations.TimeIntervalMillis
+import com.example.derfuchsgevaltmarsch.core.calculations.Vo2MaxCalculator
 import com.example.derfuchsgevaltmarsch.core.models.BodyCompositionMerger
 import com.example.derfuchsgevaltmarsch.core.models.BodyCompositionSample
+import com.example.derfuchsgevaltmarsch.core.models.MetricKeys
+import com.example.derfuchsgevaltmarsch.core.models.TerrainType
 import com.example.derfuchsgevaltmarsch.core.models.TimestampedValue
 import com.example.derfuchsgevaltmarsch.core.models.Workout
 import java.time.Instant
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
+import java.util.Locale
+import kotlin.math.roundToInt
 import kotlin.reflect.KClass
 
 enum class HealthConnectAvailability {
@@ -45,13 +67,20 @@ data class HealthConnectConnectionState(
     val canWriteWorkouts: Boolean = false,
     val canReadBodyStats: Boolean = false,
     val canWriteBodyStats: Boolean = false,
+    val canReadRestingHeartRate: Boolean = false,
+    val canWriteRoutes: Boolean = false,
+    val canWriteSteps: Boolean = false,
+    val canCheckStepOverlaps: Boolean = false,
     val hasHistoryAccess: Boolean = false,
 ) {
     val isConnected: Boolean
-        get() = availability == HealthConnectAvailability.AVAILABLE && (canWriteWorkouts || canReadBodyStats)
+        get() = availability == HealthConnectAvailability.AVAILABLE &&
+            (canWriteWorkouts || canReadBodyStats || canReadRestingHeartRate)
 
     val isFullyConnected: Boolean
-        get() = availability == HealthConnectAvailability.AVAILABLE && canWriteWorkouts && canReadBodyStats
+        get() = availability == HealthConnectAvailability.AVAILABLE &&
+            canWriteWorkouts &&
+            (canReadBodyStats || canReadRestingHeartRate)
 }
 
 data class HealthConnectBodySyncResult(
@@ -60,6 +89,8 @@ data class HealthConnectBodySyncResult(
     val latestWeightKg: Double? = null,
     val latestBodyFatPercent: Double? = null,
     val latestMuscleMassPercent: Double? = null,
+    val latestRestingHeartRateBpm: Int? = null,
+    val latestRestingHeartRateTimestampMillis: Long? = null,
     val importedRecordCount: Int = 0,
     val used30DayFallback: Boolean = false,
     val errorMessage: String? = null,
@@ -78,10 +109,19 @@ object HealthConnectManager {
 
     val WORKOUT_WRITE_PERMISSIONS: Set<String> = setOf(
         HealthPermission.getWritePermission(ExerciseSessionRecord::class),
+        HealthPermission.PERMISSION_WRITE_EXERCISE_ROUTE,
         HealthPermission.getWritePermission(DistanceRecord::class),
         HealthPermission.getWritePermission(ElevationGainedRecord::class),
         HealthPermission.getWritePermission(ActiveCaloriesBurnedRecord::class),
+        HealthPermission.getWritePermission(TotalCaloriesBurnedRecord::class),
+        HealthPermission.getWritePermission(SpeedRecord::class),
+        HealthPermission.getWritePermission(PowerRecord::class),
+        // READ_STEPS is requested alongside WRITE_STEPS so we can check existing Health Connect
+        // step/cadence intervals before writing and guarantee zero overlapping step data.
+        HealthPermission.getReadPermission(StepsRecord::class),
+        HealthPermission.getWritePermission(StepsRecord::class),
         HealthPermission.getWritePermission(HeartRateRecord::class),
+        HealthPermission.getWritePermission(Vo2MaxRecord::class),
     )
 
     val BODY_READ_PERMISSIONS: Set<String> = setOf(
@@ -89,6 +129,7 @@ object HealthConnectManager {
         HealthPermission.getReadPermission(WeightRecord::class),
         HealthPermission.getReadPermission(BodyFatRecord::class),
         HealthPermission.getReadPermission(LeanBodyMassRecord::class),
+        HealthPermission.getReadPermission(RestingHeartRateRecord::class),
     )
 
     val BODY_WRITE_PERMISSIONS: Set<String> = setOf(
@@ -117,7 +158,6 @@ object HealthConnectManager {
      * Returns the full set of Health Connect permissions to request, adding historical read
      * permission (>30 days) whenever the device's Health Connect provider supports it.
      */
-    @OptIn(ExperimentalFeatureAvailabilityApi::class)
     fun getPermissionsToRequest(context: Context): Set<String> {
         if (!isAvailable(context)) return CORE_PERMISSIONS
         return try {
@@ -145,9 +185,16 @@ object HealthConnectManager {
             val granted = client.permissionController.getGrantedPermissions()
             val canWriteWorkouts = granted.contains(HealthPermission.getWritePermission(ExerciseSessionRecord::class)) &&
                 granted.contains(HealthPermission.getWritePermission(DistanceRecord::class)) &&
-                granted.contains(HealthPermission.getWritePermission(ActiveCaloriesBurnedRecord::class))
+                (
+                    granted.contains(HealthPermission.getWritePermission(ActiveCaloriesBurnedRecord::class)) ||
+                        granted.contains(HealthPermission.getWritePermission(TotalCaloriesBurnedRecord::class))
+                    )
             val canReadBodyStats = BODY_READ_PERMISSIONS.any { it in granted }
             val canWriteBodyStats = BODY_WRITE_PERMISSIONS.any { it in granted }
+            val canReadRhr = HealthPermission.getReadPermission(RestingHeartRateRecord::class) in granted
+            val canWriteRoutes = HealthPermission.PERMISSION_WRITE_EXERCISE_ROUTE in granted
+            val canWriteSteps = HealthPermission.getWritePermission(StepsRecord::class) in granted
+            val canCheckStepOverlaps = HealthPermission.getReadPermission(StepsRecord::class) in granted
             val hasHistory = HealthPermission.PERMISSION_READ_HEALTH_DATA_HISTORY in granted
             HealthConnectConnectionState(
                 availability = availability,
@@ -155,6 +202,10 @@ object HealthConnectManager {
                 canWriteWorkouts = canWriteWorkouts,
                 canReadBodyStats = canReadBodyStats,
                 canWriteBodyStats = canWriteBodyStats,
+                canReadRestingHeartRate = canReadRhr,
+                canWriteRoutes = canWriteRoutes,
+                canWriteSteps = canWriteSteps,
+                canCheckStepOverlaps = canCheckStepOverlaps,
                 hasHistoryAccess = hasHistory,
             )
         } catch (_: Exception) {
@@ -178,42 +229,82 @@ object HealthConnectManager {
 
     /**
      * Writes a single ruck workout to Health Connect using deterministic `clientRecordId`s
-     * so re-sending updates rather than duplicates records. Respects strict HR gating:
-     * only writes [HeartRateRecord] if positive HR samples exist AND HR write permission is granted.
+     * so re-sending updates rather than duplicates records:
+     *
+     * - [ExerciseSessionRecord] with [ExerciseRoute] (GPS track), [ExerciseLap] (splits), and
+     *   [ExerciseSegment] (active vs pause intervals)
+     * - [DistanceRecord], [ElevationGainedRecord]
+     * - [TotalCaloriesBurnedRecord] + [ActiveCaloriesBurnedRecord] (cleanly split via resting RMR)
+     * - [SpeedRecord] & [PowerRecord] (Pandolf metabolic Watts)
+     * - Overlap-free [StepsRecord] & [StepsCadenceRecord] (checks existing Health Connect records
+     *   first and subtracts occupied intervals so we never double-count steps/cadence)
+     * - Strictly HR-gated [HeartRateRecord] & [Vo2MaxRecord] (only written when real HR exists)
      */
-    suspend fun writeWorkoutToHealthConnect(context: Context, workout: Workout): Boolean {
+    suspend fun writeWorkoutToHealthConnect(
+        context: Context,
+        workout: Workout,
+        occupiedStepIntervalsExtra: MutableList<TimeIntervalMillis>? = null,
+        occupiedCadenceIntervalsExtra: MutableList<TimeIntervalMillis>? = null,
+        metCalibration: CorrectedMetCalibration = CorrectedMetCalibration.STANDARD,
+        restingHeartRateBpm: Int? = null,
+    ): Boolean {
         if (!isAvailable(context)) return false
-        if (workout.endTimeEpochMillis <= workout.startTimeEpochMillis) return false
+        val normalized = workout.normalized()
+        if (normalized.endTimeEpochMillis <= normalized.startTimeEpochMillis) return false
 
         return try {
             val client = HealthConnectClient.getOrCreate(context)
             val granted = client.permissionController.getGrantedPermissions()
-            val startTime = Instant.ofEpochMilli(workout.startTimeEpochMillis)
-            val endTime = Instant.ofEpochMilli(workout.endTimeEpochMillis)
-            val startZoneOffset = ZoneId.systemDefault().rules.getOffset(startTime)
-            val endZoneOffset = ZoneId.systemDefault().rules.getOffset(endTime)
+            val startMs = normalized.startTimeEpochMillis
+            val endMs = normalized.endTimeEpochMillis
+            val startTime = Instant.ofEpochMilli(startMs)
+            val endTime = Instant.ofEpochMilli(endMs)
+            val zoneRules = ZoneId.systemDefault().rules
+            val startZoneOffset = zoneRules.getOffset(startTime)
+            val endZoneOffset = zoneRules.getOffset(endTime)
+            val sortedSamples = normalized.samples
+                .filter { it.timestampEpochMillis in startMs..endMs }
+                .sortedBy { it.timestampEpochMillis }
 
             val recordsToWrite = mutableListOf<Record>()
 
+            // 1. ExerciseSessionRecord (with GPS route, laps, and active/pause segments)
             if (HealthPermission.getWritePermission(ExerciseSessionRecord::class) in granted) {
+                val exerciseType = if (normalized.terrain == TerrainType.PAVED_ROAD) {
+                    ExerciseSessionRecord.EXERCISE_TYPE_WALKING
+                } else {
+                    ExerciseSessionRecord.EXERCISE_TYPE_HIKING
+                }
+
+                val exerciseRoute = if (HealthPermission.PERMISSION_WRITE_EXERCISE_ROUTE in granted) {
+                    buildExerciseRoute(sortedSamples, startMs, endMs)
+                } else {
+                    null
+                }
+
+                val laps = buildExerciseLaps(normalized, startMs, endMs)
+                val segments = buildExerciseSegments(startMs, endMs, sortedSamples)
+                val notes = buildWorkoutNotes(normalized)
+
                 recordsToWrite.add(
                     ExerciseSessionRecord(
                         startTime = startTime,
                         startZoneOffset = startZoneOffset,
                         endTime = endTime,
                         endZoneOffset = endZoneOffset,
-                        exerciseType = ExerciseSessionRecord.EXERCISE_TYPE_WALKING,
-                        title = "Ruck (${workout.packWeightKg.toInt()} kg • ${workout.terrain.displayName})",
-                        notes = "Recorded with Der Fuchs Gevaltmarsch",
-                        metadata = Metadata(
-                            clientRecordId = "dfg_session_${workout.id}",
-                            recordingMethod = Metadata.RECORDING_METHOD_ACTIVELY_RECORDED,
-                        ),
+                        exerciseType = exerciseType,
+                        title = "Ruck (${normalized.packWeightKg.roundToInt()} kg • ${normalized.terrain.displayName})",
+                        notes = notes,
+                        segments = segments,
+                        laps = laps,
+                        exerciseRoute = exerciseRoute,
+                        metadata = activeMetadata("dfg_session_${normalized.id}"),
                     ),
                 )
             }
 
-            if (workout.distanceMeters > 0.0 &&
+            // 2. Distance & Elevation
+            if (normalized.distanceMeters > 0.0 &&
                 HealthPermission.getWritePermission(DistanceRecord::class) in granted
             ) {
                 recordsToWrite.add(
@@ -222,16 +313,13 @@ object HealthConnectManager {
                         startZoneOffset = startZoneOffset,
                         endTime = endTime,
                         endZoneOffset = endZoneOffset,
-                        distance = Length.meters(workout.distanceMeters),
-                        metadata = Metadata(
-                            clientRecordId = "dfg_dist_${workout.id}",
-                            recordingMethod = Metadata.RECORDING_METHOD_ACTIVELY_RECORDED,
-                        ),
+                        distance = Length.meters(normalized.distanceMeters),
+                        metadata = activeMetadata("dfg_dist_${normalized.id}"),
                     ),
                 )
             }
 
-            if (workout.totalElevationGainMeters > 0.0 &&
+            if (normalized.totalElevationGainMeters > 0.0 &&
                 HealthPermission.getWritePermission(ElevationGainedRecord::class) in granted
             ) {
                 recordsToWrite.add(
@@ -240,60 +328,171 @@ object HealthConnectManager {
                         startZoneOffset = startZoneOffset,
                         endTime = endTime,
                         endZoneOffset = endZoneOffset,
-                        elevation = Length.meters(workout.totalElevationGainMeters),
-                        metadata = Metadata(
-                            clientRecordId = "dfg_elev_${workout.id}",
-                            recordingMethod = Metadata.RECORDING_METHOD_ACTIVELY_RECORDED,
-                        ),
+                        elevation = Length.meters(normalized.totalElevationGainMeters),
+                        metadata = activeMetadata("dfg_elev_${normalized.id}"),
                     ),
                 )
             }
 
-            if (workout.caloriesPandolf > 0.0 &&
-                HealthPermission.getWritePermission(ActiveCaloriesBurnedRecord::class) in granted
-            ) {
-                recordsToWrite.add(
-                    ActiveCaloriesBurnedRecord(
-                        startTime = startTime,
-                        startZoneOffset = startZoneOffset,
-                        endTime = endTime,
-                        endZoneOffset = endZoneOffset,
-                        energy = Energy.kilocalories(workout.caloriesPandolf),
-                        metadata = Metadata(
-                            clientRecordId = "dfg_kcal_${workout.id}",
-                            recordingMethod = Metadata.RECORDING_METHOD_ACTIVELY_RECORDED,
-                        ),
-                    ),
+            // 3. Total & Active Calories (cleanly separated via resting RMR so BMR isn't double-counted)
+            if (normalized.caloriesPandolf > 0.0) {
+                val breakdown = PandolfCalculator.splitActiveAndTotalCalories(
+                    totalCaloriesKcal = normalized.caloriesPandolf,
+                    bodyWeightKg = normalized.bodyWeightKg,
+                    durationSeconds = normalized.durationSeconds,
+                    metCalibration = metCalibration,
                 )
-            }
+                val totalKcal = normalized.extraMetric(MetricKeys.TOTAL_CALORIES_KCAL)
+                    ?.takeIf { it > 0.0 }
+                    ?: breakdown.totalKcal
+                val activeKcal = normalized.extraMetric(MetricKeys.ACTIVE_CALORIES_KCAL)
+                    ?.takeIf { it > 0.0 }
+                    ?: breakdown.activeKcal.takeIf { it > 0.0 }
+                    ?: totalKcal
 
-            val hrSamples = workout.samples.filter { it.heartRate > 0 }
-            if (hrSamples.isNotEmpty() &&
-                HealthPermission.getWritePermission(HeartRateRecord::class) in granted
-            ) {
-                val samplesList = hrSamples.map { sample ->
-                    HeartRateRecord.Sample(
-                        time = Instant.ofEpochMilli(sample.timestampEpochMillis),
-                        beatsPerMinute = sample.heartRate.toLong().coerceIn(1L, 300L),
+                if (totalKcal > 0.0 &&
+                    HealthPermission.getWritePermission(TotalCaloriesBurnedRecord::class) in granted
+                ) {
+                    recordsToWrite.add(
+                        TotalCaloriesBurnedRecord(
+                            startTime = startTime,
+                            startZoneOffset = startZoneOffset,
+                            endTime = endTime,
+                            endZoneOffset = endZoneOffset,
+                            energy = Energy.kilocalories(totalKcal),
+                            metadata = activeMetadata("dfg_totkcal_${normalized.id}"),
+                        ),
                     )
                 }
-                val hrStart = Instant.ofEpochMilli(hrSamples.first().timestampEpochMillis)
-                val hrEnd = Instant.ofEpochMilli(hrSamples.last().timestampEpochMillis).let {
-                    if (it.isAfter(hrStart)) it else hrStart.plusMillis(1000L)
-                }
-                recordsToWrite.add(
-                    HeartRateRecord(
-                        startTime = hrStart,
-                        startZoneOffset = ZoneId.systemDefault().rules.getOffset(hrStart),
-                        endTime = hrEnd,
-                        endZoneOffset = ZoneId.systemDefault().rules.getOffset(hrEnd),
-                        samples = samplesList,
-                        metadata = Metadata(
-                            clientRecordId = "dfg_hr_${workout.id}",
-                            recordingMethod = Metadata.RECORDING_METHOD_ACTIVELY_RECORDED,
+
+                if (activeKcal > 0.0 &&
+                    HealthPermission.getWritePermission(ActiveCaloriesBurnedRecord::class) in granted
+                ) {
+                    recordsToWrite.add(
+                        ActiveCaloriesBurnedRecord(
+                            startTime = startTime,
+                            startZoneOffset = startZoneOffset,
+                            endTime = endTime,
+                            endZoneOffset = endZoneOffset,
+                            energy = Energy.kilocalories(activeKcal),
+                            metadata = activeMetadata("dfg_kcal_${normalized.id}"),
                         ),
-                    ),
+                    )
+                }
+            }
+
+            // 4. Speed series
+            if (HealthPermission.getWritePermission(SpeedRecord::class) in granted) {
+                val speedSamples = buildSpeedSamples(sortedSamples)
+                if (speedSamples.isNotEmpty()) {
+                    val recStart = speedSamples.first().time
+                    val recEnd = speedSamples.last().time.let {
+                        if (it.isAfter(recStart)) it else recStart.plusMillis(1000L)
+                    }
+                    recordsToWrite.add(
+                        SpeedRecord(
+                            startTime = recStart,
+                            startZoneOffset = zoneRules.getOffset(recStart),
+                            endTime = recEnd,
+                            endZoneOffset = zoneRules.getOffset(recEnd),
+                            samples = speedSamples,
+                            metadata = activeMetadata("dfg_speed_${normalized.id}"),
+                        ),
+                    )
+                }
+            }
+
+            // 5. Power series (Pandolf metabolic Watts)
+            if (HealthPermission.getWritePermission(PowerRecord::class) in granted) {
+                val powerSamples = buildPowerSamples(normalized, sortedSamples, metCalibration)
+                if (powerSamples.isNotEmpty()) {
+                    val recStart = powerSamples.first().time
+                    val recEnd = powerSamples.last().time.let {
+                        if (it.isAfter(recStart)) it else recStart.plusMillis(1000L)
+                    }
+                    recordsToWrite.add(
+                        PowerRecord(
+                            startTime = recStart,
+                            startZoneOffset = zoneRules.getOffset(recStart),
+                            endTime = recEnd,
+                            endZoneOffset = zoneRules.getOffset(recEnd),
+                            samples = powerSamples,
+                            metadata = activeMetadata("dfg_power_${normalized.id}"),
+                        ),
+                    )
+                }
+            }
+
+            // 6. Overlap-free Steps & StepsCadence records
+            // Requires BOTH WRITE_STEPS and READ_STEPS so we always verify existing Health Connect
+            // windows before writing and never create overlapping step or cadence data.
+            val canWriteStepsSafely =
+                HealthPermission.getWritePermission(StepsRecord::class) in granted &&
+                    HealthPermission.getReadPermission(StepsRecord::class) in granted
+            if (canWriteStepsSafely) {
+                appendNonOverlappingStepAndCadenceRecords(
+                    context = context,
+                    client = client,
+                    workout = normalized,
+                    sortedSamples = sortedSamples,
+                    startTime = startTime,
+                    endTime = endTime,
+                    zoneRules = zoneRules,
+                    occupiedStepIntervalsExtra = occupiedStepIntervalsExtra,
+                    occupiedCadenceIntervalsExtra = occupiedCadenceIntervalsExtra,
+                    recordsOut = recordsToWrite,
                 )
+            }
+
+            // 7. Strictly HR-gated HeartRateRecord & Vo2MaxRecord
+            val hrSamples = sortedSamples.filter { it.heartRate > 0 }
+            if (hrSamples.isNotEmpty()) {
+                if (HealthPermission.getWritePermission(HeartRateRecord::class) in granted) {
+                    val monotonicHr = deduplicateMonotonic(hrSamples) { it.timestampEpochMillis }.map { sample ->
+                        HeartRateRecord.Sample(
+                            time = Instant.ofEpochMilli(sample.timestampEpochMillis),
+                            beatsPerMinute = sample.heartRate.toLong().coerceIn(1L, 300L),
+                        )
+                    }
+                    if (monotonicHr.isNotEmpty()) {
+                        val hrStart = monotonicHr.first().time
+                        val hrEnd = monotonicHr.last().time.let {
+                            if (it.isAfter(hrStart)) it else hrStart.plusMillis(1000L)
+                        }
+                        recordsToWrite.add(
+                            HeartRateRecord(
+                                startTime = hrStart,
+                                startZoneOffset = zoneRules.getOffset(hrStart),
+                                endTime = hrEnd,
+                                endZoneOffset = zoneRules.getOffset(hrEnd),
+                                samples = monotonicHr,
+                                metadata = activeMetadata("dfg_hr_${normalized.id}"),
+                            ),
+                        )
+                    }
+                }
+
+                if (HealthPermission.getWritePermission(Vo2MaxRecord::class) in granted) {
+                    val workoutRhr = normalized.extraMetric(MetricKeys.RESTING_HR_BPM)?.roundToInt()
+                        ?: restingHeartRateBpm
+                        ?: Vo2MaxCalculator.DEFAULT_RESTING_HR
+                    val vo2 = normalized.estimatedVo2Max.takeIf { it in 20.0..85.0 }
+                        ?: Vo2MaxCalculator.estimateFromWorkout(
+                            workout = normalized,
+                            restingHeartRate = workoutRhr,
+                        ).takeIf { it in 20.0..85.0 }
+                    if (vo2 != null) {
+                        recordsToWrite.add(
+                            Vo2MaxRecord(
+                                time = endTime,
+                                zoneOffset = endZoneOffset,
+                                vo2MillilitersPerMinuteKilogram = vo2,
+                                measurementMethod = Vo2MaxRecord.MEASUREMENT_METHOD_HEART_RATE_RATIO,
+                                metadata = activeMetadata("dfg_vo2_${normalized.id}"),
+                            ),
+                        )
+                    }
+                }
             }
 
             if (recordsToWrite.isEmpty()) return false
@@ -305,11 +504,14 @@ object HealthConnectManager {
     }
 
     /**
-     * Batch-exports workouts to Health Connect.
+     * Batch-exports workouts to Health Connect in chronological order while tracking written
+     * step/cadence intervals across the batch so even overlapping local workouts never double-write.
      */
     suspend fun syncWorkoutsToHealthConnect(
         context: Context,
         workouts: List<Workout>,
+        metCalibration: CorrectedMetCalibration = CorrectedMetCalibration.STANDARD,
+        restingHeartRateBpm: Int? = null,
     ): HealthConnectWorkoutSyncResult {
         if (!isAvailable(context)) {
             return HealthConnectWorkoutSyncResult(errorMessage = "Health Connect is not available on this device.")
@@ -322,11 +524,21 @@ object HealthConnectManager {
         var synced = 0
         var skipped = 0
         var failed = 0
-        workouts.forEach { workout ->
+        val batchStepIntervals = mutableListOf<TimeIntervalMillis>()
+        val batchCadenceIntervals = mutableListOf<TimeIntervalMillis>()
+
+        workouts.sortedBy { it.startTimeEpochMillis }.forEach { workout ->
             if (workout.endTimeEpochMillis <= workout.startTimeEpochMillis) {
                 skipped++
             } else {
-                val ok = writeWorkoutToHealthConnect(context, workout)
+                val ok = writeWorkoutToHealthConnect(
+                    context = context,
+                    workout = workout,
+                    occupiedStepIntervalsExtra = batchStepIntervals,
+                    occupiedCadenceIntervalsExtra = batchCadenceIntervals,
+                    metCalibration = metCalibration,
+                    restingHeartRateBpm = restingHeartRateBpm,
+                )
                 if (ok) synced++ else failed++
             }
         }
@@ -360,10 +572,7 @@ object HealthConnectManager {
                         time = time,
                         zoneOffset = zoneOffset,
                         height = Length.meters(heightCm / 100.0),
-                        metadata = Metadata(
-                            clientRecordId = "dfg_height_${sample.id}",
-                            recordingMethod = Metadata.RECORDING_METHOD_MANUAL_ENTRY,
-                        ),
+                        metadata = manualMetadata("dfg_height_${sample.id}"),
                     ),
                 )
             }
@@ -375,10 +584,7 @@ object HealthConnectManager {
                         time = time,
                         zoneOffset = zoneOffset,
                         weight = Mass.kilograms(weightKg),
-                        metadata = Metadata(
-                            clientRecordId = "dfg_weight_${sample.id}",
-                            recordingMethod = Metadata.RECORDING_METHOD_MANUAL_ENTRY,
-                        ),
+                        metadata = manualMetadata("dfg_weight_${sample.id}"),
                     ),
                 )
             }
@@ -390,10 +596,7 @@ object HealthConnectManager {
                         time = time,
                         zoneOffset = zoneOffset,
                         percentage = Percentage(bodyFatPct),
-                        metadata = Metadata(
-                            clientRecordId = "dfg_bf_${sample.id}",
-                            recordingMethod = Metadata.RECORDING_METHOD_MANUAL_ENTRY,
-                        ),
+                        metadata = manualMetadata("dfg_bf_${sample.id}"),
                     ),
                 )
             }
@@ -409,10 +612,7 @@ object HealthConnectManager {
                         time = time,
                         zoneOffset = zoneOffset,
                         mass = Mass.kilograms(leanKg),
-                        metadata = Metadata(
-                            clientRecordId = "dfg_lean_${sample.id}",
-                            recordingMethod = Metadata.RECORDING_METHOD_MANUAL_ENTRY,
-                        ),
+                        metadata = manualMetadata("dfg_lean_${sample.id}"),
                     ),
                 )
             }
@@ -426,8 +626,9 @@ object HealthConnectManager {
     }
 
     /**
-     * Reads Height, Weight, Body Fat %, and Lean Body Mass records from Health Connect and
-     * merges them into unified [BodyCompositionSample] snapshots (including derived muscle mass %).
+     * Reads Height, Weight, Body Fat %, Lean Body Mass, and Resting Heart Rate records from Health
+     * Connect, merging body composition into unified [BodyCompositionSample] snapshots and returning
+     * the latest Resting Heart Rate (bpm) for VO2 Max / Karvonen HR zone / recovery calibration.
      */
     suspend fun readBodyCompositionFromHealthConnect(
         context: Context,
@@ -443,7 +644,7 @@ object HealthConnectManager {
             val granted = client.permissionController.getGrantedPermissions()
             if (BODY_READ_PERMISSIONS.none { it in granted }) {
                 return HealthConnectBodySyncResult(
-                    errorMessage = "Grant Health Connect Height, Weight, Body Fat, or Lean Body Mass read permissions first.",
+                    errorMessage = "Grant Health Connect Height, Weight, Body Fat, Lean Body Mass, or Resting HR read permissions first.",
                 )
             }
 
@@ -485,6 +686,13 @@ object HealthConnectManager {
                 emptyList()
             }
 
+            val restingHeartRates = if (HealthPermission.getReadPermission(RestingHeartRateRecord::class) in granted) {
+                readAllPages(client, RestingHeartRateRecord::class, timeRange)
+                    .filter { it.beatsPerMinute in 35L..110L }
+            } else {
+                emptyList()
+            }
+
             val mergedSamples = BodyCompositionMerger.mergeMeasurements(
                 heightsCm = heights,
                 weightsKg = weights,
@@ -501,6 +709,7 @@ object HealthConnectManager {
                 .filter { it.effectiveMuscleMassPercent() != null }
                 .maxByOrNull { it.timestampEpochMillis }
                 ?.effectiveMuscleMassPercent()
+            val latestRhrRecord = restingHeartRates.maxByOrNull { it.time.toEpochMilli() }
 
             HealthConnectBodySyncResult(
                 samples = mergedSamples,
@@ -508,7 +717,9 @@ object HealthConnectManager {
                 latestWeightKg = latestWeight,
                 latestBodyFatPercent = latestBodyFat,
                 latestMuscleMassPercent = latestMusclePct,
-                importedRecordCount = heights.size + weights.size + bodyFats.size + leanMasses.size,
+                latestRestingHeartRateBpm = latestRhrRecord?.beatsPerMinute?.toInt(),
+                latestRestingHeartRateTimestampMillis = latestRhrRecord?.time?.toEpochMilli(),
+                importedRecordCount = heights.size + weights.size + bodyFats.size + leanMasses.size + restingHeartRates.size,
                 used30DayFallback = !hasHistoryPermission && lookbackDays > 30L,
             )
         } catch (e: Exception) {
@@ -517,6 +728,348 @@ object HealthConnectManager {
             )
         }
     }
+
+    private suspend fun appendNonOverlappingStepAndCadenceRecords(
+        context: Context,
+        client: HealthConnectClient,
+        workout: Workout,
+        sortedSamples: List<com.example.derfuchsgevaltmarsch.core.models.RuckSample>,
+        startTime: Instant,
+        endTime: Instant,
+        zoneRules: java.time.zone.ZoneRules,
+        occupiedStepIntervalsExtra: MutableList<TimeIntervalMillis>?,
+        occupiedCadenceIntervalsExtra: MutableList<TimeIntervalMillis>?,
+        recordsOut: MutableList<Record>,
+    ) {
+        val ownPackage = context.packageName
+        val timeRange = TimeRangeFilter.between(startTime, endTime)
+        val ownStepPrefix = "dfg_steps_${workout.id}_"
+        val ownCadencePrefix = "dfg_cadence_${workout.id}_"
+
+        // --- StepsRecord ---
+        val totalSteps = workout.effectiveTotalSteps()
+        if (totalSteps > 0L) {
+            val existingSteps = runCatching {
+                readAllPages(client, StepsRecord::class, timeRange)
+            }.getOrNull()
+
+            // Only write if overlap verification succeeded so we never blindly duplicate steps.
+            if (existingSteps != null) {
+                val ownOldStepRecordIds = mutableListOf<String>()
+                val occupiedStepWindows = mutableListOf<TimeIntervalMillis>()
+                occupiedStepIntervalsExtra?.let { occupiedStepWindows.addAll(it) }
+
+                for (existing in existingSteps) {
+                    val isSameWorkout = existing.metadata.dataOrigin.packageName == ownPackage &&
+                        existing.metadata.clientRecordId?.startsWith(ownStepPrefix) == true
+                    if (isSameWorkout) {
+                        ownOldStepRecordIds.add(existing.metadata.id)
+                    } else {
+                        occupiedStepWindows.add(
+                            TimeIntervalMillis(
+                                startEpochMillis = existing.startTime.toEpochMilli(),
+                                endEpochMillis = existing.endTime.toEpochMilli(),
+                            ),
+                        )
+                    }
+                }
+
+                if (ownOldStepRecordIds.isNotEmpty()) {
+                    runCatching {
+                        client.deleteRecords(
+                            recordType = StepsRecord::class,
+                            recordIdsList = ownOldStepRecordIds,
+                            clientRecordIdsList = emptyList(),
+                        )
+                    }
+                }
+
+                val buckets = HealthConnectOverlapResolver.buildNonOverlappingStepBuckets(
+                    workoutStartMs = workout.startTimeEpochMillis,
+                    workoutEndMs = workout.endTimeEpochMillis,
+                    totalSteps = totalSteps,
+                    samples = sortedSamples,
+                    occupiedIntervals = occupiedStepWindows,
+                )
+
+                buckets.forEachIndexed { index, bucket ->
+                    val bStart = Instant.ofEpochMilli(bucket.startEpochMillis)
+                    val bEnd = Instant.ofEpochMilli(bucket.endEpochMillis)
+                    if (bEnd.isAfter(bStart) && bucket.stepCount > 0L) {
+                        recordsOut.add(
+                            StepsRecord(
+                                startTime = bStart,
+                                startZoneOffset = zoneRules.getOffset(bStart),
+                                endTime = bEnd,
+                                endZoneOffset = zoneRules.getOffset(bEnd),
+                                count = bucket.stepCount,
+                                metadata = activeMetadata("$ownStepPrefix$index"),
+                            ),
+                        )
+                        occupiedStepIntervalsExtra?.add(
+                            TimeIntervalMillis(bucket.startEpochMillis, bucket.endEpochMillis),
+                        )
+                    }
+                }
+            }
+        }
+
+        // --- StepsCadenceRecord ---
+        if (sortedSamples.any { it.cadenceSpm > 0.0 }) {
+            val existingCadence = runCatching {
+                readAllPages(client, StepsCadenceRecord::class, timeRange)
+            }.getOrNull()
+
+            if (existingCadence != null) {
+                val ownOldCadenceRecordIds = mutableListOf<String>()
+                val occupiedCadenceWindows = mutableListOf<TimeIntervalMillis>()
+                occupiedCadenceIntervalsExtra?.let { occupiedCadenceWindows.addAll(it) }
+
+                for (existing in existingCadence) {
+                    val isSameWorkout = existing.metadata.dataOrigin.packageName == ownPackage &&
+                        existing.metadata.clientRecordId?.startsWith(ownCadencePrefix) == true
+                    if (isSameWorkout) {
+                        ownOldCadenceRecordIds.add(existing.metadata.id)
+                    } else {
+                        occupiedCadenceWindows.add(
+                            TimeIntervalMillis(
+                                startEpochMillis = existing.startTime.toEpochMilli(),
+                                endEpochMillis = existing.endTime.toEpochMilli(),
+                            ),
+                        )
+                    }
+                }
+
+                if (ownOldCadenceRecordIds.isNotEmpty()) {
+                    runCatching {
+                        client.deleteRecords(
+                            recordType = StepsCadenceRecord::class,
+                            recordIdsList = ownOldCadenceRecordIds,
+                            clientRecordIdsList = emptyList(),
+                        )
+                    }
+                }
+
+                val filteredPoints = HealthConnectOverlapResolver.buildNonOverlappingCadencePoints(
+                    workoutStartMs = workout.startTimeEpochMillis,
+                    workoutEndMs = workout.endTimeEpochMillis,
+                    samples = sortedSamples,
+                    occupiedIntervals = occupiedCadenceWindows,
+                )
+
+                // Split cadence points into disjoint slices along active non-overlapping windows
+                // so the StepsCadenceRecord [startTime, endTime] envelope never crosses an occupied gap.
+                val activeSegments = HealthConnectOverlapResolver.buildActiveSegments(
+                    workoutStartMs = workout.startTimeEpochMillis,
+                    workoutEndMs = workout.endTimeEpochMillis,
+                    sortedSamples = sortedSamples,
+                )
+                val uncoveredSlices = activeSegments.flatMap { seg ->
+                    HealthConnectOverlapResolver.subtractIntervals(
+                        candidate = seg,
+                        occupied = occupiedCadenceWindows,
+                        minSliceMillis = 1_000L,
+                    )
+                }
+
+                var sliceIndex = 0
+                for (slice in uncoveredSlices) {
+                    val slicePoints = filteredPoints.filter {
+                        it.timestampEpochMillis in slice.startEpochMillis..slice.endEpochMillis
+                    }
+                    if (slicePoints.isEmpty()) continue
+                    val hcSamples = slicePoints.map { pt ->
+                        StepsCadenceRecord.Sample(
+                            time = Instant.ofEpochMilli(pt.timestampEpochMillis),
+                            rate = pt.rateSpm,
+                        )
+                    }
+                    val recStart = hcSamples.first().time
+                    val recEnd = hcSamples.last().time.let {
+                        val candidateEnd = if (it.isAfter(recStart)) it else recStart.plusMillis(1000L)
+                        val maxEnd = Instant.ofEpochMilli(slice.endEpochMillis)
+                        if (candidateEnd.isAfter(maxEnd) && maxEnd.isAfter(recStart)) maxEnd else candidateEnd
+                    }
+                    if (recEnd.isAfter(recStart)) {
+                        recordsOut.add(
+                            StepsCadenceRecord(
+                                startTime = recStart,
+                                startZoneOffset = zoneRules.getOffset(recStart),
+                                endTime = recEnd,
+                                endZoneOffset = zoneRules.getOffset(recEnd),
+                                samples = hcSamples,
+                                metadata = activeMetadata("$ownCadencePrefix$sliceIndex"),
+                            ),
+                        )
+                        occupiedCadenceIntervalsExtra?.add(
+                            TimeIntervalMillis(recStart.toEpochMilli(), recEnd.toEpochMilli()),
+                        )
+                        sliceIndex++
+                    }
+                }
+            }
+        }
+    }
+
+    private fun buildExerciseRoute(
+        sortedSamples: List<com.example.derfuchsgevaltmarsch.core.models.RuckSample>,
+        startMs: Long,
+        endMs: Long,
+    ): ExerciseRoute? {
+        val validGps = deduplicateMonotonic(
+            GpsLocationFilter.filterValidSamples(sortedSamples)
+                .filter { it.timestampEpochMillis in startMs..endMs },
+        ) { it.timestampEpochMillis }
+
+        if (validGps.isEmpty()) return null
+        val locations = validGps.map { sample ->
+            ExerciseRoute.Location(
+                time = Instant.ofEpochMilli(sample.timestampEpochMillis),
+                latitude = sample.latitude,
+                longitude = sample.longitude,
+                altitude = sample.elevationMeters.takeIf { it.isFinite() && it != 0.0 }?.let { Length.meters(it) },
+            )
+        }
+        return ExerciseRoute(route = locations)
+    }
+
+    private fun buildExerciseLaps(
+        workout: Workout,
+        startMs: Long,
+        endMs: Long,
+    ): List<ExerciseLap> {
+        if (workout.splits.isEmpty()) return emptyList()
+        val laps = mutableListOf<ExerciseLap>()
+        var cursorMs = startMs
+        for (split in workout.splits.sortedBy { it.index }) {
+            val durMs = (split.durationSeconds * 1000L).coerceAtLeast(1000L)
+            val lapEndMs = (cursorMs + durMs).coerceAtMost(endMs)
+            if (lapEndMs > cursorMs) {
+                laps.add(
+                    ExerciseLap(
+                        startTime = Instant.ofEpochMilli(cursorMs),
+                        endTime = Instant.ofEpochMilli(lapEndMs),
+                        length = split.distanceMeters.takeIf { it > 0.0 }?.let { Length.meters(it) },
+                    ),
+                )
+                cursorMs = lapEndMs
+            }
+            if (cursorMs >= endMs) break
+        }
+        return laps
+    }
+
+    private fun buildExerciseSegments(
+        startMs: Long,
+        endMs: Long,
+        sortedSamples: List<com.example.derfuchsgevaltmarsch.core.models.RuckSample>,
+    ): List<ExerciseSegment> {
+        val activeSlices = HealthConnectOverlapResolver.buildActiveSegments(startMs, endMs, sortedSamples)
+        if (activeSlices.isEmpty()) return emptyList()
+
+        val segments = mutableListOf<ExerciseSegment>()
+        var prevEndMs: Long? = null
+        for (slice in activeSlices) {
+            if (prevEndMs != null && slice.startEpochMillis > prevEndMs) {
+                segments.add(
+                    ExerciseSegment(
+                        startTime = Instant.ofEpochMilli(prevEndMs),
+                        endTime = Instant.ofEpochMilli(slice.startEpochMillis),
+                        segmentType = ExerciseSegment.EXERCISE_SEGMENT_TYPE_PAUSE,
+                    ),
+                )
+            }
+            if (slice.endEpochMillis > slice.startEpochMillis) {
+                segments.add(
+                    ExerciseSegment(
+                        startTime = Instant.ofEpochMilli(slice.startEpochMillis),
+                        endTime = Instant.ofEpochMilli(slice.endEpochMillis),
+                        segmentType = ExerciseSegment.EXERCISE_SEGMENT_TYPE_WALKING,
+                    ),
+                )
+                prevEndMs = slice.endEpochMillis
+            }
+        }
+        return segments
+    }
+
+    private fun buildSpeedSamples(
+        sortedSamples: List<com.example.derfuchsgevaltmarsch.core.models.RuckSample>,
+    ): List<SpeedRecord.Sample> {
+        val valid = deduplicateMonotonic(
+            sortedSamples.filter { it.speedMetersPerSec.isFinite() && it.speedMetersPerSec in 0.0..15.0 },
+        ) { it.timestampEpochMillis }
+        return valid.map { sample ->
+            SpeedRecord.Sample(
+                time = Instant.ofEpochMilli(sample.timestampEpochMillis),
+                speed = Velocity.metersPerSecond(sample.speedMetersPerSec.coerceAtLeast(0.0)),
+            )
+        }
+    }
+
+    private fun buildPowerSamples(
+        workout: Workout,
+        sortedSamples: List<com.example.derfuchsgevaltmarsch.core.models.RuckSample>,
+        metCalibration: CorrectedMetCalibration,
+    ): List<PowerRecord.Sample> {
+        val monotonic = deduplicateMonotonic(sortedSamples) { it.timestampEpochMillis }
+        return monotonic.mapNotNull { sample ->
+            val watts = if (sample.powerWatts.isFinite() && sample.powerWatts > 0.0) {
+                sample.powerWatts
+            } else {
+                PandolfCalculator.calculateMetabolicRateWatts(
+                    bodyWeightKg = workout.bodyWeightKg,
+                    packWeightKg = workout.packWeightKg,
+                    speedMetersPerSec = sample.speedMetersPerSec.coerceAtLeast(0.0),
+                    gradePercent = sample.gradePercent,
+                    terrain = workout.terrain,
+                    metCalibration = metCalibration,
+                )
+            }
+            if (!watts.isFinite() || watts <= 0.0) {
+                null
+            } else {
+                PowerRecord.Sample(
+                    time = Instant.ofEpochMilli(sample.timestampEpochMillis),
+                    power = Power.watts(watts.coerceIn(1.0, 2500.0)),
+                )
+            }
+        }
+    }
+
+    private fun buildWorkoutNotes(workout: Workout): String {
+        val parts = mutableListOf<String>()
+        parts.add("Pack: ${String.format(Locale.US, "%.1f", workout.packWeightKg)} kg")
+        parts.add("Terrain: ${workout.terrain.displayName}")
+        val steps = workout.effectiveTotalSteps()
+        if (steps > 0L) parts.add("Steps: $steps")
+        val cadence = workout.effectiveAvgCadenceSpm()
+        if (cadence > 0.0) parts.add("Cadence: ${cadence.roundToInt()} spm")
+        parts.add("Recorded with Der Fuchs Gevaltmarsch")
+        return parts.joinToString(" • ")
+    }
+
+    private fun <T> deduplicateMonotonic(items: List<T>, timestampOf: (T) -> Long): List<T> {
+        val result = mutableListOf<T>()
+        var lastTs = Long.MIN_VALUE
+        for (item in items) {
+            val ts = timestampOf(item)
+            if (ts > lastTs) {
+                lastTs = ts
+                result.add(item)
+            }
+        }
+        return result
+    }
+
+    private fun activeMetadata(clientRecordId: String): Metadata = Metadata.activelyRecorded(
+        device = Device(type = Device.TYPE_PHONE),
+        clientRecordId = clientRecordId,
+    )
+
+    private fun manualMetadata(clientRecordId: String): Metadata = Metadata.manualEntry(
+        clientRecordId = clientRecordId,
+    )
 
     private suspend fun <T : Record> readAllPages(
         client: HealthConnectClient,

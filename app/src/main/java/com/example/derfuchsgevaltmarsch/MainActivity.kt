@@ -107,6 +107,7 @@ private data class PendingPhoneRuckStart(
     val terrain: TerrainType,
     val userAgeYears: Int,
     val userGender: ProfileGender,
+    val restingHeartRate: Int?,
     val metCalibration: CorrectedMetCalibration,
     val autoPauseEnabled: Boolean,
 )
@@ -192,10 +193,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private val notificationPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) { _ ->
-        // Non-blocking: foreground tracking continues; granting ensures lock-screen visibility on Android 13+.
+    private val optionalTrackingPermissionsLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { grants ->
+        // Non-blocking: foreground tracking continues; granting ensures lock-screen notifications
+        // on Android 13+ and live hardware step/cadence counting on Android 10+.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            grants[Manifest.permission.ACTIVITY_RECOGNITION] == true
+        ) {
+            trackingService?.refreshStepSensors()
+        }
     }
 
     private val blePermissionLauncher = registerForActivityResult(
@@ -525,6 +532,7 @@ class MainActivity : ComponentActivity() {
         terrain: TerrainType,
         userAgeYears: Int,
         userGender: ProfileGender,
+        restingHeartRate: Int?,
         metCalibration: CorrectedMetCalibration,
         autoPauseEnabled: Boolean,
     ) {
@@ -535,15 +543,26 @@ class MainActivity : ComponentActivity() {
             terrain = terrain,
             userAgeYears = userAgeYears,
             userGender = userGender,
+            restingHeartRate = restingHeartRate,
             metCalibration = metCalibration,
             autoPauseEnabled = autoPauseEnabled,
         )
         if (hasLocationPermission()) {
+            val optionalMissing = mutableListOf<String>()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
                 PackageManager.PERMISSION_GRANTED
             ) {
-                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                optionalMissing.add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                ContextCompat.checkSelfPermission(this, Manifest.permission.ACTIVITY_RECOGNITION) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                optionalMissing.add(Manifest.permission.ACTIVITY_RECOGNITION)
+            }
+            if (optionalMissing.isNotEmpty()) {
+                optionalTrackingPermissionsLauncher.launch(optionalMissing.toTypedArray())
             }
             launchPhoneTracking(request)
         } else {
@@ -554,6 +573,9 @@ class MainActivity : ComponentActivity() {
             )
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 permissions.add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                permissions.add(Manifest.permission.ACTIVITY_RECOGNITION)
             }
             locationPermissionLauncher.launch(permissions.toTypedArray())
         }
@@ -569,6 +591,7 @@ class MainActivity : ComponentActivity() {
             terrain = request.terrain,
             userAge = request.userAgeYears,
             userGender = request.userGender,
+            restingHeartRate = request.restingHeartRate,
             metCalibration = request.metCalibration,
             autoPauseEnabled = request.autoPauseEnabled,
         )
@@ -677,6 +700,7 @@ class MainActivity : ComponentActivity() {
             mutableStateOf(
                 UserSettings(
                     bodyWeightKg = profileState.activeProfile.userBodyWeightKg,
+                    restingHeartRate = profileState.activeProfile.effectiveRestingHeartRateBpm(),
                     packWeightPresetsKg = profileState.packWeightPresetsKg,
                 ),
             )
@@ -685,7 +709,7 @@ class MainActivity : ComponentActivity() {
         val importHealthConnectBodyStats: () -> Unit = {
             scope.launch {
                 isHealthConnectSyncing = true
-                healthConnectStatusMessage = "Importing body stats from Health Connect..."
+                healthConnectStatusMessage = "Importing body stats & resting HR from Health Connect..."
                 val result = withContext(Dispatchers.IO) {
                     HealthConnectManager.readBodyCompositionFromHealthConnect(
                         context = applicationContext,
@@ -700,21 +724,28 @@ class MainActivity : ComponentActivity() {
                             db.bodyCompositionDao().insertSamples(result.samples.map { it.toEntity() })
                         }
                     }
-                    if (result.latestWeightKg != null ||
+                    val hasBodyUpdates = result.latestWeightKg != null ||
                         result.latestHeightCm != null ||
                         result.latestBodyFatPercent != null ||
                         result.latestMuscleMassPercent != null
-                    ) {
+                    val hasRhrUpdate = result.latestRestingHeartRateBpm != null
+                    if (hasBodyUpdates || hasRhrUpdate) {
                         val updatedProfile = profileStorage.updateProfileBiometrics(
                             profileId = profileState.activeProfile.id,
                             bodyWeightKg = result.latestWeightKg,
                             heightCm = result.latestHeightCm,
-                            updateBodyComposition = true,
+                            updateBodyComposition = hasBodyUpdates,
                             bodyFatPercent = result.latestBodyFatPercent,
                             muscleMassPercent = result.latestMuscleMassPercent,
+                            updateRestingHeartRate = hasRhrUpdate,
+                            restingHeartRateBpm = result.latestRestingHeartRateBpm,
+                            restingHeartRateUpdatedAtEpochMillis = result.latestRestingHeartRateTimestampMillis,
                         )
                         onProfileStateChanged(updatedProfile)
-                        userSettings = userSettings.copy(bodyWeightKg = updatedProfile.activeProfile.userBodyWeightKg)
+                        userSettings = userSettings.copy(
+                            bodyWeightKg = updatedProfile.activeProfile.userBodyWeightKg,
+                            restingHeartRate = updatedProfile.activeProfile.effectiveRestingHeartRateBpm(),
+                        )
                         ProfileSyncSender.syncToWear(applicationContext, updatedProfile, profileStorage)
                     }
                     val units = profileState.activeProfile.units
@@ -725,9 +756,10 @@ class MainActivity : ComponentActivity() {
                         }
                         result.latestBodyFatPercent?.let { add("BF ${String.format(Locale.US, "%.1f%%", it)}") }
                         result.latestMuscleMassPercent?.let { add("Muscle ${String.format(Locale.US, "%.1f%%", it)}") }
+                        result.latestRestingHeartRateBpm?.let { add("RHR $it bpm") }
                     }
-                    healthConnectStatusMessage = if (result.samples.isEmpty()) {
-                        "No Height, Weight, Body Fat, or Muscle Mass records found in Health Connect."
+                    healthConnectStatusMessage = if (result.samples.isEmpty() && !hasRhrUpdate) {
+                        "No Height, Weight, Body Fat, Muscle Mass, or Resting HR records found in Health Connect."
                     } else {
                         val rangeNote = if (result.used30DayFallback) " (last 30d)" else ""
                         "Imported ${result.importedRecordCount} records (${result.samples.size} check-ins$rangeNote)" +
@@ -743,8 +775,14 @@ class MainActivity : ComponentActivity() {
             scope.launch {
                 isHealthConnectSyncing = true
                 healthConnectStatusMessage = "Sending ${workouts.size} ruck workout(s) to Health Connect..."
+                val active = profileState.activeProfile
                 val result = withContext(Dispatchers.IO) {
-                    HealthConnectManager.syncWorkoutsToHealthConnect(applicationContext, workouts)
+                    HealthConnectManager.syncWorkoutsToHealthConnect(
+                        context = applicationContext,
+                        workouts = workouts,
+                        metCalibration = active.correctedMetCalibration(),
+                        restingHeartRateBpm = active.restingHeartRateBpmOrNull(),
+                    )
                 }
                 healthConnectStatusMessage = result.errorMessage
                     ?: ("Sent ${result.syncedCount} workout(s) to Health Connect" +
@@ -757,8 +795,8 @@ class MainActivity : ComponentActivity() {
         val syncHealthConnectBothWays: () -> Unit = {
             scope.launch {
                 isHealthConnectSyncing = true
-                healthConnectStatusMessage = "Syncing body stats & workouts with Health Connect..."
-                val bodyResult = if (healthConnectState.canReadBodyStats) {
+                healthConnectStatusMessage = "Syncing body stats, resting HR & workouts with Health Connect..."
+                val bodyResult = if (healthConnectState.canReadBodyStats || healthConnectState.canReadRestingHeartRate) {
                     withContext(Dispatchers.IO) {
                         HealthConnectManager.readBodyCompositionFromHealthConnect(
                             context = applicationContext,
@@ -768,33 +806,47 @@ class MainActivity : ComponentActivity() {
                 } else {
                     null
                 }
+                var latestProfile = profileState.activeProfile
                 if (bodyResult != null && bodyResult.errorMessage == null) {
                     if (bodyResult.samples.isNotEmpty()) {
                         withContext(Dispatchers.IO) {
                             db.bodyCompositionDao().insertSamples(bodyResult.samples.map { it.toEntity() })
                         }
                     }
-                    if (bodyResult.latestWeightKg != null ||
+                    val hasBodyUpdates = bodyResult.latestWeightKg != null ||
                         bodyResult.latestHeightCm != null ||
                         bodyResult.latestBodyFatPercent != null ||
                         bodyResult.latestMuscleMassPercent != null
-                    ) {
+                    val hasRhrUpdate = bodyResult.latestRestingHeartRateBpm != null
+                    if (hasBodyUpdates || hasRhrUpdate) {
                         val updatedProfile = profileStorage.updateProfileBiometrics(
                             profileId = profileState.activeProfile.id,
                             bodyWeightKg = bodyResult.latestWeightKg,
                             heightCm = bodyResult.latestHeightCm,
-                            updateBodyComposition = true,
+                            updateBodyComposition = hasBodyUpdates,
                             bodyFatPercent = bodyResult.latestBodyFatPercent,
                             muscleMassPercent = bodyResult.latestMuscleMassPercent,
+                            updateRestingHeartRate = hasRhrUpdate,
+                            restingHeartRateBpm = bodyResult.latestRestingHeartRateBpm,
+                            restingHeartRateUpdatedAtEpochMillis = bodyResult.latestRestingHeartRateTimestampMillis,
                         )
                         onProfileStateChanged(updatedProfile)
-                        userSettings = userSettings.copy(bodyWeightKg = updatedProfile.activeProfile.userBodyWeightKg)
+                        latestProfile = updatedProfile.activeProfile
+                        userSettings = userSettings.copy(
+                            bodyWeightKg = latestProfile.userBodyWeightKg,
+                            restingHeartRate = latestProfile.effectiveRestingHeartRateBpm(),
+                        )
                         ProfileSyncSender.syncToWear(applicationContext, updatedProfile, profileStorage)
                     }
                 }
                 val workoutResult = if (healthConnectState.canWriteWorkouts && workouts.isNotEmpty()) {
                     withContext(Dispatchers.IO) {
-                        HealthConnectManager.syncWorkoutsToHealthConnect(applicationContext, workouts)
+                        HealthConnectManager.syncWorkoutsToHealthConnect(
+                            context = applicationContext,
+                            workouts = workouts,
+                            metCalibration = latestProfile.correctedMetCalibration(),
+                            restingHeartRateBpm = latestProfile.restingHeartRateBpmOrNull(),
+                        )
                     }
                 } else {
                     null
@@ -804,7 +856,8 @@ class MainActivity : ComponentActivity() {
                         if (bodyResult.errorMessage != null) {
                             add(bodyResult.errorMessage)
                         } else {
-                            add("Imported ${bodyResult.samples.size} body stat check-in(s)")
+                            val rhrNote = bodyResult.latestRestingHeartRateBpm?.let { " • RHR $it bpm" } ?: ""
+                            add("Imported ${bodyResult.samples.size} body check-in(s)$rhrNote")
                         }
                     }
                     if (workoutResult != null) {
@@ -1016,6 +1069,7 @@ class MainActivity : ComponentActivity() {
                             terrain = terrain,
                             userAgeYears = active.effectiveAgeYears(),
                             userGender = active.gender,
+                            restingHeartRate = active.restingHeartRateBpmOrNull(),
                             metCalibration = calibration,
                             autoPauseEnabled = savedState.isAutoPauseEnabled,
                         )
@@ -1075,6 +1129,7 @@ class MainActivity : ComponentActivity() {
                             bodyWeightKg = next.activeProfile.userBodyWeightKg,
                             userAge = next.activeProfile.effectiveAgeYears(),
                             userSexIsMale = next.activeProfile.gender != ProfileGender.FEMALE,
+                            restingHeartRate = next.activeProfile.effectiveRestingHeartRateBpm(),
                         )
                         ProfileSyncSender.syncToWear(applicationContext, next, profileStorage)
                     },
@@ -1085,6 +1140,7 @@ class MainActivity : ComponentActivity() {
                             bodyWeightKg = next.activeProfile.userBodyWeightKg,
                             userAge = next.activeProfile.effectiveAgeYears(),
                             userSexIsMale = next.activeProfile.gender != ProfileGender.FEMALE,
+                            restingHeartRate = next.activeProfile.effectiveRestingHeartRateBpm(),
                         )
                         ProfileSyncSender.syncToWear(applicationContext, next, profileStorage)
                     },
@@ -1122,6 +1178,19 @@ class MainActivity : ComponentActivity() {
                         if (gender == ProfileGender.MALE || gender == ProfileGender.FEMALE) {
                             userSettings = userSettings.copy(userSexIsMale = gender == ProfileGender.MALE)
                         }
+                        ProfileSyncSender.syncToWear(applicationContext, next, profileStorage)
+                    },
+                    onUpdateProfileRestingHeartRate = { profileId, restingHeartRateBpm ->
+                        val next = profileStorage.updateProfileBiometrics(
+                            profileId = profileId,
+                            updateRestingHeartRate = true,
+                            restingHeartRateBpm = restingHeartRateBpm,
+                            restingHeartRateUpdatedAtEpochMillis = restingHeartRateBpm?.let { System.currentTimeMillis() },
+                        )
+                        onProfileStateChanged(next)
+                        userSettings = userSettings.copy(
+                            restingHeartRate = next.activeProfile.effectiveRestingHeartRateBpm(),
+                        )
                         ProfileSyncSender.syncToWear(applicationContext, next, profileStorage)
                     },
                     onUpdateProfileCorrectedMet = { profileId, enabled ->

@@ -100,6 +100,7 @@ fun SettingsScreen(
     onUpdateProfileBiometrics: (profileId: String, bodyWeightKg: Double?, heightCm: Double?) -> Unit = { _, _, _ -> },
     onUpdateProfileBirthDate: (profileId: String, birthDateIso: String?) -> Unit = { _, _ -> },
     onUpdateProfileGender: (profileId: String, gender: ProfileGender) -> Unit = { _, _ -> },
+    onUpdateProfileRestingHeartRate: (profileId: String, restingHeartRateBpm: Int?) -> Unit = { _, _ -> },
     onUpdateProfileCorrectedMet: (profileId: String, enabled: Boolean) -> Unit = { _, _ -> },
     onRenameProfile: (profileId: String, newName: String) -> Unit = { _, _ -> },
     onCreateProfile: (
@@ -204,6 +205,9 @@ fun SettingsScreen(
     }
     var birthDateDraft by remember(activeProfile.id, activeProfile.birthDateIso) {
         mutableStateOf(activeProfile.birthDateIso.orEmpty())
+    }
+    var restingHrDraft by remember(activeProfile.id, activeProfile.restingHeartRateBpm) {
+        mutableStateOf(activeProfile.restingHeartRateBpmOrNull()?.toString().orEmpty())
     }
 
     var targetPaceStr by remember(activeProfile.id, units.paceUnit) {
@@ -519,6 +523,9 @@ fun SettingsScreen(
                                 }
                                 add(UnitFormatter.formatWeight(activeProfile.userBodyWeightKg, units.weightUnit))
                                 add(UnitFormatter.formatHeight(activeProfile.userHeightCm, units.elevationUnit))
+                                activeProfile.restingHeartRateBpmOrNull()?.let { rhr ->
+                                    add("RHR $rhr bpm")
+                                }
                                 if (activeProfile.useCorrectedMet) {
                                     add("Corrected MET")
                                 }
@@ -796,6 +803,77 @@ fun SettingsScreen(
                     } else {
                         Text(
                             text = "Optional — used to calibrate Tanaka HRmax, HR zones, Keytel HR energy, and age-stratified VO2 Max feedback (defaults to age ${SettingsProfile.DEFAULT_AGE_YEARS}).",
+                            fontSize = 10.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    // Optional Resting Heart Rate (synced from Health Connect or entered manually)
+                    val trimmedRhr = restingHrDraft.trim()
+                    val parsedRhr = trimmedRhr.toIntOrNull()
+                    val isRhrInvalid = trimmedRhr.isNotEmpty() &&
+                        (parsedRhr == null || parsedRhr !in SettingsProfile.MIN_RESTING_HEART_RATE_BPM..SettingsProfile.MAX_RESTING_HEART_RATE_BPM)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = restingHrDraft,
+                            onValueChange = { input ->
+                                restingHrDraft = input
+                                val t = input.trim()
+                                if (t.isEmpty()) {
+                                    onUpdateProfileRestingHeartRate(activeProfile.id, null)
+                                } else {
+                                    val bpm = t.toIntOrNull()
+                                    if (bpm != null && bpm in SettingsProfile.MIN_RESTING_HEART_RATE_BPM..SettingsProfile.MAX_RESTING_HEART_RATE_BPM) {
+                                        onUpdateProfileRestingHeartRate(activeProfile.id, bpm)
+                                    }
+                                }
+                            },
+                            label = { Text("Resting Heart Rate (bpm)") },
+                            placeholder = { Text("e.g. 58 (Health Connect)") },
+                            isError = isRhrInvalid,
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.weight(1f),
+                        )
+
+                        if (activeProfile.restingHeartRateBpmOrNull() != null || restingHrDraft.isNotBlank()) {
+                            TextButton(
+                                onClick = {
+                                    restingHrDraft = ""
+                                    onUpdateProfileRestingHeartRate(activeProfile.id, null)
+                                },
+                            ) {
+                                Text("Clear", fontSize = 11.sp)
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    val activeRhr = activeProfile.restingHeartRateBpmOrNull()
+                    if (isRhrInvalid) {
+                        Text(
+                            text = "Enter a valid resting heart rate (${SettingsProfile.MIN_RESTING_HEART_RATE_BPM}–${SettingsProfile.MAX_RESTING_HEART_RATE_BPM} bpm).",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    } else if (activeRhr != null) {
+                        Text(
+                            text = "Resting HR $activeRhr bpm • Calibrates VO2 Max, Karvonen %HRR zones, and recovery time (auto-synced with Wear).",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    } else {
+                        Text(
+                            text = "Optional — syncs automatically from Health Connect Resting HR or enter manually (defaults to ${SettingsProfile.DEFAULT_RESTING_HEART_RATE_BPM} bpm).",
                             fontSize = 10.5.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1151,6 +1229,7 @@ fun SettingsScreen(
                     onSaveSettings(currentSettings.copy(healthConnectSyncEnabled = enabled))
                 },
                 bodyCompositionSamples = bodyCompositionSamples,
+                restingHeartRateBpm = activeProfile.restingHeartRateBpmOrNull(),
                 units = units,
                 totalWorkoutCount = totalWorkoutCount,
                 statusMessage = healthConnectStatusMessage,
@@ -1595,6 +1674,7 @@ private fun HealthConnectSyncCard(
     healthConnectEnabled: Boolean,
     onHealthConnectAutoSyncChange: (Boolean) -> Unit,
     bodyCompositionSamples: List<BodyCompositionSample>,
+    restingHeartRateBpm: Int? = null,
     units: UnitPreferences,
     totalWorkoutCount: Int,
     statusMessage: String?,
@@ -1652,12 +1732,17 @@ private fun HealthConnectSyncCard(
             }
 
             Text(
-                text = "Connect to send ruck workouts (distance, elevation, calories & HR when recorded) and import Height, Weight, Body Fat %, and Muscle Mass % into your active profile and Progression graph.",
+                text = "Send full rucks (GPS route, laps, pauses, distance, elevation, speed, Pandolf power, total & active kcal, overlap-free steps/cadence, plus HR & VO2 Max when recorded) and import Height, Weight, Body Fat %, Muscle %, and Resting HR.",
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            if (latestHeight != null || latestWeight != null || latestFat != null || latestMuscle != null) {
+            if (latestHeight != null ||
+                latestWeight != null ||
+                latestFat != null ||
+                latestMuscle != null ||
+                restingHeartRateBpm != null
+            ) {
                 HorizontalDivider()
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1682,9 +1767,16 @@ private fun HealthConnectSyncCard(
                         label = "Muscle",
                         value = latestMuscle?.let { String.format(Locale.US, "%.1f%%", it) } ?: "--",
                     )
+                    if (restingHeartRateBpm != null) {
+                        HcMetricSummaryItem(
+                            label = "RHR",
+                            value = restingHeartRateBpm.toString(),
+                        )
+                    }
                 }
                 Text(
-                    text = "${bodyCompositionSamples.size} body stat check-in${if (bodyCompositionSamples.size == 1) "" else "s"} tracked",
+                    text = "${bodyCompositionSamples.size} body stat check-in${if (bodyCompositionSamples.size == 1) "" else "s"} tracked" +
+                        if (restingHeartRateBpm != null) " • Resting HR $restingHeartRateBpm bpm" else "",
                     fontSize = 10.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1738,7 +1830,7 @@ private fun HealthConnectSyncCard(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(
-                                text = if (isSyncing) "Syncing Health Connect..." else "Sync Now (Import Body Stats & Send Rucks)",
+                                text = if (isSyncing) "Syncing Health Connect..." else "Sync Now (Import Stats/RHR & Send Rucks)",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                             )
@@ -1750,10 +1842,10 @@ private fun HealthConnectSyncCard(
                         ) {
                             FilledTonalButton(
                                 onClick = onImportBodyStats,
-                                enabled = !isSyncing && healthConnectState.canReadBodyStats,
+                                enabled = !isSyncing && (healthConnectState.canReadBodyStats || healthConnectState.canReadRestingHeartRate),
                                 modifier = Modifier.weight(1f),
                             ) {
-                                Text("Import Body Stats", fontSize = 11.sp)
+                                Text("Import Stats & RHR", fontSize = 11.sp)
                             }
                             OutlinedButton(
                                 onClick = onExportWorkouts,
