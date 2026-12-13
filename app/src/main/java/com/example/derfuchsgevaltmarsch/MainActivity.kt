@@ -42,10 +42,14 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.health.connect.client.PermissionController
 import androidx.lifecycle.lifecycleScope
 import com.example.derfuchsgevaltmarsch.core.calculations.CorrectedMetCalibration
+import com.example.derfuchsgevaltmarsch.core.calculations.OverlapCluster
 import com.example.derfuchsgevaltmarsch.core.calculations.UnitFormatter
+import com.example.derfuchsgevaltmarsch.core.calculations.WorkoutMergeOverride
+import com.example.derfuchsgevaltmarsch.core.calculations.WorkoutUnionMerger
 import com.example.derfuchsgevaltmarsch.core.export.CsvExporterImporter
 import com.example.derfuchsgevaltmarsch.core.export.FullBackupExporterImporter
 import com.example.derfuchsgevaltmarsch.core.models.BodyCompositionSample
+import com.example.derfuchsgevaltmarsch.core.models.MetricKeys
 import com.example.derfuchsgevaltmarsch.core.models.MileSplit
 import com.example.derfuchsgevaltmarsch.core.models.ProfileGender
 import com.example.derfuchsgevaltmarsch.core.models.ProfileStoreState
@@ -58,6 +62,7 @@ import com.example.derfuchsgevaltmarsch.core.testdata.TestRuckDataGenerator
 import com.example.derfuchsgevaltmarsch.db.WorkoutDatabase
 import com.example.derfuchsgevaltmarsch.db.toDomainModel
 import com.example.derfuchsgevaltmarsch.db.toEntity
+import com.example.derfuchsgevaltmarsch.sync.HealthConnectAvailability
 import com.example.derfuchsgevaltmarsch.sync.HealthConnectConnectionState
 import com.example.derfuchsgevaltmarsch.sync.HealthConnectManager
 import com.example.derfuchsgevaltmarsch.sync.ProfileSyncSender
@@ -69,6 +74,7 @@ import com.example.derfuchsgevaltmarsch.tracking.PhoneLiveMetrics
 import com.example.derfuchsgevaltmarsch.tracking.PhoneRuckTrackingService
 import com.example.derfuchsgevaltmarsch.tracking.PhoneTrackingState
 import com.example.derfuchsgevaltmarsch.ui.AboutScreen
+import com.example.derfuchsgevaltmarsch.ui.HealthConnectApprovalDialog
 import com.example.derfuchsgevaltmarsch.ui.HistoryScreen
 import com.example.derfuchsgevaltmarsch.ui.PhoneHomeScreen
 import com.example.derfuchsgevaltmarsch.ui.PhoneRecordRuckScreen
@@ -771,22 +777,139 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        var pendingHcApprovalQueue by remember { mutableStateOf<List<OverlapCluster>>(emptyList()) }
+        var isApprovingHcExport by remember { mutableStateOf(false) }
+
+        val approveAndExportCluster: (OverlapCluster, WorkoutMergeOverride?) -> Unit = { cluster, override ->
+            scope.launch {
+                if (!healthConnectState.canWriteWorkouts) {
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Grant Health Connect workout permissions in Settings first.",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                } else {
+                    isApprovingHcExport = true
+                    val active = profileState.activeProfile
+                    val ok = withContext(Dispatchers.IO) {
+                        HealthConnectManager.exportApprovedClusterToHealthConnect(
+                            context = applicationContext,
+                            cluster = cluster,
+                            override = override,
+                            metCalibration = active.correctedMetCalibration(),
+                            restingHeartRateBpm = active.restingHeartRateBpmOrNull(),
+                            userAgeYears = active.effectiveAgeYears(),
+                        )
+                    }
+                    healthConnectState = HealthConnectManager.getConnectionState(applicationContext)
+                    isApprovingHcExport = false
+                    Toast.makeText(
+                        this@MainActivity,
+                        if (ok) {
+                            if (cluster.isOverlappingGroup) {
+                                "Merged ruck sent to Health Connect."
+                            } else {
+                                "Ruck sent to Health Connect."
+                            }
+                        } else {
+                            "Could not send ruck to Health Connect."
+                        },
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }
+        }
+
+        val mergeLocalWorkouts: (Workout, Workout, WorkoutMergeOverride?) -> Unit = { first, second, override ->
+            scope.launch {
+                val active = profileState.activeProfile
+                val result = withContext(Dispatchers.IO) {
+                    val isTestMerge = TestRuckDataGenerator.isTestWorkoutId(first.id) ||
+                        TestRuckDataGenerator.isTestWorkoutId(second.id)
+                    val mergedId = if (isTestMerge) {
+                        "${TestRuckDataGenerator.TEST_WORKOUT_ID_PREFIX}merged_${UUID.randomUUID().toString().take(8)}"
+                    } else {
+                        "merged_${UUID.randomUUID()}"
+                    }
+                    val groupKey = first.extraMetric(MetricKeys.MERGED_GROUP_KEY)?.takeIf { it > 0.0 }
+                        ?: second.extraMetric(MetricKeys.MERGED_GROUP_KEY)?.takeIf { it > 0.0 }
+                        ?: System.currentTimeMillis().toDouble()
+
+                    val merged = WorkoutUnionMerger.mergeWorkouts(
+                        workouts = listOf(first, second),
+                        override = override,
+                        outputId = mergedId,
+                        metCalibration = active.correctedMetCalibration(),
+                        userAgeYears = active.effectiveAgeYears(),
+                        restingHeartRateBpm = active.restingHeartRateBpmOrNull(),
+                    )
+                    val linkedMergedWorkout = merged.mergedWorkout
+                        .withExtraMetric(MetricKeys.MERGED_GROUP_KEY, groupKey)
+                        .withExtraMetric(MetricKeys.IS_MERGED_UNION, 1.0)
+                    val entity = linkedMergedWorkout.toEntity(
+                        samplesJson = gson.toJson(linkedMergedWorkout.samples),
+                        splitsJson = gson.toJson(linkedMergedWorkout.splits),
+                    )
+                    db.workoutDao().insertWorkout(entity)
+
+                    // Tag both original recordings with the same MERGED_GROUP_KEY so the entire
+                    // group stacks cleanly together in Workout History (while keeping originals intact).
+                    for (orig in listOf(first, second)) {
+                        val updatedExtras = orig.normalized().extraMetrics.toMutableMap().apply {
+                            put(MetricKeys.MERGED_GROUP_KEY, groupKey)
+                        }
+                        db.workoutDao().updateExtraMetricsJson(orig.id, gson.toJson(updatedExtras))
+                    }
+                    merged
+                }
+                Toast.makeText(
+                    this@MainActivity,
+                    "Merged & stacked (originals kept) • ${result.gpsSelectionReason}",
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+        }
+
         val exportWorkoutsToHealthConnect: () -> Unit = {
             scope.launch {
                 isHealthConnectSyncing = true
-                healthConnectStatusMessage = "Sending ${workouts.size} ruck workout(s) to Health Connect..."
+                val realWorkouts = workouts.filter { !TestRuckDataGenerator.isTestWorkoutId(it.id) }
+                healthConnectStatusMessage = "Checking ${realWorkouts.size} ruck workout(s) for Health Connect..."
                 val active = profileState.activeProfile
                 val result = withContext(Dispatchers.IO) {
                     HealthConnectManager.syncWorkoutsToHealthConnect(
                         context = applicationContext,
-                        workouts = workouts,
+                        workouts = realWorkouts,
                         metCalibration = active.correctedMetCalibration(),
                         restingHeartRateBpm = active.restingHeartRateBpmOrNull(),
+                        userAgeYears = active.effectiveAgeYears(),
                     )
                 }
-                healthConnectStatusMessage = result.errorMessage
-                    ?: ("Sent ${result.syncedCount} workout(s) to Health Connect" +
-                        if (result.failedCount > 0) " (${result.failedCount} failed)." else ".")
+                if (result.errorMessage != null) {
+                    healthConnectStatusMessage = result.errorMessage
+                } else {
+                    val details = buildList {
+                        val mergedNote = if (result.mergedClusterCount > 0) {
+                            " (${result.mergedClusterCount} merged)"
+                        } else {
+                            ""
+                        }
+                        add("Sent ${result.syncedCount} ruck(s)$mergedNote")
+                        if (result.conflictClusters.isNotEmpty()) {
+                            add("${result.conflictClusters.size} conflict(s) held")
+                        }
+                        if (result.heldShortClusters.isNotEmpty()) {
+                            add("${result.heldShortClusters.size} short ruck(s) held")
+                        }
+                        if (result.failedCount > 0) {
+                            add("${result.failedCount} failed")
+                        }
+                    }
+                    healthConnectStatusMessage = details.joinToString(" • ") + "."
+                }
+                if (result.hasPendingApprovals) {
+                    pendingHcApprovalQueue = result.conflictClusters + result.heldShortClusters
+                }
                 healthConnectState = HealthConnectManager.getConnectionState(applicationContext)
                 isHealthConnectSyncing = false
             }
@@ -839,13 +962,15 @@ class MainActivity : ComponentActivity() {
                         ProfileSyncSender.syncToWear(applicationContext, updatedProfile, profileStorage)
                     }
                 }
-                val workoutResult = if (healthConnectState.canWriteWorkouts && workouts.isNotEmpty()) {
+                val realWorkouts = workouts.filter { !TestRuckDataGenerator.isTestWorkoutId(it.id) }
+                val workoutResult = if (healthConnectState.canWriteWorkouts && realWorkouts.isNotEmpty()) {
                     withContext(Dispatchers.IO) {
                         HealthConnectManager.syncWorkoutsToHealthConnect(
                             context = applicationContext,
-                            workouts = workouts,
+                            workouts = realWorkouts,
                             metCalibration = latestProfile.correctedMetCalibration(),
                             restingHeartRateBpm = latestProfile.restingHeartRateBpmOrNull(),
+                            userAgeYears = latestProfile.effectiveAgeYears(),
                         )
                     }
                 } else {
@@ -864,9 +989,23 @@ class MainActivity : ComponentActivity() {
                         if (workoutResult.errorMessage != null) {
                             add(workoutResult.errorMessage)
                         } else {
-                            add("Sent ${workoutResult.syncedCount} ruck(s)")
+                            val mergedNote = if (workoutResult.mergedClusterCount > 0) {
+                                " (${workoutResult.mergedClusterCount} merged)"
+                            } else {
+                                ""
+                            }
+                            add("Sent ${workoutResult.syncedCount} ruck(s)$mergedNote")
+                            if (workoutResult.conflictClusters.isNotEmpty()) {
+                                add("${workoutResult.conflictClusters.size} conflict(s) held")
+                            }
+                            if (workoutResult.heldShortClusters.isNotEmpty()) {
+                                add("${workoutResult.heldShortClusters.size} short ruck(s) held")
+                            }
                         }
                     }
+                }
+                if (workoutResult != null && workoutResult.hasPendingApprovals) {
+                    pendingHcApprovalQueue = workoutResult.conflictClusters + workoutResult.heldShortClusters
                 }
                 healthConnectStatusMessage = parts.joinToString(" • ").ifBlank { "Health Connect sync complete." }
                 healthConnectState = HealthConnectManager.getConnectionState(applicationContext)
@@ -991,6 +1130,9 @@ class MainActivity : ComponentActivity() {
                             Toast.makeText(this@MainActivity, "Ruck deleted.", Toast.LENGTH_SHORT).show()
                         }
                     },
+                    onMergeWorkouts = mergeLocalWorkouts,
+                    onApproveHealthConnectExport = approveAndExportCluster,
+                    isHealthConnectAvailable = healthConnectState.availability == HealthConnectAvailability.AVAILABLE,
                     onOpenRecordRuck = {
                         returnScreenFromRecord = AppScreen.History
                         currentScreen = AppScreen.RecordRuck
@@ -1103,6 +1245,11 @@ class MainActivity : ComponentActivity() {
                         bodyCompositionSamples = bodyCompositionSamples,
                         mapType = profileState.mapType,
                         csvExportThinningIntervalSec = userSettings.csvExportThinningIntervalSec,
+                        onHealthConnectBadgeClick = {
+                            val realWorkouts = workouts.filter { !TestRuckDataGenerator.isTestWorkoutId(it.id) }
+                            val cluster = WorkoutUnionMerger.findClusterForWorkout(selectedWorkout, realWorkouts)
+                            pendingHcApprovalQueue = listOf(cluster)
+                        },
                         onMapTypeChange = { mapType ->
                             val next = profileStorage.updateMapType(mapType)
                             onProfileStateChanged(next)
@@ -1375,6 +1522,21 @@ class MainActivity : ComponentActivity() {
                     onBack = { currentScreen = returnScreenFromSettings },
                 )
             }
+        }
+
+        pendingHcApprovalQueue.firstOrNull()?.let { cluster ->
+            HealthConnectApprovalDialog(
+                cluster = cluster,
+                units = profileState.activeProfile.units,
+                isSending = isApprovingHcExport,
+                onApproveAndSend = { override ->
+                    approveAndExportCluster(cluster, override)
+                    pendingHcApprovalQueue = pendingHcApprovalQueue.drop(1)
+                },
+                onDismiss = {
+                    pendingHcApprovalQueue = pendingHcApprovalQueue.drop(1)
+                },
+            )
         }
     }
 

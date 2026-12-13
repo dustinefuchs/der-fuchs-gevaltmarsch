@@ -38,7 +38,9 @@ import com.example.derfuchsgevaltmarsch.core.calculations.AutoPauseReason
 import com.example.derfuchsgevaltmarsch.core.calculations.CorrectedMetCalibration
 import com.example.derfuchsgevaltmarsch.core.calculations.ElevationTracker
 import com.example.derfuchsgevaltmarsch.core.calculations.GpsLocationFilter
+import com.example.derfuchsgevaltmarsch.core.calculations.GradeEstimator
 import com.example.derfuchsgevaltmarsch.core.calculations.KeytelCalculator
+import com.example.derfuchsgevaltmarsch.core.calculations.LivePowerSmoother
 import com.example.derfuchsgevaltmarsch.core.calculations.PandolfCalculator
 import com.example.derfuchsgevaltmarsch.core.calculations.PostWorkoutInsightsCalculator
 import com.example.derfuchsgevaltmarsch.core.calculations.RawGpsFix
@@ -346,7 +348,8 @@ class PhoneRuckTrackingService : Service(), SensorEventListener {
     private var lastValidGpsTimestampMs: Long = 0L
     private var lastAnyGpsCallbackMs: Long = 0L
     private var satellitesInUse: Int = 0
-    private val gradeWindow = ArrayDeque<Pair<Double, Double>>() // (distanceMeters, elevationMeters)
+    private val gradeEstimator = GradeEstimator()
+    private val livePowerSmoother = LivePowerSmoother()
 
     private var totalDistanceMeters: Double = 0.0
     private var totalElevationGainMeters: Double = 0.0
@@ -556,7 +559,8 @@ class PhoneRuckTrackingService : Service(), SensorEventListener {
         lastValidGpsTimestampMs = 0L
         lastAnyGpsCallbackMs = 0L
         satellitesInUse = 0
-        gradeWindow.clear()
+        gradeEstimator.reset()
+        livePowerSmoother.reset()
         totalDistanceMeters = 0.0
         totalElevationGainMeters = 0.0
         totalCaloriesPandolf = 0.0
@@ -646,11 +650,13 @@ class PhoneRuckTrackingService : Service(), SensorEventListener {
         lastPauseTimeMs = 0L
         lastLocationRestartMs = now
         lastNotificationUpdateMs = now
+        gpsFilter.resetSessionFom()
         elevationTracker.markRebaselineOnNextReading()
         stepCadenceTracker.reset()
         autoPauseDetector.reset()
         isAutoPausedSession = false
-        gradeWindow.clear()
+        gradeEstimator.reset()
+        livePowerSmoother.reset()
         synchronized(samples) {
             samples.clear()
         }
@@ -685,6 +691,7 @@ class PhoneRuckTrackingService : Service(), SensorEventListener {
         }
         isAutoPausedSession = false
         autoPauseDetector.reset()
+        livePowerSmoother.reset()
         _trackingState.value = PhoneTrackingState.PAUSED
         _liveMetrics.value = _liveMetrics.value.copy(
             isAutoPaused = false,
@@ -706,7 +713,8 @@ class PhoneRuckTrackingService : Service(), SensorEventListener {
         _trackingState.value = PhoneTrackingState.TRACKING
         elevationTracker.markRebaselineOnNextReading()
         stepCadenceTracker.markRebaselineOnNextReading()
-        gradeWindow.clear()
+        gradeEstimator.reset()
+        livePowerSmoother.reset()
         acquireWakeLock()
         lastLocationRestartMs = System.currentTimeMillis()
         _liveMetrics.value = _liveMetrics.value.copy(
@@ -801,6 +809,7 @@ class PhoneRuckTrackingService : Service(), SensorEventListener {
                 put(MetricKeys.MAX_POWER_WATTS, powerValues.max())
             }
             userRestingHeartRate?.let { put(MetricKeys.RESTING_HR_BPM, it.toDouble()) }
+            gpsFilter.averageAcceptedAccuracyMeters?.let { put(MetricKeys.GPS_AVG_FOM_METERS, it) }
         }
 
         val splits = SplitCalculator.computeSplits(recordedSamples)
@@ -842,11 +851,12 @@ class PhoneRuckTrackingService : Service(), SensorEventListener {
                 db.workoutDao().insertWorkout(entity)
 
                 if (healthConnectSyncEnabled && HealthConnectManager.isAvailable(applicationContext)) {
-                    HealthConnectManager.writeWorkoutToHealthConnect(
+                    HealthConnectManager.autoExportWorkoutWithOverlapGuard(
                         context = applicationContext,
-                        workout = workout,
+                        targetWorkout = workout,
                         metCalibration = metCalibration,
                         restingHeartRateBpm = userRestingHeartRate,
+                        userAgeYears = userAgeYears,
                     )
                 }
             } catch (_: Exception) {
@@ -923,6 +933,7 @@ class PhoneRuckTrackingService : Service(), SensorEventListener {
             if (autoPauseEval.action == AutoPauseAction.AUTO_PAUSE) {
                 isAutoPausedSession = true
                 lastPauseTimeMs = now
+                livePowerSmoother.reset()
                 _trackingState.value = PhoneTrackingState.PAUSED
                 _liveMetrics.value = _liveMetrics.value.copy(
                     isAutoPaused = true,
@@ -946,18 +957,12 @@ class PhoneRuckTrackingService : Service(), SensorEventListener {
         val resolvedElevation = elevationTracker.currentElevationMeters
         totalElevationGainMeters = elevationTracker.totalElevationGainMeters
 
-        gradeWindow.addLast(totalDistanceMeters to resolvedElevation)
-        while (gradeWindow.size > 15) {
-            gradeWindow.removeFirst()
-        }
-        val windowStart = gradeWindow.firstOrNull()
-        val windowDist = if (windowStart != null) totalDistanceMeters - windowStart.first else 0.0
-        val windowEle = if (windowStart != null) resolvedElevation - windowStart.second else 0.0
-        val grade = if (currentSpeed > 0.35 && windowDist >= 10.0) {
-            ((windowEle / windowDist) * 100.0).coerceIn(-25.0, 35.0)
-        } else {
-            0.0
-        }
+        val grade = gradeEstimator.update(
+            timestampMs = now,
+            totalDistanceMeters = totalDistanceMeters,
+            elevationMeters = resolvedElevation,
+            currentSpeedMps = currentSpeed,
+        )
 
         val metabolicWatts = PandolfCalculator.calculateMetabolicRateWatts(
             bodyWeightKg = bodyWeightKg,
@@ -966,6 +971,10 @@ class PhoneRuckTrackingService : Service(), SensorEventListener {
             gradePercent = grade,
             terrain = terrain,
             metCalibration = metCalibration,
+        )
+        val displayPowerWatts = livePowerSmoother.update(
+            timestampMs = now,
+            rawPowerWatts = metabolicWatts,
         )
         val calPandolfTick = PandolfCalculator.wattsToCalories(metabolicWatts, 1.0)
         val currentMet = PandolfCalculator.wattsToMet(metabolicWatts, bodyWeightKg, metCalibration)
@@ -1087,7 +1096,7 @@ class PhoneRuckTrackingService : Service(), SensorEventListener {
             elevationGainMeters = totalElevationGainMeters,
             caloriesPandolf = totalCaloriesPandolf,
             currentMet = currentMet,
-            currentPowerWatts = metabolicWatts,
+            currentPowerWatts = displayPowerWatts,
             totalSteps = currentSteps,
             currentCadenceSpm = liveCadenceSpm,
             avgCadenceSpm = avgCadenceSpm,
@@ -1141,7 +1150,8 @@ class PhoneRuckTrackingService : Service(), SensorEventListener {
             isAutoPausedSession = false
             elevationTracker.markRebaselineOnNextReading()
             stepCadenceTracker.markRebaselineOnNextReading()
-            gradeWindow.clear()
+            gradeEstimator.reset()
+            livePowerSmoother.reset()
             _trackingState.value = PhoneTrackingState.TRACKING
             _liveMetrics.value = _liveMetrics.value.copy(
                 isAutoPaused = false,

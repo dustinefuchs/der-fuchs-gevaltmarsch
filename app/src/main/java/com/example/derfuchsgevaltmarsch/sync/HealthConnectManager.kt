@@ -39,15 +39,26 @@ import androidx.health.connect.client.units.Velocity
 import com.example.derfuchsgevaltmarsch.core.calculations.CorrectedMetCalibration
 import com.example.derfuchsgevaltmarsch.core.calculations.GpsLocationFilter
 import com.example.derfuchsgevaltmarsch.core.calculations.HealthConnectOverlapResolver
+import com.example.derfuchsgevaltmarsch.core.calculations.HealthConnectSyncBadgeState
+import com.example.derfuchsgevaltmarsch.core.calculations.OverlapCluster
 import com.example.derfuchsgevaltmarsch.core.calculations.PandolfCalculator
 import com.example.derfuchsgevaltmarsch.core.calculations.TimeIntervalMillis
 import com.example.derfuchsgevaltmarsch.core.calculations.Vo2MaxCalculator
+import com.example.derfuchsgevaltmarsch.core.calculations.WorkoutMergeOverride
+import com.example.derfuchsgevaltmarsch.core.calculations.WorkoutUnionMerger
 import com.example.derfuchsgevaltmarsch.core.models.BodyCompositionMerger
 import com.example.derfuchsgevaltmarsch.core.models.BodyCompositionSample
 import com.example.derfuchsgevaltmarsch.core.models.MetricKeys
+import com.example.derfuchsgevaltmarsch.core.models.MileSplit
+import com.example.derfuchsgevaltmarsch.core.models.RuckSample
 import com.example.derfuchsgevaltmarsch.core.models.TerrainType
 import com.example.derfuchsgevaltmarsch.core.models.TimestampedValue
 import com.example.derfuchsgevaltmarsch.core.models.Workout
+import com.example.derfuchsgevaltmarsch.core.testdata.TestRuckDataGenerator
+import com.example.derfuchsgevaltmarsch.db.WorkoutDatabase
+import com.example.derfuchsgevaltmarsch.db.toDomainModel
+import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
 import java.time.Instant
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
@@ -98,10 +109,18 @@ data class HealthConnectBodySyncResult(
 
 data class HealthConnectWorkoutSyncResult(
     val syncedCount: Int = 0,
+    val mergedClusterCount: Int = 0,
     val skippedCount: Int = 0,
     val failedCount: Int = 0,
+    val heldShortClusters: List<OverlapCluster> = emptyList(),
+    val conflictClusters: List<OverlapCluster> = emptyList(),
+    val updatedWorkoutStates: Map<String, HealthConnectSyncBadgeState> = emptyMap(),
+    val syncedAtMillis: Long = System.currentTimeMillis(),
     val errorMessage: String? = null,
-)
+) {
+    val hasPendingApprovals: Boolean
+        get() = conflictClusters.isNotEmpty() || heldShortClusters.isNotEmpty()
+}
 
 object HealthConnectManager {
 
@@ -504,14 +523,144 @@ object HealthConnectManager {
     }
 
     /**
-     * Batch-exports workouts to Health Connect in chronological order while tracking written
-     * step/cadence intervals across the batch so even overlapping local workouts never double-write.
+     * Automatic post-workout export helper used by [PhoneRuckTrackingService] and
+     * [WearWorkoutSyncManager].
+     *
+     * - Checks Room for any overlapping local workouts (e.g., simultaneous Phone + Watch ruck).
+     * - Holds back unusually short rucks (< 2 min or < 100 m) and clusters with pack-weight or
+     *   terrain conflicts instead of sending without user approval, persisting the held badge
+     *   state in Room so the user is clearly notified.
+     * - When safe, automatically merges overlapping workouts into a single union export,
+     *   surgically deletes any previously exported individual duplicate records for absorbed IDs,
+     *   and persists `SENT` / `SENT_MERGED` status on every workout in the cluster.
+     */
+    suspend fun autoExportWorkoutWithOverlapGuard(
+        context: Context,
+        targetWorkout: Workout,
+        metCalibration: CorrectedMetCalibration = CorrectedMetCalibration.STANDARD,
+        restingHeartRateBpm: Int? = null,
+        userAgeYears: Int = Vo2MaxCalculator.DEFAULT_AGE_YEARS,
+    ): HealthConnectWorkoutSyncResult {
+        if (!isAvailable(context)) {
+            return HealthConnectWorkoutSyncResult(errorMessage = "Health Connect is not available.")
+        }
+        val state = getConnectionState(context)
+        if (!state.canWriteWorkouts) {
+            return HealthConnectWorkoutSyncResult(errorMessage = "Workout write permission not granted.")
+        }
+
+        if (TestRuckDataGenerator.isTestWorkoutId(targetWorkout.id)) {
+            return HealthConnectWorkoutSyncResult(skippedCount = 1)
+        }
+        val allLocalWorkouts = loadAllLocalWorkouts(context)
+            .filter { !TestRuckDataGenerator.isTestWorkoutId(it.id) }
+        val cluster = WorkoutUnionMerger.findClusterForWorkout(targetWorkout, allLocalWorkouts)
+        val nowMs = System.currentTimeMillis()
+        val updatedStates = linkedMapOf<String, HealthConnectSyncBadgeState>()
+
+        if (cluster.conflict.hasConflict) {
+            cluster.workouts.forEach { updatedStates[it.id] = HealthConnectSyncBadgeState.HELD_CONFLICT }
+            persistSyncStatesToDb(context, updatedStates, nowMs)
+            return HealthConnectWorkoutSyncResult(
+                skippedCount = cluster.workouts.size,
+                conflictClusters = listOf(cluster),
+                updatedWorkoutStates = updatedStates,
+                syncedAtMillis = nowMs,
+            )
+        }
+
+        if (cluster.isUnusuallyShort) {
+            cluster.workouts.forEach { updatedStates[it.id] = HealthConnectSyncBadgeState.HELD_SHORT }
+            persistSyncStatesToDb(context, updatedStates, nowMs)
+            return HealthConnectWorkoutSyncResult(
+                skippedCount = cluster.workouts.size,
+                heldShortClusters = listOf(cluster),
+                updatedWorkoutStates = updatedStates,
+                syncedAtMillis = nowMs,
+            )
+        }
+
+        val ok = exportClusterToHealthConnectInternal(
+            context = context,
+            cluster = cluster,
+            override = null,
+            metCalibration = metCalibration,
+            restingHeartRateBpm = restingHeartRateBpm,
+            userAgeYears = userAgeYears,
+            occupiedStepIntervalsExtra = mutableListOf(),
+            occupiedCadenceIntervalsExtra = mutableListOf(),
+        )
+        if (ok) {
+            val badge = if (cluster.isOverlappingGroup) {
+                HealthConnectSyncBadgeState.SENT_MERGED
+            } else {
+                HealthConnectSyncBadgeState.SENT
+            }
+            cluster.workouts.forEach { updatedStates[it.id] = badge }
+            persistSyncStatesToDb(context, updatedStates, nowMs)
+            return HealthConnectWorkoutSyncResult(
+                syncedCount = 1,
+                mergedClusterCount = if (cluster.isOverlappingGroup) 1 else 0,
+                updatedWorkoutStates = updatedStates,
+                syncedAtMillis = nowMs,
+            )
+        }
+        return HealthConnectWorkoutSyncResult(failedCount = 1, syncedAtMillis = nowMs)
+    }
+
+    /**
+     * Explicitly exports a user-approved cluster (e.g., after rectifying a pack-weight / terrain
+     * conflict or confirming a short ruck / manual send) and updates Room sync status badges.
+     */
+    suspend fun exportApprovedClusterToHealthConnect(
+        context: Context,
+        cluster: OverlapCluster,
+        override: WorkoutMergeOverride? = null,
+        metCalibration: CorrectedMetCalibration = CorrectedMetCalibration.STANDARD,
+        restingHeartRateBpm: Int? = null,
+        userAgeYears: Int = Vo2MaxCalculator.DEFAULT_AGE_YEARS,
+    ): Boolean {
+        if (!isAvailable(context)) return false
+        val state = getConnectionState(context)
+        if (!state.canWriteWorkouts) return false
+
+        val ok = exportClusterToHealthConnectInternal(
+            context = context,
+            cluster = cluster,
+            override = override,
+            metCalibration = metCalibration,
+            restingHeartRateBpm = restingHeartRateBpm,
+            userAgeYears = userAgeYears,
+            occupiedStepIntervalsExtra = mutableListOf(),
+            occupiedCadenceIntervalsExtra = mutableListOf(),
+        )
+        if (ok) {
+            val nowMs = System.currentTimeMillis()
+            val badge = if (cluster.isOverlappingGroup) {
+                HealthConnectSyncBadgeState.SENT_MERGED
+            } else {
+                HealthConnectSyncBadgeState.SENT
+            }
+            val states = cluster.workouts.associate { it.id to badge }
+            persistSyncStatesToDb(context, states, nowMs)
+        }
+        return ok
+    }
+
+    /**
+     * Batch-exports workouts to Health Connect with automatic overlap deduplication (union merge
+     * for overlapping Phone+Watch recordings), surgical cleanup of absorbed duplicate records,
+     * and safety guardrails holding back unusually short rucks or pack-weight/terrain conflicts
+     * until explicitly approved/rectified by the user.
      */
     suspend fun syncWorkoutsToHealthConnect(
         context: Context,
         workouts: List<Workout>,
         metCalibration: CorrectedMetCalibration = CorrectedMetCalibration.STANDARD,
         restingHeartRateBpm: Int? = null,
+        userAgeYears: Int = Vo2MaxCalculator.DEFAULT_AGE_YEARS,
+        overridesByPrimaryId: Map<String, WorkoutMergeOverride> = emptyMap(),
+        approvedShortClusterPrimaryIds: Set<String> = emptySet(),
     ): HealthConnectWorkoutSyncResult {
         if (!isAvailable(context)) {
             return HealthConnectWorkoutSyncResult(errorMessage = "Health Connect is not available on this device.")
@@ -521,32 +670,241 @@ object HealthConnectManager {
             return HealthConnectWorkoutSyncResult(errorMessage = "Grant Health Connect workout write permissions first.")
         }
 
+        val realWorkouts = workouts.filter { !TestRuckDataGenerator.isTestWorkoutId(it.id) }
+        val clusters = WorkoutUnionMerger.clusterOverlappingWorkouts(realWorkouts)
         var synced = 0
+        var mergedCount = 0
         var skipped = 0
         var failed = 0
+        val heldShort = mutableListOf<OverlapCluster>()
+        val conflicts = mutableListOf<OverlapCluster>()
+        val updatedStates = linkedMapOf<String, HealthConnectSyncBadgeState>()
         val batchStepIntervals = mutableListOf<TimeIntervalMillis>()
         val batchCadenceIntervals = mutableListOf<TimeIntervalMillis>()
+        val nowMs = System.currentTimeMillis()
 
-        workouts.sortedBy { it.startTimeEpochMillis }.forEach { workout ->
-            if (workout.endTimeEpochMillis <= workout.startTimeEpochMillis) {
-                skipped++
+        for (cluster in clusters) {
+            val override = overridesByPrimaryId[cluster.primaryId]
+            if (cluster.conflict.hasConflict && override == null) {
+                conflicts.add(cluster)
+                skipped += cluster.workouts.size
+                cluster.workouts.forEach { updatedStates[it.id] = HealthConnectSyncBadgeState.HELD_CONFLICT }
+                continue
+            }
+            if (cluster.isUnusuallyShort && cluster.primaryId !in approvedShortClusterPrimaryIds) {
+                heldShort.add(cluster)
+                skipped += cluster.workouts.size
+                cluster.workouts.forEach { updatedStates[it.id] = HealthConnectSyncBadgeState.HELD_SHORT }
+                continue
+            }
+
+            val ok = exportClusterToHealthConnectInternal(
+                context = context,
+                cluster = cluster,
+                override = override,
+                metCalibration = metCalibration,
+                restingHeartRateBpm = restingHeartRateBpm,
+                userAgeYears = userAgeYears,
+                occupiedStepIntervalsExtra = batchStepIntervals,
+                occupiedCadenceIntervalsExtra = batchCadenceIntervals,
+            )
+            if (ok) {
+                synced++
+                if (cluster.isOverlappingGroup) mergedCount++
+                val badge = if (cluster.isOverlappingGroup) {
+                    HealthConnectSyncBadgeState.SENT_MERGED
+                } else {
+                    HealthConnectSyncBadgeState.SENT
+                }
+                cluster.workouts.forEach { updatedStates[it.id] = badge }
             } else {
-                val ok = writeWorkoutToHealthConnect(
-                    context = context,
-                    workout = workout,
-                    occupiedStepIntervalsExtra = batchStepIntervals,
-                    occupiedCadenceIntervalsExtra = batchCadenceIntervals,
-                    metCalibration = metCalibration,
-                    restingHeartRateBpm = restingHeartRateBpm,
-                )
-                if (ok) synced++ else failed++
+                failed++
             }
         }
+
+        if (updatedStates.isNotEmpty()) {
+            persistSyncStatesToDb(context, updatedStates, nowMs)
+        }
+
         return HealthConnectWorkoutSyncResult(
             syncedCount = synced,
+            mergedClusterCount = mergedCount,
             skippedCount = skipped,
             failedCount = failed,
+            heldShortClusters = heldShort,
+            conflictClusters = conflicts,
+            updatedWorkoutStates = updatedStates,
+            syncedAtMillis = nowMs,
         )
+    }
+
+    private suspend fun exportClusterToHealthConnectInternal(
+        context: Context,
+        cluster: OverlapCluster,
+        override: WorkoutMergeOverride?,
+        metCalibration: CorrectedMetCalibration,
+        restingHeartRateBpm: Int?,
+        userAgeYears: Int,
+        occupiedStepIntervalsExtra: MutableList<TimeIntervalMillis>,
+        occupiedCadenceIntervalsExtra: MutableList<TimeIntervalMillis>,
+    ): Boolean {
+        val exportWorkout = if (cluster.isOverlappingGroup || override != null) {
+            val merged = WorkoutUnionMerger.mergeWorkouts(
+                workouts = cluster.workouts,
+                override = override,
+                outputId = cluster.primaryId,
+                metCalibration = metCalibration,
+                userAgeYears = userAgeYears,
+                restingHeartRateBpm = restingHeartRateBpm,
+            )
+            // Surgically delete any previously exported Health Connect records for absorbed
+            // secondary workout IDs so Health Connect never sums duplicate calories/distance.
+            if (merged.absorbedWorkoutIds.isNotEmpty()) {
+                val client = HealthConnectClient.getOrCreate(context)
+                val granted = client.permissionController.getGrantedPermissions()
+                for (secWorkout in cluster.workouts.filter { it.id in merged.absorbedWorkoutIds }) {
+                    deleteOwnWorkoutRecords(
+                        client = client,
+                        granted = granted,
+                        workoutId = secWorkout.id,
+                        startMs = secWorkout.startTimeEpochMillis,
+                        endMs = secWorkout.endTimeEpochMillis,
+                    )
+                }
+            }
+            merged.mergedWorkout
+        } else {
+            cluster.primaryGpsWorkout
+        }
+
+        return writeWorkoutToHealthConnect(
+            context = context,
+            workout = exportWorkout,
+            occupiedStepIntervalsExtra = occupiedStepIntervalsExtra,
+            occupiedCadenceIntervalsExtra = occupiedCadenceIntervalsExtra,
+            metCalibration = metCalibration,
+            restingHeartRateBpm = restingHeartRateBpm,
+        )
+    }
+
+    /**
+     * Deletes only THIS app's previously written Health Connect records for [workoutId] using
+     * our deterministic `clientRecordId`s (and own-origin step/cadence chunk prefixes).
+     * Never affects any other app's data.
+     */
+    private suspend fun deleteOwnWorkoutRecords(
+        client: HealthConnectClient,
+        granted: Set<String>,
+        workoutId: String,
+        startMs: Long,
+        endMs: Long,
+    ) {
+        suspend fun deleteSingle(recordType: KClass<out Record>, clientRecordId: String) {
+            if (HealthPermission.getWritePermission(recordType) !in granted) return
+            runCatching {
+                client.deleteRecords(
+                    recordType = recordType,
+                    recordIdsList = emptyList(),
+                    clientRecordIdsList = listOf(clientRecordId),
+                )
+            }
+        }
+
+        deleteSingle(ExerciseSessionRecord::class, "dfg_session_$workoutId")
+        deleteSingle(DistanceRecord::class, "dfg_dist_$workoutId")
+        deleteSingle(ElevationGainedRecord::class, "dfg_elev_$workoutId")
+        deleteSingle(TotalCaloriesBurnedRecord::class, "dfg_totkcal_$workoutId")
+        deleteSingle(ActiveCaloriesBurnedRecord::class, "dfg_kcal_$workoutId")
+        deleteSingle(SpeedRecord::class, "dfg_speed_$workoutId")
+        deleteSingle(PowerRecord::class, "dfg_power_$workoutId")
+        deleteSingle(HeartRateRecord::class, "dfg_hr_$workoutId")
+        deleteSingle(Vo2MaxRecord::class, "dfg_vo2_$workoutId")
+
+        if (HealthPermission.getWritePermission(StepsRecord::class) in granted &&
+            HealthPermission.getReadPermission(StepsRecord::class) in granted &&
+            endMs > startMs
+        ) {
+            val range = TimeRangeFilter.between(
+                Instant.ofEpochMilli(startMs).minusMillis(60_000L),
+                Instant.ofEpochMilli(endMs).plusMillis(60_000L),
+            )
+            val stepPrefix = "dfg_steps_${workoutId}_"
+            runCatching {
+                val stepRecs = readAllPages(client, StepsRecord::class, range)
+                val ownIds = stepRecs
+                    .filter { it.metadata.clientRecordId?.startsWith(stepPrefix) == true }
+                    .map { it.metadata.id }
+                if (ownIds.isNotEmpty()) {
+                    client.deleteRecords(StepsRecord::class, ownIds, emptyList())
+                }
+            }
+            val cadPrefix = "dfg_cadence_${workoutId}_"
+            runCatching {
+                val cadRecs = readAllPages(client, StepsCadenceRecord::class, range)
+                val ownIds = cadRecs
+                    .filter { it.metadata.clientRecordId?.startsWith(cadPrefix) == true }
+                    .map { it.metadata.id }
+                if (ownIds.isNotEmpty()) {
+                    client.deleteRecords(StepsCadenceRecord::class, ownIds, emptyList())
+                }
+            }
+        }
+    }
+
+    private fun loadAllLocalWorkouts(context: Context): List<Workout> {
+        val db = WorkoutDatabase.getDatabase(context.applicationContext)
+        val gson = Gson()
+        val sampleListType = object : TypeToken<List<RuckSample>>() {}.type
+        val splitListType = object : TypeToken<List<MileSplit>>() {}.type
+        return db.workoutDao().getAllWorkoutsSync().map { entity ->
+            val samples: List<RuckSample> = runCatching {
+                gson.fromJson<List<RuckSample>>(entity.samplesJson, sampleListType) ?: emptyList()
+            }.getOrDefault(emptyList())
+            val splits: List<MileSplit> = runCatching {
+                gson.fromJson<List<MileSplit>>(entity.splitsJson, splitListType) ?: emptyList()
+            }.getOrDefault(emptyList())
+            entity.toDomainModel(samples, splits)
+        }
+    }
+
+    private fun persistSyncStatesToDb(
+        context: Context,
+        statesById: Map<String, HealthConnectSyncBadgeState>,
+        syncedAtMillis: Long,
+    ) {
+        if (statesById.isEmpty()) return
+        val db = WorkoutDatabase.getDatabase(context.applicationContext)
+        val dao = db.workoutDao()
+        val gson = Gson()
+        val mapType = object : TypeToken<Map<String, Double>>() {}.type
+        for ((workoutId, badgeState) in statesById) {
+            runCatching {
+                val entity = dao.getWorkoutById(workoutId) ?: return@runCatching
+                val currentMap: MutableMap<String, Double> = try {
+                    if (entity.extraMetricsJson.isBlank() || entity.extraMetricsJson == "{}") {
+                        linkedMapOf()
+                    } else {
+                        MetricKeys.sanitize(gson.fromJson(entity.extraMetricsJson, mapType)).toMutableMap()
+                    }
+                } catch (_: Exception) {
+                    linkedMapOf()
+                }
+                val code = when (badgeState) {
+                    HealthConnectSyncBadgeState.NOT_SENT -> MetricKeys.HC_STATE_NOT_SENT
+                    HealthConnectSyncBadgeState.SENT -> MetricKeys.HC_STATE_SENT
+                    HealthConnectSyncBadgeState.SENT_MERGED -> MetricKeys.HC_STATE_SENT_MERGED
+                    HealthConnectSyncBadgeState.HELD_SHORT -> MetricKeys.HC_STATE_HELD_SHORT
+                    HealthConnectSyncBadgeState.HELD_CONFLICT -> MetricKeys.HC_STATE_HELD_CONFLICT
+                }
+                currentMap[MetricKeys.HEALTH_CONNECT_SYNC_STATE] = code
+                if (badgeState == HealthConnectSyncBadgeState.SENT ||
+                    badgeState == HealthConnectSyncBadgeState.SENT_MERGED
+                ) {
+                    currentMap[MetricKeys.HEALTH_CONNECT_SYNCED_AT_MS] = syncedAtMillis.toDouble()
+                }
+                dao.updateExtraMetricsJson(workoutId, gson.toJson(currentMap))
+            }
+        }
     }
 
     /**

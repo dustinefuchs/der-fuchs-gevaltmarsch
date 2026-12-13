@@ -1,6 +1,8 @@
 package com.example.derfuchsgevaltmarsch.core
 
+import com.example.derfuchsgevaltmarsch.core.calculations.HistoryDisplayItem
 import com.example.derfuchsgevaltmarsch.core.calculations.SplitCalculator
+import com.example.derfuchsgevaltmarsch.core.calculations.WorkoutUnionMerger
 import com.example.derfuchsgevaltmarsch.core.export.CsvExporterImporter
 import com.example.derfuchsgevaltmarsch.core.export.GpxExporter
 import com.example.derfuchsgevaltmarsch.core.export.KmlExporter
@@ -109,10 +111,10 @@ class TestRuckDataGeneratorTest {
     }
 
     @Test
-    fun generatesOneAndHalfYearSpanWith35RucksAndTrendingBodyComposition() {
+    fun generatesOneAndHalfYearSpanWithOverlappingTestPairsAndTrendingBodyComposition() {
         val now = 1_800_000_000_000L
         val workouts = TestRuckDataGenerator.generateSampleWorkouts(nowEpochMillis = now)
-        assertEquals(35, workouts.size)
+        assertEquals(TestRuckDataGenerator.SAMPLE_COUNT, workouts.size)
 
         val sortedWorkouts = workouts.sortedBy { it.startTimeEpochMillis }
         val spanDays = (sortedWorkouts.last().startTimeEpochMillis - sortedWorkouts.first().startTimeEpochMillis) / 86_400_000L
@@ -173,5 +175,31 @@ class TestRuckDataGeneratorTest {
                     speeds.count { it > p05 + spread * 0.70 } >= 5,
             )
         }
+    }
+
+    @Test
+    fun generatesThreeOverlappingFrontTestPairsForMergedStackCleanAndConflictScenarios() {
+        val now = 1_800_000_000_000L
+        val workouts = TestRuckDataGenerator.generateSampleWorkouts(nowEpochMillis = now)
+        val clusters = WorkoutUnionMerger.clusterOverlappingWorkouts(workouts)
+        val overlappingClusters = clusters.filter { it.isOverlappingGroup }
+
+        assertEquals(TestRuckDataGenerator.OVERLAP_TEST_PAIR_COUNT, overlappingClusters.size)
+        // Pair #1 (most recent) is pre-merged SENT_MERGED, Pair #2 is clean unmerged, Pair #3 has pack+terrain conflict
+        val sortedByNewest = overlappingClusters.sortedByDescending { it.startTimeEpochMillis }
+        assertFalse("Pair #1 should have no conflict", sortedByNewest[0].conflict.hasConflict)
+        assertFalse("Pair #2 should have no conflict", sortedByNewest[1].conflict.hasConflict)
+        assertTrue("Pair #3 should have pack weight mismatch", sortedByNewest[2].conflict.packWeightMismatch)
+        assertTrue("Pair #3 should have terrain mismatch", sortedByNewest[2].conflict.terrainMismatch)
+
+        val displayItems = WorkoutUnionMerger.buildHistoryDisplayItems(workouts)
+        val stacks = displayItems.filterIsInstance<HistoryDisplayItem.MergedStack>()
+        assertEquals("Only Pair #1 (SENT_MERGED) should start stacked", 1, stacks.size)
+        assertEquals("Stacked merged pair should be at the very front of History", displayItems.first(), stacks.first())
+        assertEquals(2, stacks.first().memberWorkouts.size)
+        assertTrue(
+            "Tighter-FOM phone recording should be primary GPS",
+            stacks.first().memberWorkouts.first().id.contains("overlap-merged-phone"),
+        )
     }
 }

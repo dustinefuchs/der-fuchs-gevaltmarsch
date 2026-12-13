@@ -42,6 +42,24 @@ object MetricKeys {
     const val BONE_MASS_KG = "bone_mass_kg"
     const val BASAL_METABOLIC_RATE_KCAL_DAY = "bmr_kcal_per_day"
 
+    // GPS Quality (Average Figure of Merit / horizontal accuracy in meters; lower is better)
+    const val GPS_AVG_FOM_METERS = "gps_avg_fom_meters"
+
+    // Health Connect Export State (stored locally in Workout.extraMetrics without DB migration)
+    // 0 = Not sent, 1 = Sent (single), 2 = Sent (merged union), 3 = Held (short ruck), 4 = Held (conflict)
+    const val HEALTH_CONNECT_SYNC_STATE = "hc_sync_state"
+    const val HEALTH_CONNECT_SYNCED_AT_MS = "hc_synced_at_ms"
+
+    const val HC_STATE_NOT_SENT = 0.0
+    const val HC_STATE_SENT = 1.0
+    const val HC_STATE_SENT_MERGED = 2.0
+    const val HC_STATE_HELD_SHORT = 3.0
+    const val HC_STATE_HELD_CONFLICT = 4.0
+
+    // Local Merged Workout Group linking (stacks merged groups cleanly in Workout History)
+    const val MERGED_GROUP_KEY = "merged_group_key"
+    const val IS_MERGED_UNION = "is_merged_union"
+
     /**
      * Returns a defensive, non-null map containing only blank-free keys and finite values.
      * Safe to call on legacy Gson-deserialized maps that may arrive as `null`.

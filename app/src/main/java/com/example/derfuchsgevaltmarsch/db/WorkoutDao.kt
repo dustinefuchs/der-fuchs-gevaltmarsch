@@ -18,8 +18,14 @@ interface WorkoutDao {
     @Query("SELECT * FROM workouts ORDER BY startTimeEpochMillis DESC")
     fun getAllWorkouts(): Flow<List<WorkoutEntity>>
 
+    @Query("SELECT * FROM workouts ORDER BY startTimeEpochMillis DESC")
+    fun getAllWorkoutsSync(): List<WorkoutEntity>
+
     @Query("SELECT * FROM workouts WHERE id = :id")
     fun getWorkoutById(id: String): WorkoutEntity?
+
+    @Query("UPDATE workouts SET extraMetricsJson = :extraMetricsJson WHERE id = :id")
+    fun updateExtraMetricsJson(id: String, extraMetricsJson: String)
 
     @Query("DELETE FROM workouts WHERE id = :id")
     fun deleteWorkout(id: String)

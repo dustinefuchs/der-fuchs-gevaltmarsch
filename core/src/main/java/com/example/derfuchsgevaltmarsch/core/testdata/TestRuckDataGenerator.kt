@@ -6,6 +6,7 @@ import com.example.derfuchsgevaltmarsch.core.calculations.PostWorkoutInsightsCal
 import com.example.derfuchsgevaltmarsch.core.calculations.SplitCalculator
 import com.example.derfuchsgevaltmarsch.core.calculations.Vo2MaxCalculator
 import com.example.derfuchsgevaltmarsch.core.models.BodyCompositionSample
+import com.example.derfuchsgevaltmarsch.core.models.MetricKeys
 import com.example.derfuchsgevaltmarsch.core.models.RuckSample
 import com.example.derfuchsgevaltmarsch.core.models.TerrainType
 import com.example.derfuchsgevaltmarsch.core.models.Workout
@@ -21,17 +22,18 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Generates a realistic 1.5-year (~548 day) dataset of 35 ruck workouts (22 with HR + 13
- * phone-only without HR) across all 7 [TerrainType] options, paired with 35 body-composition
- * check-ins that always include Weight (downward trend), mixed Body Fat % (downward trend),
- * and mixed Muscle Mass % (upward trend).
+ * Generates a realistic 1.5-year (~548 day) dataset of 38 ruck workouts (23 with HR + 15
+ * phone-only without HR) across all 7 [TerrainType] options — including 3 overlapping Phone+Watch
+ * test pairs right at the front of the history (1 already-merged stack, 1 clean unmerged overlap,
+ * and 1 pack-weight/terrain conflict overlap) — paired with 35 body-composition check-ins.
  */
 object TestRuckDataGenerator {
 
     const val TEST_WORKOUT_ID_PREFIX = "test-ruck-"
     const val TEST_BODY_COMP_ID_PREFIX = "test-body-comp-"
-    const val SAMPLE_WITH_HR_COUNT = 22
-    const val SAMPLE_WITHOUT_HR_COUNT = 13
+    const val OVERLAP_TEST_PAIR_COUNT = 3
+    const val SAMPLE_WITH_HR_COUNT = 23
+    const val SAMPLE_WITHOUT_HR_COUNT = 15
     const val SAMPLE_COUNT = SAMPLE_WITH_HR_COUNT + SAMPLE_WITHOUT_HR_COUNT
     const val SAMPLE_BODY_COMP_COUNT = 35
     const val SAMPLE_SPAN_DAYS = 548L // ~1.5 years
@@ -66,8 +68,11 @@ object TestRuckDataGenerator {
         val speedPhaseOffset: Double,
         val baseHeartRate: Int,
         val includeHeartRate: Boolean,
+        val includeSteps: Boolean = true,
         val terrain: TerrainType,
         val sampleIntervalSec: Int,
+        val startTimeOffsetSec: Long = 0L,
+        val extraMetrics: Map<String, Double> = emptyMap(),
         val waypoints: List<Waypoint>,
     )
 
@@ -327,7 +332,8 @@ object TestRuckDataGenerator {
     fun generateSampleWorkouts(nowEpochMillis: Long = System.currentTimeMillis()): List<Workout> {
         val maxHours = scheduleHoursAgo.last().toDouble()
 
-        val scenarios = scheduleHoursAgo.mapIndexed { idx, hoursAgo ->
+        val scenarios = mutableListOf<ScenarioConfig>()
+        scheduleHoursAgo.forEachIndexed { idx, hoursAgo ->
             val template = routeTemplates[idx % routeTemplates.size]
             // progress: 0.0 at 1.5 years ago -> 1.0 today
             val progress = 1.0 - (hoursAgo.toDouble() / maxHours)
@@ -348,34 +354,145 @@ object TestRuckDataGenerator {
                 .roundToInt()
                 .coerceIn(118, 166)
             val bodyWeightKg = bodyWeightForProgress(progress, idx)
+            val waypoints = buildLoopWaypoints(
+                centerLat = template.centerLat,
+                centerLon = template.centerLon,
+                radiusLat = template.baseRadiusLat * distanceScale,
+                radiusLon = template.baseRadiusLon * distanceScale,
+                baseElevationMeters = template.baseElevationMeters,
+                elevationProfile = { t ->
+                    val amp = template.elevAmplitude * (0.85 + 0.25 * cycleMod)
+                    (amp * sin(t * PI)) +
+                        (amp * 0.35 * sin(t * 3.0 * PI)) +
+                        (amp * 0.14 * cos(t * 5.0 * PI))
+                },
+                numControlPoints = 64,
+            )
 
-            ScenarioConfig(
-                id = "${TEST_WORKOUT_ID_PREFIX}${String.format(Locale.US, "%02d", idx + 1)}-${template.slug}",
-                hoursAgo = hoursAgo,
-                packWeightKg = packWeightKg,
-                bodyWeightKg = bodyWeightKg,
-                userAge = 32,
-                targetSpeedMps = speedMps,
-                speedPhaseOffset = (idx * 0.85) % (2.0 * PI),
-                baseHeartRate = if (includeHr) baseHr else 0,
-                includeHeartRate = includeHr,
-                terrain = template.terrain,
-                sampleIntervalSec = 25,
-                waypoints = buildLoopWaypoints(
-                    centerLat = template.centerLat,
-                    centerLon = template.centerLon,
-                    radiusLat = template.baseRadiusLat * distanceScale,
-                    radiusLon = template.baseRadiusLon * distanceScale,
-                    baseElevationMeters = template.baseElevationMeters,
-                    elevationProfile = { t ->
-                        val amp = template.elevAmplitude * (0.85 + 0.25 * cycleMod)
-                        (amp * sin(t * PI)) +
-                            (amp * 0.35 * sin(t * 3.0 * PI)) +
-                            (amp * 0.14 * cos(t * 5.0 * PI))
-                    },
-                    numControlPoints = 64,
+            // Tag the first 3 weekly rucks to serve as the base half of 3 overlapping test pairs:
+            //   idx 0 (4h ago):  Already-merged Phone+Watch stack (SENT_MERGED)
+            //   idx 1 (54h ago): Clean overlapping Phone+Watch pair (NOT_SENT — ready to manually merge)
+            //   idx 2 (132h ago): Pack-weight + Terrain conflict pair (HELD_CONFLICT — tests conflict rectifier)
+            val baseExtras = when (idx) {
+                0 -> mapOf(
+                    MetricKeys.GPS_AVG_FOM_METERS to 7.8,
+                    MetricKeys.HEALTH_CONNECT_SYNC_STATE to MetricKeys.HC_STATE_SENT_MERGED,
+                    MetricKeys.HEALTH_CONNECT_SYNCED_AT_MS to (nowEpochMillis - 3_600_000L).toDouble(),
+                )
+                1 -> mapOf(
+                    MetricKeys.GPS_AVG_FOM_METERS to 3.5,
+                    MetricKeys.HEALTH_CONNECT_SYNC_STATE to MetricKeys.HC_STATE_NOT_SENT,
+                )
+                2 -> mapOf(
+                    MetricKeys.GPS_AVG_FOM_METERS to 7.4,
+                    MetricKeys.HEALTH_CONNECT_SYNC_STATE to MetricKeys.HC_STATE_HELD_CONFLICT,
+                )
+                else -> emptyMap()
+            }
+
+            scenarios.add(
+                ScenarioConfig(
+                    id = "${TEST_WORKOUT_ID_PREFIX}${String.format(Locale.US, "%02d", idx + 1)}-${template.slug}",
+                    hoursAgo = hoursAgo,
+                    packWeightKg = packWeightKg,
+                    bodyWeightKg = bodyWeightKg,
+                    userAge = 32,
+                    targetSpeedMps = speedMps,
+                    speedPhaseOffset = (idx * 0.85) % (2.0 * PI),
+                    baseHeartRate = if (includeHr) baseHr else 0,
+                    includeHeartRate = includeHr,
+                    includeSteps = idx != 1, // idx 1 is the phone-only half of Pair #2
+                    terrain = template.terrain,
+                    sampleIntervalSec = 25,
+                    extraMetrics = baseExtras,
+                    waypoints = waypoints,
                 ),
             )
+
+            // Add the 3 overlapping companion recordings right at the front of the dataset
+            when (idx) {
+                0 -> {
+                    // Pair #1 companion: Phone-only recording with tighter FOM (3.2 m), already merged with idx 0 Watch
+                    scenarios.add(
+                        ScenarioConfig(
+                            id = "${TEST_WORKOUT_ID_PREFIX}01b-overlap-merged-phone",
+                            hoursAgo = hoursAgo,
+                            packWeightKg = packWeightKg,
+                            bodyWeightKg = bodyWeightKg,
+                            userAge = 32,
+                            targetSpeedMps = (speedMps * 1.01).coerceIn(1.15, 2.05),
+                            speedPhaseOffset = (idx * 0.85) % (2.0 * PI),
+                            baseHeartRate = 0,
+                            includeHeartRate = false,
+                            includeSteps = false,
+                            terrain = template.terrain,
+                            sampleIntervalSec = 25,
+                            startTimeOffsetSec = 15L,
+                            extraMetrics = mapOf(
+                                MetricKeys.GPS_AVG_FOM_METERS to 3.2,
+                                MetricKeys.HEALTH_CONNECT_SYNC_STATE to MetricKeys.HC_STATE_SENT_MERGED,
+                                MetricKeys.HEALTH_CONNECT_SYNCED_AT_MS to (nowEpochMillis - 3_600_000L).toDouble(),
+                            ),
+                            waypoints = waypoints,
+                        ),
+                    )
+                }
+                1 -> {
+                    // Pair #2 companion: Watch recording with HR + steps, same pack weight & terrain, unmerged
+                    scenarios.add(
+                        ScenarioConfig(
+                            id = "${TEST_WORKOUT_ID_PREFIX}02b-overlap-clean-watch",
+                            hoursAgo = hoursAgo,
+                            packWeightKg = packWeightKg,
+                            bodyWeightKg = bodyWeightKg,
+                            userAge = 32,
+                            targetSpeedMps = (speedMps * 0.99).coerceIn(1.15, 2.05),
+                            speedPhaseOffset = (idx * 0.85) % (2.0 * PI),
+                            baseHeartRate = baseHr,
+                            includeHeartRate = true,
+                            includeSteps = true,
+                            terrain = template.terrain,
+                            sampleIntervalSec = 25,
+                            startTimeOffsetSec = -12L,
+                            extraMetrics = mapOf(
+                                MetricKeys.GPS_AVG_FOM_METERS to 8.1,
+                                MetricKeys.HEALTH_CONNECT_SYNC_STATE to MetricKeys.HC_STATE_NOT_SENT,
+                            ),
+                            waypoints = waypoints,
+                        ),
+                    )
+                }
+                2 -> {
+                    // Pair #3 companion: Phone-only recording with tighter FOM (3.6 m) AND conflicting pack weight + terrain
+                    val conflictTerrain = if (template.terrain == TerrainType.PAVED_ROAD) {
+                        TerrainType.LIGHT_BRUSH
+                    } else {
+                        TerrainType.PAVED_ROAD
+                    }
+                    scenarios.add(
+                        ScenarioConfig(
+                            id = "${TEST_WORKOUT_ID_PREFIX}03b-overlap-conflict-phone",
+                            hoursAgo = hoursAgo,
+                            packWeightKg = ((packWeightKg + 4.5) * 10.0).roundToInt() / 10.0,
+                            bodyWeightKg = bodyWeightKg,
+                            userAge = 32,
+                            targetSpeedMps = (speedMps * 1.01).coerceIn(1.15, 2.05),
+                            speedPhaseOffset = (idx * 0.85) % (2.0 * PI),
+                            baseHeartRate = 0,
+                            includeHeartRate = false,
+                            includeSteps = false,
+                            terrain = conflictTerrain,
+                            sampleIntervalSec = 25,
+                            startTimeOffsetSec = 18L,
+                            extraMetrics = mapOf(
+                                MetricKeys.GPS_AVG_FOM_METERS to 3.6,
+                                MetricKeys.HEALTH_CONNECT_SYNC_STATE to MetricKeys.HC_STATE_HELD_CONFLICT,
+                            ),
+                            waypoints = waypoints,
+                        ),
+                    )
+                }
+            }
         }
 
         return scenarios.map { synthesizeWorkout(it, nowEpochMillis) }
@@ -417,7 +534,8 @@ object TestRuckDataGenerator {
 
         val estimatedDurationSec = (totalRouteMeters / config.targetSpeedMps).roundToInt()
             .coerceAtLeast(config.sampleIntervalSec * 52)
-        val startTimeMillis = nowEpochMillis - (config.hoursAgo * 3_600_000L) - (estimatedDurationSec * 1000L)
+        val startTimeMillis = nowEpochMillis - (config.hoursAgo * 3_600_000L) -
+            (estimatedDurationSec * 1000L) + (config.startTimeOffsetSec * 1000L)
 
         val samples = mutableListOf<RuckSample>()
         var elapsedSec = 0L
@@ -436,7 +554,11 @@ object TestRuckDataGenerator {
         val initialSpeedMps = (config.targetSpeedMps * 0.82).coerceIn(0.75, 2.50)
         // Typical rucking stride length ~0.76 m, slightly shorter with heavier pack load
         val baseStrideMeters = (0.80 - (config.packWeightKg / 250.0)).coerceIn(0.66, 0.84)
-        val initialCadenceSpm = ((initialSpeedMps / baseStrideMeters) * 60.0).coerceIn(85.0, 155.0)
+        val initialCadenceSpm = if (config.includeSteps) {
+            ((initialSpeedMps / baseStrideMeters) * 60.0).coerceIn(85.0, 155.0)
+        } else {
+            0.0
+        }
         val initialWatts = PandolfCalculator.calculateMetabolicRateWatts(
             bodyWeightKg = config.bodyWeightKg,
             packWeightKg = config.packWeightKg,
@@ -544,9 +666,13 @@ object TestRuckDataGenerator {
 
             val gradeStrideFactor = if (gradePct > 0.0) (1.0 - gradePct * 0.012).coerceAtLeast(0.80) else 1.0
             val stepStrideM = (baseStrideMeters * gradeStrideFactor).coerceIn(0.55, 0.95)
-            val deltaSteps = (actualDeltaDist / stepStrideM).coerceAtLeast(0.0)
+            val deltaSteps = if (config.includeSteps) (actualDeltaDist / stepStrideM).coerceAtLeast(0.0) else 0.0
             stepsSoFarDouble += deltaSteps
-            val sampleCadenceSpm = ((deltaSteps / stepDtSec) * 60.0).coerceIn(75.0, 175.0)
+            val sampleCadenceSpm = if (config.includeSteps) {
+                ((deltaSteps / stepDtSec) * 60.0).coerceIn(75.0, 175.0)
+            } else {
+                0.0
+            }
 
             val hr = if (config.includeHeartRate) {
                 val warmupRamp = (elapsedSec / 300.0).coerceIn(0.0, 1.0)
@@ -687,6 +813,7 @@ object TestRuckDataGenerator {
             totalSteps = totalSteps,
             avgCadenceSpm = avgCadenceSpm,
             avgStrideLengthMeters = avgStrideMeters,
+            extraMetrics = config.extraMetrics,
         )
     }
 

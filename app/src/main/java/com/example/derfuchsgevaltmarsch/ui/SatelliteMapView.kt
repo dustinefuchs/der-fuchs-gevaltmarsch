@@ -96,8 +96,10 @@ import kotlin.math.abs
 private const val ESRI_SATELLITE_LAYER_ID = "esri-satellite-layer"
 private const val ESRI_TOPO_LAYER_ID = "esri-topo-layer"
 
+private const val TRACK_GHOST_SOURCE_ID = "ruck-track-ghost-source"
 private const val TRACK_ROUTE_SOURCE_ID = "ruck-track-route-source"
 
+private const val TRACK_GHOST_LAYER_ID = "ruck-track-ghost-layer"
 private const val TRACK_CASING_LAYER_ID = "ruck-track-casing-layer"
 private const val TRACK_GLOW_LAYER_ID = "ruck-track-glow-layer"
 private const val TRACK_SPEED_LAYER_ID = "ruck-track-speed-layer"
@@ -357,6 +359,8 @@ fun SatelliteMapView(
     initialCameraSnapshot: MapCameraSnapshot? = null,
     onCameraSnapshotChange: ((MapCameraSnapshot) -> Unit)? = null,
     cornerRadius: Dp = if (isFullScreen) 0.dp else 12.dp,
+    activeWindowStartIndex: Int? = null,
+    activeWindowEndIndex: Int? = null,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -582,24 +586,55 @@ fun SatelliteMapView(
         }
     }
 
-    val heatmapTrack = remember(validSamples, minSpeedMps, maxSpeedMps) {
+    val hasTruncatedWindow = !isLiveMode &&
+        samples.size >= 2 &&
+        activeWindowStartIndex != null &&
+        activeWindowEndIndex != null &&
+        (activeWindowStartIndex > 0 || activeWindowEndIndex < samples.lastIndex)
+
+    val activeWindowValidSamples = remember(
+        samples,
+        validSamples,
+        hasTruncatedWindow,
+        activeWindowStartIndex,
+        activeWindowEndIndex,
+    ) {
+        if (!hasTruncatedWindow) {
+            validSamples
+        } else {
+            val safeStart = activeWindowStartIndex.coerceIn(0, samples.lastIndex)
+            val safeEnd = activeWindowEndIndex.coerceIn(safeStart, samples.lastIndex)
+            GpsLocationFilter.filterValidSamples(samples.subList(safeStart, safeEnd + 1))
+        }
+    }
+
+    val heatmapTrack = remember(activeWindowValidSamples, minSpeedMps, maxSpeedMps) {
         SpeedHeatmapPalette.buildContinuousHeatmapTrack(
-            samples = validSamples,
+            samples = activeWindowValidSamples,
             minSpeedMps = minSpeedMps,
             maxSpeedMps = maxSpeedMps,
         )
     }
 
-    // Update single continuous speed-heatmap route line & GPU line-gradient (and one-time
-    // historical bounds fit when not in live mode). Live locked camera updates are handled
+    // Update single continuous speed-heatmap route line & GPU line-gradient (plus dimmed ghosted
+    // full route underneath whenever a truncated timeframe window is active) and perform one-time
+    // historical bounds fit when not in live mode. Live locked camera updates are handled
     // exclusively by the unified locked-camera LaunchedEffect below so compass & GPS never race.
-    LaunchedEffect(heatmapTrack, validSamples, loadedStyle, mapLibreMap, isLiveMode) {
+    LaunchedEffect(heatmapTrack, validSamples, hasTruncatedWindow, loadedStyle, mapLibreMap, isLiveMode) {
         val style = loadedStyle ?: return@LaunchedEffect
         val map = mapLibreMap ?: return@LaunchedEffect
 
+        val ghostSource = style.getSourceAs<GeoJsonSource>(TRACK_GHOST_SOURCE_ID)
         val routeSource = style.getSourceAs<GeoJsonSource>(TRACK_ROUTE_SOURCE_ID)
         val glowLayer = style.getLayerAs<LineLayer>(TRACK_GLOW_LAYER_ID)
         val speedLayer = style.getLayerAs<LineLayer>(TRACK_SPEED_LAYER_ID)
+
+        if (hasTruncatedWindow && validSamples.size >= 2) {
+            val ghostPoints = validSamples.map { Point.fromLngLat(it.longitude, it.latitude) }
+            ghostSource?.setGeoJson(LineString.fromLngLats(ghostPoints))
+        } else {
+            ghostSource?.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
+        }
 
         if (heatmapTrack.points.size >= 2) {
             val allPoints = heatmapTrack.points.map { Point.fromLngLat(it.longitude, it.latitude) }
@@ -608,9 +643,13 @@ fun SatelliteMapView(
             val gradientExpr = buildLineGradientExpression(heatmapTrack.gradientStops)
             glowLayer?.setProperties(PropertyFactory.lineGradient(gradientExpr))
             speedLayer?.setProperties(PropertyFactory.lineGradient(gradientExpr))
+        } else {
+            routeSource?.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
+        }
 
-            if (!isLiveMode && !hasInitializedCamera) {
-                val latLngs = heatmapTrack.points.map { LatLng(it.latitude, it.longitude) }
+        if (!isLiveMode && !hasInitializedCamera) {
+            if (validSamples.size >= 2) {
+                val latLngs = validSamples.map { LatLng(it.latitude, it.longitude) }
                 val minLat = latLngs.minOf { it.latitude }
                 val maxLat = latLngs.maxOf { it.latitude }
                 val minLon = latLngs.minOf { it.longitude }
@@ -623,11 +662,8 @@ fun SatelliteMapView(
                 }
                 hasInitializedCamera = true
                 updateFoxOverlayPosition()
-            }
-        } else if (validSamples.size == 1) {
-            val single = validSamples.first()
-            routeSource?.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
-            if (!isLiveMode && !hasInitializedCamera) {
+            } else if (validSamples.size == 1) {
+                val single = validSamples.first()
                 val pos = CameraPosition.Builder()
                     .target(LatLng(single.latitude, single.longitude))
                     .zoom(DEFAULT_LIVE_ZOOM)
@@ -638,9 +674,15 @@ fun SatelliteMapView(
                 hasInitializedCamera = true
                 updateFoxOverlayPosition()
             }
-        } else {
-            routeSource?.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
         }
+    }
+
+    // Adapt dimmed ghosted full-route tint to Red Night Vision when active
+    LaunchedEffect(loadedStyle, isRedNv) {
+        val style = loadedStyle ?: return@LaunchedEffect
+        style.getLayerAs<LineLayer>(TRACK_GHOST_LAYER_ID)?.setProperties(
+            PropertyFactory.lineColor(if (isRedNv) "#AA3333" else "#CFD8DC"),
+        )
     }
 
     // Single authoritative camera controller for live mode (both initial framing and locked follow).
@@ -949,6 +991,15 @@ fun SatelliteMapView(
                     map.setStyle(Style.Builder().fromJson(esriRasterStyleJson)) { style ->
                         style.transition = TransitionOptions(0L, 0L, false)
 
+                        // Ghosted full-route source rendered dimmed underneath when inspecting
+                        // a truncated timeframe window in Workout Details.
+                        style.addSource(
+                            GeoJsonSource(
+                                TRACK_GHOST_SOURCE_ID,
+                                GeoJsonOptions().withTolerance(0.2f),
+                            ),
+                        )
+
                         // Single continuous GeoJsonSource with lineMetrics enabled so GPU line-gradient
                         // renders seamlessly at every zoom level without dropping zoomed-out segments.
                         style.addSource(
@@ -961,6 +1012,25 @@ fun SatelliteMapView(
                         )
 
                         val initialGradient = buildLineGradientExpression(emptyList())
+
+                        // Dimmed ghosted full-route underlay (visible only when a truncated timeframe window is active)
+                        style.addLayer(
+                            LineLayer(TRACK_GHOST_LAYER_ID, TRACK_GHOST_SOURCE_ID).withProperties(
+                                PropertyFactory.lineColor(if (isRedNv) "#AA3333" else "#CFD8DC"),
+                                PropertyFactory.lineOpacity(0.42f),
+                                PropertyFactory.lineWidth(
+                                    Expression.interpolate(
+                                        Expression.linear(),
+                                        Expression.zoom(),
+                                        Expression.stop(9.0, 2.6f),
+                                        Expression.stop(13.0, 3.6f),
+                                        Expression.stop(17.0, 4.6f),
+                                    ),
+                                ),
+                                PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                                PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+                            ),
+                        )
 
                         // Zoom-adaptive subtle dark casing underneath for contrast without overpowering
                         // the heatmap colors when zoomed out

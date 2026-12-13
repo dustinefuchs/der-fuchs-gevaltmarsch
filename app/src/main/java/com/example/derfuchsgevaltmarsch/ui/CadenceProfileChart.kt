@@ -50,16 +50,23 @@ fun CadenceProfileChart(
     samples: List<RuckSample>,
     modifier: Modifier = Modifier,
     selectedSampleIndex: Int = 0,
+    minSpeedMpsOverride: Double? = null,
+    maxSpeedMpsOverride: Double? = null,
 ) {
     val validCadences = remember(samples) {
         samples.mapNotNull { sample -> sample.cadenceSpm.takeIf { it.isFinite() && it > 0.0 } }
     }
     if (samples.isEmpty() || validCadences.isEmpty()) return
 
-    val continuousCadences = remember(samples) { buildContinuousCadenceSeries(samples) }
-    val (minSpeedMps, maxSpeedMps) = remember(samples) {
+    val rawContinuousCadences = remember(samples) { buildContinuousCadenceSeries(samples) }
+    val continuousCadences = remember(rawContinuousCadences) {
+        smoothCadenceSeries(rawContinuousCadences, windowRadius = 2)
+    }
+    val (computedMinSpeed, computedMaxSpeed) = remember(samples) {
         SpeedHeatmapPalette.computeSpeedBounds(samples)
     }
+    val minSpeedMps = minSpeedMpsOverride ?: computedMinSpeed
+    val maxSpeedMps = maxSpeedMpsOverride ?: computedMaxSpeed
     val smoothedSpeeds = remember(samples) {
         SpeedHeatmapPalette.smoothSpeeds(samples)
     }
@@ -327,4 +334,28 @@ internal fun buildContinuousCadenceSeries(samples: List<RuckSample>): List<Doubl
         }
     }
     return result.toList()
+}
+
+/**
+ * Applies a gentle symmetric triangular (Bartlett) moving average across a continuous cadence
+ * series so hardware step-counter batch quantization renders as a smooth stride cadence curve.
+ */
+internal fun smoothCadenceSeries(series: List<Double>, windowRadius: Int = 2): List<Double> {
+    if (series.size <= 2 || windowRadius <= 0) return series
+    val radius = windowRadius.coerceAtMost(series.size / 2)
+    val smoothed = DoubleArray(series.size)
+    for (i in series.indices) {
+        var weightedSum = 0.0
+        var weightTotal = 0.0
+        val start = (i - radius).coerceAtLeast(0)
+        val end = (i + radius).coerceAtMost(series.lastIndex)
+        for (j in start..end) {
+            val weight = (radius + 1 - kotlin.math.abs(j - i)).toDouble()
+            val value = series[j].takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+            weightedSum += value * weight
+            weightTotal += weight
+        }
+        smoothed[i] = if (weightTotal > 0.0) weightedSum / weightTotal else series[i]
+    }
+    return smoothed.toList()
 }

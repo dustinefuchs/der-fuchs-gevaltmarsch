@@ -34,6 +34,7 @@ import com.example.derfuchsgevaltmarsch.core.calculations.AutoPauseReason
 import com.example.derfuchsgevaltmarsch.core.calculations.CorrectedMetCalibration
 import com.example.derfuchsgevaltmarsch.core.calculations.ElevationTracker
 import com.example.derfuchsgevaltmarsch.core.calculations.GpsLocationFilter
+import com.example.derfuchsgevaltmarsch.core.calculations.GradeEstimator
 import com.example.derfuchsgevaltmarsch.core.calculations.KeytelCalculator
 import com.example.derfuchsgevaltmarsch.core.calculations.PandolfCalculator
 import com.example.derfuchsgevaltmarsch.core.calculations.PostWorkoutInsightsCalculator
@@ -163,7 +164,7 @@ class RuckTrackingService : Service(), SensorEventListener {
     private var lastTrackLon: Double = Double.NaN
     private var satellitesInUse: Int = 0
 
-    private val gradeWindow = ArrayDeque<Pair<Double, Double>>() // (distanceMeters, elevationMeters)
+    private val gradeEstimator = GradeEstimator()
     private var currentHeartRate: Int = 0
 
     private var totalDistanceMeters: Double = 0.0
@@ -275,7 +276,7 @@ class RuckTrackingService : Service(), SensorEventListener {
         lastTrackLon = Double.NaN
         satellitesInUse = 0
 
-        gradeWindow.clear()
+        gradeEstimator.reset()
 
         totalDistanceMeters = 0.0
         totalElevationGainMeters = 0.0
@@ -347,11 +348,12 @@ class RuckTrackingService : Service(), SensorEventListener {
         startTimeMillis = now
         pausedAccumulatedMs = 0L
         lastPauseTimeMs = 0L
+        gpsFilter.resetSessionFom()
         elevationTracker.markRebaselineOnNextReading()
         stepCadenceTracker.reset()
         autoPauseDetector.reset()
         isAutoPausedSession = false
-        gradeWindow.clear()
+        gradeEstimator.reset()
         synchronized(samples) {
             samples.clear()
         }
@@ -415,7 +417,7 @@ class RuckTrackingService : Service(), SensorEventListener {
         _trackingState.value = TrackingState.TRACKING
         elevationTracker.markRebaselineOnNextReading()
         stepCadenceTracker.markRebaselineOnNextReading()
-        gradeWindow.clear()
+        gradeEstimator.reset()
         _liveMetrics.value = _liveMetrics.value.copy(
             isAutoPaused = false,
             autoPauseReason = AutoPauseReason.NONE,
@@ -491,6 +493,7 @@ class RuckTrackingService : Service(), SensorEventListener {
                 put(MetricKeys.MAX_POWER_WATTS, powerValues.max())
             }
             userRestingHeartRate?.let { put(MetricKeys.RESTING_HR_BPM, it.toDouble()) }
+            gpsFilter.averageAcceptedAccuracyMeters?.let { put(MetricKeys.GPS_AVG_FOM_METERS, it) }
         }
 
         val splits = SplitCalculator.computeSplits(recordedSamples)
@@ -580,19 +583,13 @@ class RuckTrackingService : Service(), SensorEventListener {
         val resolvedElevation = elevationTracker.currentElevationMeters
         totalElevationGainMeters = elevationTracker.totalElevationGainMeters
 
-        // Compute clamped rolling grade over recent movement rather than cumulative elevation gain
-        gradeWindow.addLast(totalDistanceMeters to resolvedElevation)
-        while (gradeWindow.size > 15) {
-            gradeWindow.removeFirst()
-        }
-        val windowStart = gradeWindow.firstOrNull()
-        val windowDist = if (windowStart != null) totalDistanceMeters - windowStart.first else 0.0
-        val windowEle = if (windowStart != null) resolvedElevation - windowStart.second else 0.0
-        val grade = if (currentSpeed > 0.35 && windowDist >= 10.0) {
-            ((windowEle / windowDist) * 100.0).coerceIn(-25.0, 35.0)
-        } else {
-            0.0
-        }
+        // Compute distance-based smoothed rolling grade (avoids 0% <-> hill cliff on slow climbs)
+        val grade = gradeEstimator.update(
+            timestampMs = now,
+            totalDistanceMeters = totalDistanceMeters,
+            elevationMeters = resolvedElevation,
+            currentSpeedMps = currentSpeed,
+        )
 
         val metabolicWatts = PandolfCalculator.calculateMetabolicRateWatts(
             bodyWeightKg = bodyWeightKg,
@@ -726,7 +723,7 @@ class RuckTrackingService : Service(), SensorEventListener {
             isAutoPausedSession = false
             elevationTracker.markRebaselineOnNextReading()
             stepCadenceTracker.markRebaselineOnNextReading()
-            gradeWindow.clear()
+            gradeEstimator.reset()
             _trackingState.value = TrackingState.TRACKING
             _liveMetrics.value = _liveMetrics.value.copy(
                 isAutoPaused = false,

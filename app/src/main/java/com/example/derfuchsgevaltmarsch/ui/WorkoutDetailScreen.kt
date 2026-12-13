@@ -2,8 +2,12 @@ package com.example.derfuchsgevaltmarsch.ui
 
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,16 +46,34 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -62,6 +84,7 @@ import com.example.derfuchsgevaltmarsch.core.calculations.PostWorkoutInsightsCal
 import com.example.derfuchsgevaltmarsch.core.calculations.SplitCalculator
 import com.example.derfuchsgevaltmarsch.core.calculations.UnitFormatter
 import com.example.derfuchsgevaltmarsch.core.calculations.Vo2MaxCalculator
+import com.example.derfuchsgevaltmarsch.core.calculations.WorkoutUnionMerger
 import com.example.derfuchsgevaltmarsch.core.export.CsvExporterImporter
 import com.example.derfuchsgevaltmarsch.core.export.GpxExporter
 import com.example.derfuchsgevaltmarsch.core.export.KmlExporter
@@ -78,6 +101,7 @@ import com.example.derfuchsgevaltmarsch.core.models.RuckSample
 import com.example.derfuchsgevaltmarsch.core.models.SettingsProfile
 import com.example.derfuchsgevaltmarsch.core.models.UnitPreferences
 import com.example.derfuchsgevaltmarsch.core.models.Workout
+import com.example.derfuchsgevaltmarsch.core.testdata.TestRuckDataGenerator
 import com.example.derfuchsgevaltmarsch.export.DownloadsFileSaver
 import com.example.derfuchsgevaltmarsch.export.SavedExportFile
 import com.example.derfuchsgevaltmarsch.tracking.PhoneHrGate
@@ -100,6 +124,7 @@ fun WorkoutDetailScreen(
     bodyCompositionSamples: List<BodyCompositionSample> = emptyList(),
     mapType: MapTypePreference = MapTypePreference.SATELLITE,
     csvExportThinningIntervalSec: Int = 10,
+    onHealthConnectBadgeClick: (() -> Unit)? = null,
     onMapTypeChange: (MapTypePreference) -> Unit = {},
     onOpenSettings: () -> Unit = {},
     onBack: () -> Unit,
@@ -205,7 +230,9 @@ fun WorkoutDetailScreen(
         SpeedHeatmapPalette.computeSpeedBounds(workout.samples)
     }
 
-    // Synchronized Time Slider state (0f..1f across workout elapsed time)
+    // Synchronized Sliding Timeframe Box + Discrete Time Slider state
+    // (sliderPosition runs 0f..1f across the currently active timeframe window)
+    var windowRange by remember(workout.id) { mutableStateOf(TimeframeWindowRange.FULL) }
     var sliderPosition by remember(workout.id) { mutableFloatStateOf(0f) }
     var isPlaying by remember(workout.id) { mutableStateOf(false) }
     var isFullScreenMap by remember(workout.id) { mutableStateOf(false) }
@@ -223,9 +250,25 @@ fun WorkoutDetailScreen(
         isPlaying = false
     }
 
-    val selectedSampleIndex = remember(workout.samples, sliderPosition) {
-        findSampleIndexForTimeFraction(workout.samples, sliderPosition)
+    val resolvedWindow = remember(workout.samples, windowRange) {
+        TimeframeWindowMath.resolveWindow(workout.samples, windowRange)
     }
+    val selectedSampleIndex = remember(workout.samples, resolvedWindow, sliderPosition) {
+        TimeframeWindowMath.resolveSampleIndexInWindow(
+            samples = workout.samples,
+            resolvedWindow = resolvedWindow,
+            discreteSliderPosition = sliderPosition,
+        )
+    }
+    val windowSamples = remember(workout.samples, resolvedWindow) {
+        if (workout.samples.isEmpty()) {
+            emptyList()
+        } else {
+            workout.samples.subList(resolvedWindow.startIndex, resolvedWindow.endIndex + 1)
+        }
+    }
+    val localSelectedIndex = (selectedSampleIndex - resolvedWindow.startIndex)
+        .coerceIn(0, (windowSamples.lastIndex).coerceAtLeast(0))
 
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
@@ -257,7 +300,27 @@ fun WorkoutDetailScreen(
                 .padding(horizontal = 12.dp, vertical = 10.dp)
                 .verticalScroll(scrollState, enabled = !isMapGestureActive),
         ) {
-            Text(text = dateStr, fontSize = 13.sp, color = Color.Gray)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = dateStr,
+                    fontSize = 13.sp,
+                    color = Color.Gray,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (!TestRuckDataGenerator.isTestWorkoutId(workout.id)) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    HealthConnectSyncBadge(
+                        state = WorkoutUnionMerger.resolveSyncBadgeState(workout),
+                        onClick = onHealthConnectBadgeClick,
+                    )
+                }
+            }
             Text(
                 text = UnitFormatter.formatDistance(workout.distanceMeters, units.distanceUnit),
                 fontSize = 28.sp,
@@ -450,9 +513,18 @@ fun WorkoutDetailScreen(
                             maxLines = 1,
                         )
                         Text(
-                            text = "Tap ⛶ Full to expand",
+                            text = if (resolvedWindow.isTruncated) {
+                                "${formatElapsedClock(resolvedWindow.windowStartSec)}–${formatElapsedClock(resolvedWindow.windowEndSec)} • ${UnitFormatter.formatDistance(resolvedWindow.windowDistanceMeters, units.distanceUnit)}"
+                            } else {
+                                "Tap ⛶ Full to expand"
+                            },
                             fontSize = 9.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                            fontWeight = if (resolvedWindow.isTruncated) FontWeight.Bold else FontWeight.Normal,
+                            color = if (resolvedWindow.isTruncated) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                            },
                             maxLines = 1,
                         )
                     }
@@ -483,6 +555,8 @@ fun WorkoutDetailScreen(
                                 onCameraSnapshotChange = { savedMapCamera = it },
                                 onToggleFullScreen = { isFullScreenMap = true },
                                 onMapGestureActiveChange = { isMapGestureActive = it },
+                                activeWindowStartIndex = resolvedWindow.startIndex,
+                                activeWindowEndIndex = resolvedWindow.endIndex,
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }
@@ -490,34 +564,40 @@ fun WorkoutDetailScreen(
                 }
             }
 
-            if (workout.samples.isNotEmpty()) {
+            if (windowSamples.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(6.dp))
                 ElevationProfileChart(
-                    samples = workout.samples,
-                    selectedSampleIndex = selectedSampleIndex,
+                    samples = windowSamples,
+                    selectedSampleIndex = localSelectedIndex,
                     elevationUnit = units.elevationUnit,
+                    minSpeedMpsOverride = minSpeedMps,
+                    maxSpeedMpsOverride = maxSpeedMps,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(112.dp),
                 )
             }
 
-            if (hasCadenceData) {
+            if (hasCadenceData && windowSamples.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(6.dp))
                 CadenceProfileChart(
-                    samples = workout.samples,
-                    selectedSampleIndex = selectedSampleIndex,
+                    samples = windowSamples,
+                    selectedSampleIndex = localSelectedIndex,
+                    minSpeedMpsOverride = minSpeedMps,
+                    maxSpeedMpsOverride = maxSpeedMps,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(112.dp),
                 )
             }
 
-            if (hasHeartRate) {
+            if (hasHeartRate && windowSamples.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(6.dp))
                 HeartRateProfileChart(
-                    samples = workout.samples,
-                    selectedSampleIndex = selectedSampleIndex,
+                    samples = windowSamples,
+                    selectedSampleIndex = localSelectedIndex,
+                    minSpeedMpsOverride = minSpeedMps,
+                    maxSpeedMpsOverride = maxSpeedMps,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(112.dp),
@@ -743,8 +823,8 @@ fun WorkoutDetailScreen(
                 }
             }
 
-            // Generous bottom scroll clearance so Insights, Splits, and Export/Share stay completely readable above the floating scrubber
-            Spacer(modifier = Modifier.height(if (workout.samples.size >= 2) 136.dp else 48.dp))
+            // Generous bottom scroll clearance so Insights, Splits, and Export/Share stay completely readable above the floating dual-track scrubber
+            Spacer(modifier = Modifier.height(if (workout.samples.size >= 2) 204.dp else 48.dp))
             Spacer(modifier = Modifier.navigationBarsPadding())
         }
         }
@@ -754,6 +834,8 @@ fun WorkoutDetailScreen(
                 samples = workout.samples,
                 selectedSampleIndex = selectedSampleIndex,
                 sliderPosition = sliderPosition,
+                windowRange = windowRange,
+                resolvedWindow = resolvedWindow,
                 isPlaying = isPlaying,
                 minSpeedMps = minSpeedMps,
                 maxSpeedMps = maxSpeedMps,
@@ -763,6 +845,10 @@ fun WorkoutDetailScreen(
                 onSliderChange = { newPos ->
                     isPlaying = false
                     sliderPosition = newPos
+                },
+                onWindowRangeChange = { nextRange ->
+                    isPlaying = false
+                    windowRange = nextRange
                 },
                 onTogglePlay = {
                     isPlaying = !isPlaying
@@ -779,6 +865,8 @@ fun WorkoutDetailScreen(
                 workout = workout,
                 selectedSampleIndex = selectedSampleIndex,
                 sliderPosition = sliderPosition,
+                windowRange = windowRange,
+                resolvedWindow = resolvedWindow,
                 isPlaying = isPlaying,
                 minSpeedMps = minSpeedMps,
                 maxSpeedMps = maxSpeedMps,
@@ -792,6 +880,10 @@ fun WorkoutDetailScreen(
                     isPlaying = false
                     sliderPosition = next
                 },
+                onWindowRangeChange = { nextRange ->
+                    isPlaying = false
+                    windowRange = nextRange
+                },
                 onTogglePlay = { isPlaying = !isPlaying },
                 onExit = { isFullScreenMap = false },
             )
@@ -804,6 +896,8 @@ private fun WorkoutFullScreenMapOverlay(
     workout: Workout,
     selectedSampleIndex: Int,
     sliderPosition: Float,
+    windowRange: TimeframeWindowRange,
+    resolvedWindow: ResolvedTimeframeWindow,
     isPlaying: Boolean,
     minSpeedMps: Double,
     maxSpeedMps: Double,
@@ -814,6 +908,7 @@ private fun WorkoutFullScreenMapOverlay(
     onSavedMapCameraChange: (MapCameraSnapshot) -> Unit,
     onMapTypeChange: (MapTypePreference) -> Unit,
     onSliderChange: (Float) -> Unit,
+    onWindowRangeChange: (TimeframeWindowRange) -> Unit,
     onTogglePlay: () -> Unit,
     onExit: () -> Unit,
 ) {
@@ -845,7 +940,9 @@ private fun WorkoutFullScreenMapOverlay(
             initialCameraSnapshot = savedMapCamera,
             onCameraSnapshotChange = onSavedMapCameraChange,
             onToggleFullScreen = onExit,
-            bottomOverlayPadding = if (workout.samples.isNotEmpty()) 124.dp else 82.dp,
+            bottomOverlayPadding = if (workout.samples.size >= 2) 158.dp else 82.dp,
+            activeWindowStartIndex = resolvedWindow.startIndex,
+            activeWindowEndIndex = resolvedWindow.endIndex,
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -934,7 +1031,7 @@ private fun WorkoutFullScreenMapOverlay(
                 ) {
                     FilledTonalIconButton(
                         onClick = onTogglePlay,
-                        modifier = Modifier.size(32.dp),
+                        modifier = Modifier.size(30.dp),
                     ) {
                         Text(
                             text = if (isPlaying) "⏸" else "▶",
@@ -953,7 +1050,19 @@ private fun WorkoutFullScreenMapOverlay(
                         ),
                         modifier = Modifier
                             .weight(1f)
-                            .height(34.dp),
+                            .height(30.dp),
+                    )
+                }
+
+                if (workout.samples.size >= 2) {
+                    SlidingTimeframeBar(
+                        samples = workout.samples,
+                        windowRange = windowRange,
+                        resolvedWindow = resolvedWindow,
+                        discreteSliderPosition = sliderPosition,
+                        units = units,
+                        onWindowRangeChange = onWindowRangeChange,
+                        isDarkSurface = true,
                     )
                 }
             } else {
@@ -1049,6 +1158,11 @@ fun FoxTimeScrubberCard(
     onTogglePlay: () -> Unit,
     modifier: Modifier = Modifier,
     hasCadence: Boolean = false,
+    windowRange: TimeframeWindowRange = TimeframeWindowRange.FULL,
+    resolvedWindow: ResolvedTimeframeWindow = remember(samples, windowRange) {
+        TimeframeWindowMath.resolveWindow(samples, windowRange)
+    },
+    onWindowRangeChange: ((TimeframeWindowRange) -> Unit)? = null,
 ) {
     val safeIndex = selectedSampleIndex.coerceIn(0, samples.lastIndex)
     val sample = samples[safeIndex]
@@ -1109,9 +1223,9 @@ fun FoxTimeScrubberCard(
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            // Single compact row: Play/Pause + Slider + Elapsed/Total clock
+            // Row 1: Discrete Time Slider (scrubs with full precision across the active timeframe window)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1151,7 +1265,20 @@ fun FoxTimeScrubberCard(
                 )
             }
 
-            // Compact live scrubber readout strip (Pace | Dist | Elev | [Cad] | [HR])
+            // Row 2: Interactive Sliding Timeframe Box with in-bar timeframe & map distance readout
+            if (onWindowRangeChange != null && samples.size >= 2) {
+                SlidingTimeframeBar(
+                    samples = samples,
+                    windowRange = windowRange,
+                    resolvedWindow = resolvedWindow,
+                    discreteSliderPosition = sliderPosition,
+                    units = units,
+                    onWindowRangeChange = onWindowRangeChange,
+                    isDarkSurface = isDarkContainer || isRedNightVision,
+                )
+            }
+
+            // Row 3: Compact live scrubber readout strip (Pace | Dist | Elev | [Cad] | [HR])
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1208,6 +1335,558 @@ fun FoxTimeScrubberCard(
                     )
                 }
             }
+        }
+    }
+}
+
+private enum class TimeframeDragMode {
+    NONE,
+    LEFT_HANDLE,
+    RIGHT_HANDLE,
+    SLIDE_WINDOW,
+}
+
+@Composable
+internal fun SlidingTimeframeBar(
+    samples: List<RuckSample>,
+    windowRange: TimeframeWindowRange,
+    resolvedWindow: ResolvedTimeframeWindow,
+    discreteSliderPosition: Float,
+    units: UnitPreferences,
+    onWindowRangeChange: (TimeframeWindowRange) -> Unit,
+    isDarkSurface: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val isRedNv = LocalNightMode.current == NightModePreference.RED_NIGHT_VISION
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val textMeasurer = rememberTextMeasurer()
+
+    val accentColor = if (isRedNv) Color(0xFFFF3B30) else Color(0xFFFF9800)
+    val trackBgColor = when {
+        isRedNv -> Color(0xFF140303)
+        isDarkSurface -> Color(0xFF101920)
+        else -> MaterialTheme.colorScheme.surface.copy(alpha = 0.86f)
+    }
+    val trackBorderColor = when {
+        isRedNv -> Color(0x77CC3333)
+        isDarkSurface -> Color.White.copy(alpha = 0.18f)
+        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+    }
+    val timeLineColor = when {
+        isRedNv -> Color(0xFFFF6E66)
+        isDarkSurface -> Color(0xFF64B5F6)
+        else -> Color(0xFF1976D2)
+    }
+    val distanceBarColor = when {
+        isRedNv -> Color(0xFFE53935)
+        isDarkSurface -> Color(0xFF00E676)
+        else -> Color(0xFF2E7D32)
+    }
+    val dimmedFlankColor = when {
+        isRedNv -> Color(0xB3090000)
+        isDarkSurface -> Color(0x99060A0E)
+        else -> Color(0x52101820)
+    }
+    val pillBgColor = when {
+        isRedNv -> Color(0xE61E0505)
+        isDarkSurface -> Color(0xE60D161D)
+        else -> MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
+    }
+    val pillTextColor = when {
+        isRedNv -> Color(0xFFFF6E66)
+        isDarkSurface -> Color.White
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+    val gripTickColor = if (isRedNv) Color(0xFF280505) else Color(0xFF14181D)
+    val mutedResetBg = when {
+        isRedNv -> Color(0xFF1A0505)
+        isDarkSurface -> Color(0xFF131D25)
+        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+    }
+    val mutedResetBorder = when {
+        isRedNv -> Color(0x44CC3333)
+        isDarkSurface -> Color.White.copy(alpha = 0.14f)
+        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
+    }
+    val mutedResetText = when {
+        isRedNv -> Color(0x55FF6E66)
+        isDarkSurface -> Color.White.copy(alpha = 0.30f)
+        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+    }
+
+    val tickLabelStyle = remember {
+        TextStyle(
+            fontSize = 8.sp,
+            lineHeight = 9.sp,
+            fontWeight = FontWeight.Bold,
+            platformStyle = PlatformTextStyle(includeFontPadding = false),
+        )
+    }
+
+    val isKm = units.distanceUnit == DistanceUnit.KILOMETERS
+    val distanceUnitMeters = if (isKm) {
+        SplitCalculator.METERS_PER_KM
+    } else {
+        SplitCalculator.METERS_PER_MILE
+    }
+    val distanceUnitSuffix = if (isKm) "km" else "mi"
+    val timeTicks = remember(resolvedWindow.totalDurationSec) {
+        TimeframeWindowMath.computeTimeLineTicks(resolvedWindow.totalDurationSec)
+    }
+    val distanceTicks = remember(samples, distanceUnitMeters, distanceUnitSuffix) {
+        TimeframeWindowMath.computeDistanceBarTicks(
+            samples = samples,
+            unitMeters = distanceUnitMeters,
+            unitSuffix = distanceUnitSuffix,
+        )
+    }
+
+    val globalCursorFraction = TimeframeWindowMath.resolveGlobalFraction(
+        range = windowRange,
+        discreteSliderPosition = discreteSliderPosition,
+    )
+    val formattedWindowDistance = UnitFormatter.formatDistance(
+        meters = resolvedWindow.windowDistanceMeters,
+        unit = units.distanceUnit,
+    )
+    val inBarLabel = TimeframeWindowMath.formatBarLabel(
+        resolved = resolvedWindow,
+        formattedDistance = formattedWindowDistance,
+        formatClock = ::formatElapsedClock,
+    )
+
+    val latestWindowRange by rememberUpdatedState(windowRange)
+    val latestOnWindowRangeChange by rememberUpdatedState(onWindowRangeChange)
+    var trackWidthPx by remember { mutableIntStateOf(0) }
+    var labelWidthPx by remember { mutableIntStateOf(0) }
+    val handleWidthPx = with(density) { 7.5.dp.toPx() }
+    val handleGrabSlopPx = with(density) { 22.dp.toPx() }
+    val barHeight = 32.dp
+    val scaleHeight = 16.dp
+
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            // 1. External Top Distance Scale: cumulative progress bar + color-matched mile/km ticks & labels above the bar
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(scaleHeight),
+            ) {
+                val w = size.width
+                val h = size.height
+                if (w <= 0f || h <= 0f) return@Canvas
+
+                val boxLeft = (windowRange.startFraction * w).coerceIn(0f, w)
+                val boxRight = (windowRange.endFraction * w).coerceIn(boxLeft, w)
+                val cursorX = (globalCursorFraction * w).coerceIn(0f, w)
+                val distBarHeight = 3.dp.toPx()
+                val distBarTop = h - distBarHeight - 0.5.dp.toPx()
+                val distBarRadius = CornerRadius(1.5.dp.toPx(), 1.5.dp.toPx())
+                val majorTickLen = 3.5.dp.toPx()
+                val minorTickLen = 2.dp.toPx()
+                val labelGapPx = 4.dp.toPx()
+                val edgePadPx = 1.dp.toPx()
+
+                // Full workout distance track
+                drawRoundRect(
+                    color = distanceBarColor.copy(alpha = 0.24f),
+                    topLeft = Offset(0f, distBarTop),
+                    size = Size(w, distBarHeight),
+                    cornerRadius = distBarRadius,
+                )
+                // Active cropped window distance span
+                if (boxRight > boxLeft) {
+                    drawRoundRect(
+                        color = distanceBarColor.copy(alpha = 0.62f),
+                        topLeft = Offset(boxLeft, distBarTop),
+                        size = Size((boxRight - boxLeft).coerceAtLeast(1f), distBarHeight),
+                        cornerRadius = distBarRadius,
+                    )
+                }
+                // Progress fill from window start up to the active Fox cursor
+                val progressEnd = cursorX.coerceIn(boxLeft, boxRight)
+                if (progressEnd > boxLeft + 0.5f) {
+                    drawRoundRect(
+                        color = distanceBarColor.copy(alpha = 0.96f),
+                        topLeft = Offset(boxLeft, distBarTop),
+                        size = Size((progressEnd - boxLeft).coerceAtLeast(1f), distBarHeight),
+                        cornerRadius = distBarRadius,
+                    )
+                }
+
+                var lastLabelRight = Float.NEGATIVE_INFINITY
+                for (tick in distanceTicks) {
+                    val dx = tick.fraction * w
+                    val inWindow = dx in boxLeft..boxRight
+                    val len = if (tick.isMajor) majorTickLen else minorTickLen
+                    val tickAlpha = when {
+                        inWindow && tick.isMajor -> 0.95f
+                        inWindow -> 0.65f
+                        tick.isMajor -> 0.44f
+                        else -> 0.25f
+                    }
+                    drawLine(
+                        color = distanceBarColor.copy(alpha = tickAlpha),
+                        start = Offset(dx, distBarTop),
+                        end = Offset(dx, distBarTop - len),
+                        strokeWidth = if (tick.isMajor) 1.35.dp.toPx() else 0.95.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                    if (tick.isMajor && !tick.label.isNullOrEmpty()) {
+                        val measured = textMeasurer.measure(tick.label, style = tickLabelStyle)
+                        val lw = measured.size.width.toFloat()
+                        val lh = measured.size.height.toFloat()
+                        val lx = (dx - lw / 2f).coerceIn(edgePadPx, (w - lw - edgePadPx).coerceAtLeast(edgePadPx))
+                        if (lx >= lastLabelRight + labelGapPx) {
+                            drawText(
+                                textLayoutResult = measured,
+                                color = distanceBarColor.copy(alpha = if (inWindow) 0.98f else 0.46f),
+                                topLeft = Offset(lx, (distBarTop - majorTickLen - lh - 1.dp.toPx()).coerceAtLeast(0f)),
+                            )
+                            lastLabelRight = lx + lw
+                        }
+                    }
+                }
+            }
+
+            // 2. Clean Interactive Time Cropper Bar (handles + synced Fox cursor + centered timeframe/distance pill)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(barHeight)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(trackBgColor)
+                    .border(1.dp, trackBorderColor, RoundedCornerShape(7.dp))
+                    .onSizeChanged { trackWidthPx = it.width }
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onDoubleTap = {
+                                if (latestWindowRange.isTruncated) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    latestOnWindowRangeChange(TimeframeWindowRange.FULL)
+                                }
+                            },
+                        )
+                    }
+                    .pointerInput(handleGrabSlopPx) {
+                        var activeMode = TimeframeDragMode.NONE
+                        detectHorizontalDragGestures(
+                            onDragStart = { startOffset ->
+                                val w = size.width.toFloat().coerceAtLeast(1f)
+                                val cur = latestWindowRange
+                                val boxLeft = cur.startFraction * w
+                                val boxRight = cur.endFraction * w
+                                val boxWidth = boxRight - boxLeft
+                                val x = startOffset.x
+                                val distLeft = abs(x - boxLeft)
+                                val distRight = abs(x - boxRight)
+
+                                activeMode = when {
+                                    // Wide enough window: generous edge grab zones + wide center slide zone
+                                    boxWidth >= handleGrabSlopPx * 1.6f -> when {
+                                        distLeft <= handleGrabSlopPx && distLeft <= distRight -> TimeframeDragMode.LEFT_HANDLE
+                                        distRight <= handleGrabSlopPx -> TimeframeDragMode.RIGHT_HANDLE
+                                        x in boxLeft..boxRight -> TimeframeDragMode.SLIDE_WINDOW
+                                        else -> {
+                                            // Dragging from a dimmed flank jumps the box center there and slides immediately
+                                            latestOnWindowRangeChange(
+                                                TimeframeWindowMath.centerWindowAt(cur, (x / w).coerceIn(0f, 1f)),
+                                            )
+                                            TimeframeDragMode.SLIDE_WINDOW
+                                        }
+                                    }
+                                    // Narrow window: split cleanly so both resize and center slide remain reachable
+                                    x in (boxLeft - handleGrabSlopPx)..(boxRight + handleGrabSlopPx) -> {
+                                        val third = (boxWidth / 3f).coerceAtLeast(1f)
+                                        when {
+                                            x <= boxLeft + third -> TimeframeDragMode.LEFT_HANDLE
+                                            x >= boxRight - third -> TimeframeDragMode.RIGHT_HANDLE
+                                            else -> TimeframeDragMode.SLIDE_WINDOW
+                                        }
+                                    }
+                                    else -> {
+                                        latestOnWindowRangeChange(
+                                            TimeframeWindowMath.centerWindowAt(cur, (x / w).coerceIn(0f, 1f)),
+                                        )
+                                        TimeframeDragMode.SLIDE_WINDOW
+                                    }
+                                }
+                            },
+                            onDragEnd = { activeMode = TimeframeDragMode.NONE },
+                            onDragCancel = { activeMode = TimeframeDragMode.NONE },
+                            onHorizontalDrag = { change, dragAmount ->
+                                change.consume()
+                                val w = size.width.toFloat().coerceAtLeast(1f)
+                                val deltaFraction = dragAmount / w
+                                val cur = latestWindowRange
+                                val next = when (activeMode) {
+                                    TimeframeDragMode.LEFT_HANDLE ->
+                                        TimeframeWindowMath.applyLeftHandleDrag(cur, deltaFraction)
+                                    TimeframeDragMode.RIGHT_HANDLE ->
+                                        TimeframeWindowMath.applyRightHandleDrag(cur, deltaFraction)
+                                    TimeframeDragMode.SLIDE_WINDOW ->
+                                        TimeframeWindowMath.applySlideDrag(cur, deltaFraction)
+                                    TimeframeDragMode.NONE -> cur
+                                }
+                                if (next != cur) {
+                                    latestOnWindowRangeChange(next)
+                                }
+                            },
+                        )
+                    },
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val w = size.width
+                    val h = size.height
+                    if (w <= 0f || h <= 0f) return@Canvas
+
+                    val boxLeft = (windowRange.startFraction * w).coerceIn(0f, w)
+                    val boxRight = (windowRange.endFraction * w).coerceIn(boxLeft, w)
+                    val boxWidth = (boxRight - boxLeft).coerceAtLeast(handleWidthPx * 2f)
+                    val cursorX = (globalCursorFraction * w)
+                        .coerceIn(handleWidthPx, (w - handleWidthPx).coerceAtLeast(handleWidthPx))
+
+                    // Subtle alignment hairlines carrying external major ticks lightly into the cropper bar
+                    for (tick in distanceTicks) {
+                        if (!tick.isMajor) continue
+                        val dx = tick.fraction * w
+                        val inWindow = dx in boxLeft..boxRight
+                        drawLine(
+                            color = distanceBarColor.copy(alpha = if (inWindow) 0.16f else 0.06f),
+                            start = Offset(dx, 0f),
+                            end = Offset(dx, h * 0.35f),
+                            strokeWidth = 1.dp.toPx(),
+                        )
+                    }
+                    for (tick in timeTicks) {
+                        if (!tick.isMajor) continue
+                        val tx = tick.fraction * w
+                        val inWindow = tx in boxLeft..boxRight
+                        drawLine(
+                            color = timeLineColor.copy(alpha = if (inWindow) 0.16f else 0.06f),
+                            start = Offset(tx, h * 0.65f),
+                            end = Offset(tx, h),
+                            strokeWidth = 1.dp.toPx(),
+                        )
+                    }
+
+                    // Dimmed flanks outside the active timeframe window
+                    if (boxLeft > 0.5f) {
+                        drawRect(
+                            color = dimmedFlankColor,
+                            topLeft = Offset.Zero,
+                            size = Size(boxLeft, h),
+                        )
+                    }
+                    if (boxRight < w - 0.5f) {
+                        drawRect(
+                            color = dimmedFlankColor,
+                            topLeft = Offset(boxRight, 0f),
+                            size = Size((w - boxRight).coerceAtLeast(0f), h),
+                        )
+                    }
+
+                    // Highlighted active timeframe window fill + border
+                    val borderStroke = 1.5.dp.toPx()
+                    drawRoundRect(
+                        color = accentColor.copy(alpha = if (resolvedWindow.isTruncated) 0.12f else 0.06f),
+                        topLeft = Offset(boxLeft, 0f),
+                        size = Size(boxRight - boxLeft, h),
+                        cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx()),
+                    )
+                    drawRoundRect(
+                        color = accentColor,
+                        topLeft = Offset(boxLeft + borderStroke / 2f, borderStroke / 2f),
+                        size = Size(
+                            (boxRight - boxLeft - borderStroke).coerceAtLeast(1f),
+                            (h - borderStroke).coerceAtLeast(1f),
+                        ),
+                        cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx()),
+                        style = Stroke(width = borderStroke),
+                    )
+
+                    // Synced discrete Fox cursor needle inside the overview timeline
+                    drawLine(
+                        color = accentColor,
+                        start = Offset(cursorX, 2.dp.toPx()),
+                        end = Offset(cursorX, h - 2.dp.toPx()),
+                        strokeWidth = 2.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+
+                    // Crisp left & right drag grip handles with double vertical grip ticks
+                    val actualHandleW = handleWidthPx.coerceAtMost(boxWidth / 3f)
+                    val leftHandleX = boxLeft.coerceIn(0f, (w - actualHandleW).coerceAtLeast(0f))
+                    val rightHandleX = (boxRight - actualHandleW).coerceIn(0f, (w - actualHandleW).coerceAtLeast(0f))
+                    val handleRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+
+                    fun drawHandle(xLeft: Float) {
+                        drawRoundRect(
+                            color = accentColor,
+                            topLeft = Offset(xLeft, 0f),
+                            size = Size(actualHandleW, h),
+                            cornerRadius = handleRadius,
+                        )
+                        val tickTop = h * 0.26f
+                        val tickBottom = h * 0.74f
+                        val tickStroke = 1.1.dp.toPx()
+                        val cx = xLeft + actualHandleW / 2f
+                        val dx = (actualHandleW * 0.18f).coerceAtLeast(1.2.dp.toPx())
+                        drawLine(
+                            color = gripTickColor,
+                            start = Offset(cx - dx, tickTop),
+                            end = Offset(cx - dx, tickBottom),
+                            strokeWidth = tickStroke,
+                            cap = StrokeCap.Round,
+                        )
+                        drawLine(
+                            color = gripTickColor,
+                            start = Offset(cx + dx, tickTop),
+                            end = Offset(cx + dx, tickBottom),
+                            strokeWidth = tickStroke,
+                            cap = StrokeCap.Round,
+                        )
+                    }
+
+                    drawHandle(leftHandleX)
+                    drawHandle(rightHandleX)
+                }
+
+                // Timeframe + Map Distance readout rendered cleanly INSIDE the sliding bar itself
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .onSizeChanged { labelWidthPx = it.width }
+                        .graphicsLayer {
+                            val w = trackWidthPx.toFloat()
+                            val lw = labelWidthPx.toFloat()
+                            if (w > 0f && lw > 0f) {
+                                val boxCenter = ((windowRange.startFraction + windowRange.endFraction) / 2f) * w
+                                val margin = handleWidthPx + 4.dp.toPx()
+                                val maxX = (w - lw - margin).coerceAtLeast(margin)
+                                translationX = (boxCenter - lw / 2f).coerceIn(margin, maxX)
+                            }
+                        }
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(pillBgColor)
+                        .padding(horizontal = 5.dp, vertical = 1.5.dp),
+                ) {
+                    Text(
+                        text = inBarLabel,
+                        style = TextStyle(
+                            fontSize = 8.5.sp,
+                            lineHeight = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = pillTextColor,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            // 3. External Bottom Time Scale: color-matched elapsed-time ticks + reference labels below the bar
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(scaleHeight),
+            ) {
+                val w = size.width
+                val h = size.height
+                if (w <= 0f || h <= 0f) return@Canvas
+
+                val boxLeft = (windowRange.startFraction * w).coerceIn(0f, w)
+                val boxRight = (windowRange.endFraction * w).coerceIn(boxLeft, w)
+                val axisY = 1.dp.toPx()
+                val majorTickLen = 4.dp.toPx()
+                val minorTickLen = 2.2.dp.toPx()
+                val labelGapPx = 4.dp.toPx()
+                val edgePadPx = 1.dp.toPx()
+
+                drawLine(
+                    color = timeLineColor.copy(alpha = 0.32f),
+                    start = Offset(0f, axisY),
+                    end = Offset(w, axisY),
+                    strokeWidth = 1.5.dp.toPx(),
+                    cap = StrokeCap.Round,
+                )
+                drawLine(
+                    color = timeLineColor.copy(alpha = 0.95f),
+                    start = Offset(boxLeft, axisY),
+                    end = Offset(boxRight, axisY),
+                    strokeWidth = 2.dp.toPx(),
+                    cap = StrokeCap.Round,
+                )
+
+                var lastLabelRight = Float.NEGATIVE_INFINITY
+                for (tick in timeTicks) {
+                    val tx = tick.fraction * w
+                    val inWindow = tx in boxLeft..boxRight
+                    val len = if (tick.isMajor) majorTickLen else minorTickLen
+                    val tickAlpha = when {
+                        inWindow && tick.isMajor -> 0.95f
+                        inWindow -> 0.65f
+                        tick.isMajor -> 0.42f
+                        else -> 0.25f
+                    }
+                    drawLine(
+                        color = timeLineColor.copy(alpha = tickAlpha),
+                        start = Offset(tx, axisY),
+                        end = Offset(tx, axisY + len),
+                        strokeWidth = if (tick.isMajor) 1.35.dp.toPx() else 0.95.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                    if (tick.isMajor && !tick.label.isNullOrEmpty()) {
+                        val measured = textMeasurer.measure(tick.label, style = tickLabelStyle)
+                        val lw = measured.size.width.toFloat()
+                        val lx = (tx - lw / 2f).coerceIn(edgePadPx, (w - lw - edgePadPx).coerceAtLeast(edgePadPx))
+                        if (lx >= lastLabelRight + labelGapPx) {
+                            drawText(
+                                textLayoutResult = measured,
+                                color = timeLineColor.copy(alpha = if (inWindow) 0.98f else 0.44f),
+                                topLeft = Offset(lx, axisY + majorTickLen + 1.dp.toPx()),
+                            )
+                            lastLabelRight = lx + lw
+                        }
+                    }
+                }
+            }
+        }
+
+        // Static Reset button — permanently anchored on the right (muted when full, active when cropped)
+        val isTruncated = resolvedWindow.isTruncated
+        Box(
+            modifier = Modifier
+                .width(30.dp)
+                .height(barHeight)
+                .clip(RoundedCornerShape(7.dp))
+                .background(if (isTruncated) accentColor.copy(alpha = 0.20f) else mutedResetBg)
+                .border(
+                    width = 1.dp,
+                    color = if (isTruncated) accentColor.copy(alpha = 0.78f) else mutedResetBorder,
+                    shape = RoundedCornerShape(7.dp),
+                )
+                .clickable(enabled = isTruncated) {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onWindowRangeChange(TimeframeWindowRange.FULL)
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "↺",
+                fontSize = 15.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = if (isTruncated) accentColor else mutedResetText,
+            )
         }
     }
 }

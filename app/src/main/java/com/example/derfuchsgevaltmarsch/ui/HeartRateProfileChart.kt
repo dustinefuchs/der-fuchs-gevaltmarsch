@@ -53,15 +53,19 @@ fun HeartRateProfileChart(
     modifier: Modifier = Modifier
         .fillMaxWidth()
         .height(112.dp),
+    minSpeedMpsOverride: Double? = null,
+    maxSpeedMpsOverride: Double? = null,
 ) {
     val validHrs = remember(samples) { samples.map { it.heartRate }.filter { it > 0 } }
     if (samples.isEmpty() || validHrs.isEmpty()) return
 
     // Build a continuous HR series (interpolating any occasional 0-bpm dropouts so the line never drops to zero)
     val continuousHrs = remember(samples) { buildContinuousHeartRateSeries(samples) }
-    val (minSpeedMps, maxSpeedMps) = remember(samples) {
+    val (computedMinSpeed, computedMaxSpeed) = remember(samples) {
         SpeedHeatmapPalette.computeSpeedBounds(samples)
     }
+    val minSpeedMps = minSpeedMpsOverride ?: computedMinSpeed
+    val maxSpeedMps = maxSpeedMpsOverride ?: computedMaxSpeed
     val smoothedSpeeds = remember(samples) {
         SpeedHeatmapPalette.smoothSpeeds(samples)
     }

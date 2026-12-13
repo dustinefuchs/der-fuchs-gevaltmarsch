@@ -51,6 +51,8 @@ fun ElevationProfileChart(
     modifier: Modifier = Modifier
         .fillMaxWidth()
         .height(112.dp),
+    minSpeedMpsOverride: Double? = null,
+    maxSpeedMpsOverride: Double? = null,
 ) {
     if (samples.isEmpty()) return
 
@@ -61,9 +63,11 @@ fun ElevationProfileChart(
     val maxElev = rawMaxElev + 2.0
     val rangeElev = (maxElev - minElev).coerceAtLeast(1.0)
 
-    val (minSpeedMps, maxSpeedMps) = remember(samples) {
+    val (computedMinSpeed, computedMaxSpeed) = remember(samples) {
         SpeedHeatmapPalette.computeSpeedBounds(samples)
     }
+    val minSpeedMps = minSpeedMpsOverride ?: computedMinSpeed
+    val maxSpeedMps = maxSpeedMpsOverride ?: computedMaxSpeed
     val smoothedSpeeds = remember(samples) {
         SpeedHeatmapPalette.smoothSpeeds(samples)
     }

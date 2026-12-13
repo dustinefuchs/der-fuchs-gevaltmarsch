@@ -5,6 +5,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -67,12 +68,16 @@ class GpsLocationFilter(
     private var lastAccuracyMeters: Float = Float.MAX_VALUE
     private var lastDirectGnssTimeMillis: Long = Long.MIN_VALUE
     private var smoothedSpeedMps: Double = 0.0
+    private var acceptedFomSumMeters: Double = 0.0
+    private var acceptedFomCount: Int = 0
 
     val hasValidFix: Boolean get() = hasFix
     val isWarmingUp: Boolean get() = !hasFix && pendingInitialFix != null
     val currentLatitude: Double get() = lastLat
     val currentLongitude: Double get() = lastLon
     val currentAccuracyMeters: Float get() = if (hasFix) lastAccuracyMeters else Float.MAX_VALUE
+    val averageAcceptedAccuracyMeters: Double?
+        get() = if (acceptedFomCount > 0) acceptedFomSumMeters / acceptedFomCount else null
     val warmupAccuracyMeters: Float
         get() = when {
             hasFix -> lastAccuracyMeters
@@ -92,6 +97,17 @@ class GpsLocationFilter(
         lastAccuracyMeters = Float.MAX_VALUE
         lastDirectGnssTimeMillis = Long.MIN_VALUE
         smoothedSpeedMps = 0.0
+        acceptedFomSumMeters = 0.0
+        acceptedFomCount = 0
+    }
+
+    /**
+     * Resets session-level Average GPS Figure of Merit (horizontal accuracy) accumulation
+     * when active tracking begins so pre-start warmup fixes don't skew workout FOM.
+     */
+    fun resetSessionFom() {
+        acceptedFomSumMeters = 0.0
+        acceptedFomCount = 0
     }
 
     fun processFix(fix: RawGpsFix): FilteredGpsUpdate {
@@ -204,6 +220,7 @@ class GpsLocationFilter(
             lastLon = fix.longitude
             lastTimeMillis = fix.timestampMillis
             lastAccuracyMeters = fix.accuracyMeters
+            recordAcceptedFom(fix.accuracyMeters)
             if (fix.isDirectGnss) {
                 lastDirectGnssTimeMillis = fix.timestampMillis
             }
@@ -252,6 +269,7 @@ class GpsLocationFilter(
         if (!isLikelyMoving) {
             // Stationary drift suppression: decay speed to 0 and avoid accumulating fake jitter distance
             lastTimeMillis = max(lastTimeMillis, fix.timestampMillis)
+            recordAcceptedFom(fix.accuracyMeters)
             if (fix.accuracyMeters < lastAccuracyMeters * 0.75f) {
                 // Gently refine stationary anchor when a noticeably tighter lock arrives
                 lastLat += 0.15 * (fix.latitude - lastLat)
@@ -282,16 +300,20 @@ class GpsLocationFilter(
         } else {
             derivedSpeed
         }
+        // Gentle time-constant EMA (tau = 3.5 s, ~0.25 alpha at 1 Hz) damps GPS speed jitter
+        // while remaining responsive to real pace transitions.
+        val speedAlpha = (1.0 - exp(-dtSec / SPEED_EMA_TAU_SECONDS)).coerceIn(0.14, 0.55)
         smoothedSpeedMps = if (smoothedSpeedMps <= 0.05) {
             instantSpeed
         } else {
-            (0.45 * instantSpeed) + (0.55 * smoothedSpeedMps)
+            (speedAlpha * instantSpeed) + ((1.0 - speedAlpha) * smoothedSpeedMps)
         }
 
         lastLat = filteredLat
         lastLon = filteredLon
         lastTimeMillis = max(lastTimeMillis, fix.timestampMillis)
         lastAccuracyMeters = fix.accuracyMeters
+        recordAcceptedFom(fix.accuracyMeters)
 
         return FilteredGpsUpdate(
             accepted = true,
@@ -301,6 +323,13 @@ class GpsLocationFilter(
             smoothedSpeedMps = smoothedSpeedMps,
             accuracyMeters = lastAccuracyMeters,
         )
+    }
+
+    private fun recordAcceptedFom(accuracyMeters: Float) {
+        if (accuracyMeters.isFinite() && accuracyMeters > 0f && accuracyMeters < 500f) {
+            acceptedFomSumMeters += accuracyMeters.toDouble()
+            acceptedFomCount += 1
+        }
     }
 
     private fun rejected(
@@ -328,6 +357,7 @@ class GpsLocationFilter(
         const val DEFAULT_REQUIRED_INITIAL_FIXES = 2
         const val DEFAULT_MAX_SPEED_MPS = 8.5
         const val DIRECT_GNSS_PRIORITY_WINDOW_MILLIS = 3_500L
+        const val SPEED_EMA_TAU_SECONDS = 3.5
         private const val EARTH_RADIUS_METERS = 6_371_000.0
 
         /**

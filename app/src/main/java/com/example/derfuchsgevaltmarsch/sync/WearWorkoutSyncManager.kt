@@ -93,11 +93,13 @@ object WearWorkoutSyncManager {
         if (isNew && syncToHealthConnect && HealthConnectManager.isAvailable(appCtx)) {
             runCatching {
                 val activeProfile = SettingsProfileStorage(appCtx).loadInitialState().activeProfile
-                HealthConnectManager.writeWorkoutToHealthConnect(
+                HealthConnectManager.autoExportWorkoutWithOverlapGuard(
                     context = appCtx,
-                    workout = workout,
+                    targetWorkout = workout,
                     metCalibration = activeProfile.correctedMetCalibration(),
                     restingHeartRateBpm = activeProfile.restingHeartRateBpmOrNull(),
+                    userAgeYears = activeProfile.ageYearsOrNull(workout.startTimeEpochMillis)
+                        ?: com.example.derfuchsgevaltmarsch.core.calculations.Vo2MaxCalculator.DEFAULT_AGE_YEARS,
                 )
             }
         }

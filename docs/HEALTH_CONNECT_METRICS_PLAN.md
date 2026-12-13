@@ -35,8 +35,13 @@ Because Gson populates missing fields on Kotlin `data class`es via `Unsafe` (whi
 ### 1.5 Wear OS Data Layer Compatibility
 - `WorkoutSyncProtocol` GZIPs/un-GZIPs `Workout` JSON and runs `.normalized()` on decode. Older watch APKs talking to newer phone APKs (or vice versa) ignore unknown JSON fields safely.
 
-### 1.6 Overlap-Free Health Connect Writes
+### 1.6 Overlap-Free Health Connect Writes & Export-Time Union Deduplication
 - Every Health Connect record written by *Der Fuchs Gevaltmarsch* uses a deterministic `clientRecordId` (`dfg_<type>_<workoutId>` or `dfg_<type>_<workoutId>_<index>`) so re-syncing updates in place instead of duplicating.
+- **Simultaneous Phone + Watch Overlap Union (`WorkoutUnionMerger`):**
+  1. Overlapping local rucks stay **separate** in local Room history, but on Health Connect export (`autoExportWorkoutWithOverlapGuard` & `syncWorkoutsToHealthConnect`), overlapping clusters are automatically combined into a single duplicate-free union session written under the primary GPS workout's `clientRecordId`.
+  2. **GPS Backbone Priority:** Selects the recording with the lowest recorded Average GPS FOM (`MetricKeys.GPS_AVG_FOM_METERS`, lower = tighter horizontal accuracy) when all GPS candidates record FOM; otherwise falls back to the workout with the most valid GPS samples. Non-overlapping leading/trailing edges are stitched cleanly, real HR is unioned onto the primary timeline (strictly HR-gated), and the best step/cadence donor supplies non-doubled step totals.
+  3. **Surgical Duplicate Cleanup:** When an overlapping group merges on export, `HealthConnectManager.deleteOwnWorkoutRecords` removes only *this app's* previously written Health Connect records for the absorbed secondary IDs so downstream aggregators (e.g., Samsung Health) never double-count calories or distance.
+  4. **Approval Guardrails & Persisted Sync Badges:** Unusually short rucks (`< 120s` or `< 100 m`) and overlapping clusters with Pack Weight (`> 0.25 kg` diff) or Terrain conflicts are held back from automatic export until the user reviews/rectifies and explicitly approves. Sync badge state (`NOT_SENT`, `SENT`, `SENT_MERGED`, `HELD_SHORT`, `HELD_CONFLICT`) is persisted in `Workout.extraMetrics` via `MetricKeys.HEALTH_CONNECT_SYNC_STATE` (`hc_sync_state`) and `MetricKeys.HEALTH_CONNECT_SYNCED_AT_MS` (`hc_synced_at_ms`), while manually merged History stacks link via `MetricKeys.MERGED_GROUP_KEY` (`merged_group_key`) and `MetricKeys.IS_MERGED_UNION` (`is_merged_union`) — all with zero Room schema bump.
 - For **Steps** (`StepsRecord`) and **Cadence** (`StepsCadenceRecord`), `HealthConnectManager` **requires `READ_STEPS` alongside `WRITE_STEPS`**:
   1. Queries all existing `StepsRecord` / `StepsCadenceRecord` in `[workoutStart, workoutEnd]`.
   2. Separates this workout's own prior records (replaced cleanly on re-sync) from all other apps' records (Samsung Health, Wear OS pedometer, Google Fit, etc.) and other local workouts.
