@@ -1,0 +1,42 @@
+import SwiftUI
+import RuckCore
+
+@main
+struct DerFuchsGevaltmarschApp: App {
+    @StateObject private var store = RuckAppStore()
+
+    var body: some Scene {
+        WindowGroup {
+            RootTabView()
+                .environmentObject(store)
+                .preferredColorScheme(RuckPalette.preferredColorScheme(for: store.profileState.nightMode))
+        }
+    }
+}
+
+private struct RootTabView: View {
+    @EnvironmentObject private var store: RuckAppStore
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let palette = RuckPalette.forNightMode(store.profileState.nightMode, colorScheme: colorScheme)
+
+        TabView {
+            RuckHomeView(palette: palette)
+                .tabItem {
+                    Label("Ruck", systemImage: "figure.hiking")
+                }
+
+            HistoryView(palette: palette)
+                .tabItem {
+                    Label("History", systemImage: "clock.arrow.circlepath")
+                }
+
+            ProfileSettingsView(palette: palette)
+                .tabItem {
+                    Label("Profile", systemImage: "person.crop.circle")
+                }
+        }
+        .tint(palette.accent)
+    }
+}
