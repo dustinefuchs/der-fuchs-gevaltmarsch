@@ -38,13 +38,80 @@ jobs:
       - name: Assemble debug APKs
         run: ./gradlew :app:assembleDebug :wear:assembleDebug --stacktrace
 
-  # Uncomment in Phase 3 once iosApp/ is added (or enable earlier to test Apple KMP :core on macOS runners):
-  # ios-tests:
-  #   name: iOS & watchOS KMP Core + App Tests
-  #   runs-on: macos-15
-  #   steps:
-  #     - uses: actions/checkout@v7
-  #     - name: Run KMP :core iOS & watchOS simulator tests
-  #       run: ./gradlew :core:iosSimulatorArm64Test :core:watchosSimulatorArm64Test :core:assembleRuckCoreDebugXCFramework --stacktrace
-  #     - name: Run Xcode unit tests
-  #       run: xcodebuild test -project iosApp/DerFuchsGevaltmarsch.xcodeproj -scheme DerFuchsGevaltmarsch -destination 'platform=iOS Simulator,name=iPhone 16'
+  ios-tests:
+    name: iOS & watchOS KMP Core + Xcode Tests
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 25
+
+      - name: Ensure Android platform 35 is installed for KMP :core
+        run: |
+          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(command -v sdkmanager || true)"
+          fi
+          if [ -n "$SDKMANAGER" ] && [ -x "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+            "$SDKMANAGER" --install "platforms;android-35"
+          fi
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Run KMP :core iOS Simulator tests
+        run: ./gradlew :core:iosSimulatorArm64Test --stacktrace
+
+      - name: Run KMP :core watchOS Simulator tests (when watchOS runtime is available)
+        run: |
+          WATCH_UDID="$(python3 -c '
+          import json, subprocess
+          data = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"]))
+          for rt, devs in data.get("devices", {}).items():
+              if "watchOS" in rt:
+                  for d in devs:
+                      if d.get("isAvailable"):
+                          print(d["udid"]); raise SystemExit(0)
+          ' 2>/dev/null || true)"
+          if [ -n "$WATCH_UDID" ]; then
+            echo "Running watchOS Simulator KMP tests (found simulator $WATCH_UDID)..."
+            ./gradlew :core:watchosSimulatorArm64Test --stacktrace
+          else
+            echo "No watchOS Simulator runtime installed on runner; compiling watchOS Kotlin targets instead."
+            ./gradlew :core:compileKotlinWatchosSimulatorArm64 :core:compileKotlinWatchosArm64 :core:compileKotlinWatchosDeviceArm64 --stacktrace
+          fi
+
+      - name: Assemble RuckCore XCFramework (iOS + watchOS)
+        run: ./gradlew :core:assembleRuckCoreDebugXCFramework --stacktrace
+
+      - name: Run iPhone Xcode unit tests (DerFuchsGevaltmarsch)
+        run: |
+          IPHONE_UDID="$(python3 -c '
+          import json, subprocess
+          data = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"]))
+          for rt, devs in sorted(data.get("devices", {}).items(), reverse=True):
+              if "iOS" in rt:
+                  for d in devs:
+                      if d.get("isAvailable") and "iPhone" in d.get("name", ""):
+                          print(d["udid"]); raise SystemExit(0)
+          ')"
+          echo "Testing DerFuchsGevaltmarsch on iOS Simulator UDID: $IPHONE_UDID"
+          xcodebuild test \
+            -project iosApp/DerFuchsGevaltmarsch.xcodeproj \
+            -scheme DerFuchsGevaltmarsch \
+            -destination "platform=iOS Simulator,id=$IPHONE_UDID" \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Build Apple Watch target (DerFuchsWatch)
+        run: |
+          xcodebuild build \
+            -project iosApp/DerFuchsGevaltmarsch.xcodeproj \
+            -scheme DerFuchsWatch \
+            -destination "generic/platform=watchOS Simulator" \
+            CODE_SIGNING_ALLOWED=NO

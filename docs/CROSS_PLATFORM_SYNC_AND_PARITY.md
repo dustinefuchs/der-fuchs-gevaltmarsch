@@ -1,0 +1,104 @@
+# Cross-Platform Sync & Parity Playbook (Android, Wear OS, iOS, watchOS)
+
+This guide explains how **Der Fuchs Gevaltmarsch** stays synchronized across **Android Phone (`:app`)**, **Wear OS (`:wear`)**, **iPhone (`iosApp/DerFuchsGevaltmarsch`)**, and **Apple Watch (`iosApp/DerFuchsWatch`)** from a single repository — without maintaining separate long-lived `android` and `ios` branches.
+
+---
+
+## 1. Repository & Branch Strategy (Single `main` Branch)
+
+```text
+DerFuchsGevaltmarsch/
+├── core/        ← Kotlin Multiplatform shared engine (Android + iOS + watchOS → RuckCore.xcframework)
+├── app/         ← Android Phone UI (Jetpack Compose, MapLibre, Health Connect, Foreground GPS Service)
+├── wear/        ← Wear OS Watch UI (Wear Compose, Perimeter Compass, Wear Data Layer)
+├── iosApp/      ← Xcode project (iPhone SwiftUI + Apple Watch SwiftUI + XCTests linked to RuckCore)
+└── docs/        ← Architecture, Health Connect / HealthKit schema, and parity roadmap
+```
+
+### Why one `main` branch instead of separate `android` / `ios` branches?
+- **No merge-conflict drift:** Editing a formula or data model in `:core` immediately updates Android, Wear OS, iPhone, and Apple Watch in the same commit.
+- **No duplicate local clones on your Mac:** Open the repository root in **Android Studio** and open `iosApp/DerFuchsGevaltmarsch.xcodeproj` in **Xcode** on the **exact same folder**.
+- **Short-lived feature branches only:** When building a larger feature (e.g., `feat/ios-live-map` or `feat/healthkit-sync`), branch from `main`, test locally, open a PR (so both `android-tests` and `ios-tests` run automatically in GitHub Actions), and merge back to `main`.
+
+---
+
+## 2. How Changes Flow Between Android & Apple
+
+1. **Put all logic in `:core` (`core/src/commonMain`) first:**
+   - Physics & biomechanics (`PandolfCalculator`, `KeytelCalculator`, `CorrectedMetCalculator`, `Vo2MaxCalculator`, `PostWorkoutInsightsCalculator`)
+   - Safety & telemetry (`PackWeightSafety`, `AutoPauseDetector`, `GpsLocationFilter`, `ElevationTracker`, `GradeEstimator`, `LivePowerSmoother`, `StepCadenceTracker`, `SplitCalculator`)
+   - History & merging (`WorkoutUnionMerger`, `HealthConnectOverlapResolver`)
+   - Data & exports (`Workout`, `RuckSample`, `ProfileStoreRepository`, `FullBackupExporterImporter`, `GpxExporter`, `KmlExporter`, `CsvExporterImporter`, `WorkoutSyncProtocol`)
+   - Keep `commonMain` free of `java.*`, `android.*`, or Gson. Add cross-platform unit tests in `core/src/commonTest`.
+2. **Automatic Xcode rebuild when `:core` changes:**
+   - `iosApp/scripts/build_ruckcore_if_needed.sh` runs during Xcode builds.
+   - If you only edited SwiftUI files, it exits in `< 0.1s` (instant Simulator iterations).
+   - If any file in `core/src/` or `core/build.gradle.kts` changed (or on a fresh clone), it automatically runs `./gradlew :core:assembleRuckCoreDebugXCFramework` to refresh `RuckCore.xcframework` for both iPhone and Apple Watch.
+3. **Backward-compatible data everywhere:**
+   - JSON backups (`FullBackupExporterImporter`) and GZIP workout sync payloads (`WorkoutSyncProtocol`) share the exact same schema and `MetricKeys` across Android and Apple — a backup exported from Android can be imported on iOS and vice versa.
+
+---
+
+## 3. Automated GitHub Actions CI (`.github/workflows/ci.yml`)
+
+Every push or pull request to `main` runs **two parallel jobs**:
+
+| CI Job | Runner | What It Verifies |
+|---|---|---|
+| `android-tests` | `ubuntu-latest` | `:core:testAndroidHostTest`, `:app:testDebugUnitTest`, `:wear:testDebugUnitTest`, `:app:assembleDebug`, `:wear:assembleDebug` |
+| `ios-tests` | `macos-15` | `:core:iosSimulatorArm64Test`, `:core:watchosSimulatorArm64Test` (or watchOS native compile), `:core:assembleRuckCoreDebugXCFramework`, iPhone `xcodebuild test` (`DerFuchsGevaltmarschTests`), Apple Watch `xcodebuild build` (`DerFuchsWatch`) |
+
+---
+
+## 4. Living Cross-Platform Feature Parity Checklist
+
+Legend: **Shared** = identical KMP `:core` engine | **Done** = implemented in platform UI | **Next** = planned native UI work
+
+| Capability | `:core` (KMP) | Android Phone (`:app`) | Wear OS (`:wear`) | iPhone (`iosApp`) | Apple Watch (`DerFuchsWatch`) |
+|---|:---:|:---:|:---:|:---:|:---:|
+| Pandolf Power & Calories, Corrected MET, VO2 Max | Shared | Done | Done | Done | Done |
+| Heavy Pack Safety Warning (> 1/3 Body Weight) | Shared | Done | Done | Done | Done |
+| Red Night Vision Theme + Bright-Green Compass `N` | Shared | Done | Done | Done | Done |
+| Profiles, Units, Biometrics Persistence | Shared | Done (`SharedPreferences`) | Done (`DataLayer`) | Done (`NSUserDefaults`) | Done (`NSUserDefaults`) |
+| Animated 5-Zone Pandolf Power Gauge (`hp` / `W`) | Shared | Done | Done | Done | Done (numeric) |
+| Floating Bottom Actions + 1.5s Hold Pocket Lock | — | Done | Done | Done | — |
+| Strict HR Gating (No Fabricated HR) | Shared | Done | Done | Done | Done |
+| Stacked Merged History Cards (`⊕ N Merged`) | Shared | Done | — | Done | — |
+| GPX / KML / CSV / Full JSON Backup Export | Shared | Done | — | GPX verified / Share Sheet Next | — |
+| Native Background GPS + Barometer + Pedometer | Filters Shared | Done (`ForegroundService`) | Done (`WearService`) | Next (`CoreLocation` + `CMAltimeter`) | Next (`HKWorkoutSession` + `CLLocationManager`) |
+| Live Map + Fox Marker + Double-Tap Lock + Half-Compass HUD | Projection Shared | Done (`MapLibre`) | Done (`MapLibre`) | Next (`MapKit` / `MapLibre iOS`) | Next (`MapKit` + Perimeter Compass) |
+| Workout Details Charts + Dual-Scale Sliding Time Scrubber | Math Shared | Done | — | Next (`Swift Charts`) | — |
+| OS Health Sync (Overlap-Free + Union Merge) | Merger Shared | Done (Health Connect) | Syncs via Phone | Next (`HealthKit`) | Next (`HealthKit` + `HKLiveWorkoutBuilder`) |
+| Phone ↔ Watch Live Sync | GZIP Codec Shared | Done (Wear Data Layer) | Done (Wear Data Layer) | Next (`WatchConnectivity` + App Group) | Next (`WatchConnectivity` + App Group) |
+| Local Workout Database | Models Shared | Done (`Room`) | Done (`Room`/files) | Next (`SwiftData` / `SQLite`) | Next (Local queue → Phone) |
+
+---
+
+## 5. Local Verification Commands (Before Committing)
+
+### Android & Wear OS
+```bash
+./gradlew :core:testAndroidHostTest :app:testDebugUnitTest :wear:testDebugUnitTest :app:assembleDebug :wear:assembleDebug
+```
+
+### KMP Apple Core + XCFramework (whenever `:core` changes)
+```bash
+./gradlew :core:iosSimulatorArm64Test
+./gradlew :core:watchosSimulatorArm64Test
+./gradlew :core:assembleRuckCoreDebugXCFramework
+```
+
+### Native Xcode iPhone Tests & Apple Watch Build
+```bash
+xcodebuild test \
+  -project iosApp/DerFuchsGevaltmarsch.xcodeproj \
+  -scheme DerFuchsGevaltmarsch \
+  -destination 'platform=iOS Simulator,name=iPhone 18 Pro' \
+  CODE_SIGNING_ALLOWED=NO
+
+xcodebuild build \
+  -project iosApp/DerFuchsGevaltmarsch.xcodeproj \
+  -scheme DerFuchsWatch \
+  -destination 'generic/platform=watchOS Simulator' \
+  CODE_SIGNING_ALLOWED=NO
+```
