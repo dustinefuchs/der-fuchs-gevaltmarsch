@@ -4,6 +4,7 @@ import RuckCore
 @main
 struct DerFuchsWatchApp: App {
     @StateObject private var store = WatchRuckStore()
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
@@ -16,6 +17,14 @@ struct DerFuchsWatchApp: App {
                     .environmentObject(store)
             }
             .tabViewStyle(.page)
+            .onAppear {
+                store.onSceneActive()
+            }
+            .onChange(of: scenePhase) { _, newPhase in
+                if newPhase == .active {
+                    store.onSceneActive()
+                }
+            }
         }
     }
 }
@@ -61,21 +70,29 @@ struct WatchCompassHudView: View {
             }
 
             // Center tactical telemetry
-            VStack(spacing: 3) {
-                Text("\(Int(store.headingDegrees.rounded()) % 360)°")
-                    .font(.system(size: 11, weight: .bold, design: .monospaced))
-                    .foregroundStyle(compassNorthGreen)
+            VStack(spacing: 2) {
+                HStack(spacing: 4) {
+                    Text("\(Int(store.headingDegrees.rounded()) % 360)°")
+                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                        .foregroundStyle(compassNorthGreen)
+                    Text("•")
+                        .font(.system(size: 9))
+                        .foregroundStyle(secondary)
+                    Text(store.gpsStatusLabel)
+                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                        .foregroundStyle(store.hasGpsLock ? compassNorthGreen : accent)
+                }
 
                 Text(store.formatElapsed(store.elapsedSeconds))
-                    .font(.system(size: 22, weight: .heavy, design: .rounded))
+                    .font(.system(size: 21, weight: .heavy, design: .rounded))
                     .foregroundStyle(primary)
 
                 Text(distStr)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(secondary)
 
                 Text(store.formatPower(store.liveWatts))
-                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                    .font(.system(size: 12, weight: .bold, design: .rounded))
                     .foregroundStyle(accent)
 
                 if store.isHeartRateSynced {
@@ -225,8 +242,38 @@ struct WatchRuckSetupView: View {
                 .buttonStyle(.bordered)
                 .tint(store.isRedNightVision ? .red : .gray)
 
-                Toggle("Simulate HR", isOn: $store.isHeartRateSynced)
+                Toggle("Demo GPS", isOn: $store.useSimulatedGps)
                     .font(.caption)
+                    .disabled(store.isTracking)
+
+                Toggle("Demo HR", isOn: Binding(
+                    get: { store.isHeartRateSynced },
+                    set: { enabled in
+                        store.isHeartRateSynced = enabled
+                        if enabled && store.liveHeartRateBpm <= 40 {
+                            store.liveHeartRateBpm = 142
+                        }
+                    }
+                ))
+                .font(.caption)
+
+                HStack(spacing: 6) {
+                    Text(store.sensorManager.hasLocationPermission ? "GPS ✓" : "GPS ?")
+                        .foregroundStyle(store.sensorManager.hasLocationPermission ? .green : .orange)
+                    Text(store.sensorManager.hasMotionPermission ? "Motion ✓" : "Motion ?")
+                        .foregroundStyle(store.sensorManager.hasMotionPermission ? .green : .secondary)
+                    if store.sensorManager.isWorkoutSessionRunning {
+                        Text("HK ✓")
+                            .foregroundStyle(.green)
+                    }
+                }
+                .font(.caption2.weight(.semibold))
+
+                if store.savedWatchWorkoutCount > 0 {
+                    Text("Saved on Watch: \(store.savedWatchWorkoutCount)")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
             }
             .padding(.horizontal, 6)
         }

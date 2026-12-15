@@ -39,14 +39,14 @@ DerFuchsGevaltmarsch/
 
 ---
 
-## 3. Automated GitHub Actions CI (`.github/workflows/ci.yml`)
+## 3. Automated GitHub Actions CI (`.github/workflows/ci.yml` & `.github/workflows/ios-ci.yml`)
 
-Every push or pull request to `main` runs **two parallel jobs**:
+Pushes and pull requests to `main` run **two independent workflows** (both with `concurrency` auto-cancel and manual `workflow_dispatch` triggers so GitHub hosted macOS queue congestion never blocks Android/Wear status):
 
-| CI Job | Runner | What It Verifies |
-|---|---|---|
-| `android-tests` | `ubuntu-latest` | `:core:testAndroidHostTest`, `:app:testDebugUnitTest`, `:wear:testDebugUnitTest`, `:app:assembleDebug`, `:wear:assembleDebug` |
-| `ios-tests` | `macos-15` | `:core:iosSimulatorArm64Test`, `:core:watchosSimulatorArm64Test` (or watchOS native compile), `:core:assembleRuckCoreDebugXCFramework`, iPhone `xcodebuild test` (`DerFuchsGevaltmarschTests`), Apple Watch `xcodebuild build` (`DerFuchsWatch`) |
+| Workflow & Job | Runner | Trigger | What It Verifies |
+|---|---|---|---|
+| `ci.yml` → `android-tests` | `ubuntu-latest` | Every push / PR to `main` | `:core:testAndroidHostTest`, `:app:testDebugUnitTest`, `:wear:testDebugUnitTest`, `:app:assembleDebug`, `:wear:assembleDebug` |
+| `ios-ci.yml` → `ios-tests` | `macos-latest` | Changes in `core/**`, `iosApp/**`, Gradle files, or manual run | `:core:iosSimulatorArm64Test`, `:core:watchosSimulatorArm64Test` (or watchOS native compile), `:core:assembleRuckCoreDebugXCFramework`, iPhone `xcodebuild test` (`DerFuchsGevaltmarschTests`), Apple Watch `xcodebuild build` (`DerFuchsWatch`) |
 
 ---
 
@@ -65,12 +65,12 @@ Legend: **Shared** = identical KMP `:core` engine | **Done** = implemented in pl
 | Strict HR Gating (No Fabricated HR) | Shared | Done | Done | Done | Done |
 | Stacked Merged History Cards (`⊕ N Merged`) | Shared | Done | — | Done | — |
 | GPX / KML / CSV / Full JSON Backup Export | Shared | Done | — | GPX verified / Share Sheet Next | — |
-| Native Background GPS + Barometer + Pedometer | Filters Shared | Done (`ForegroundService`) | Done (`WearService`) | Next (`CoreLocation` + `CMAltimeter`) | Next (`HKWorkoutSession` + `CLLocationManager`) |
+| Native Background GPS + Barometer + Pedometer | Filters Shared | Done (`ForegroundService`) | Done (`WearService`) | Done (`CoreLocation` + `CLHeading` + `CMAltimeter` + `CMPedometer`) | Done (`CoreLocation` + `CMAltimeter` + `CMPedometer` + `HKWorkoutSession`) |
 | Live Map + Fox Marker + Double-Tap Lock + Half-Compass HUD | Projection Shared | Done (`MapLibre`) | Done (`MapLibre`) | Done (`MapKit` + Half-Compass Dome) | Done (`MapKit` + Fox Marker + `N` Badge) |
 | Workout Details Route Map + Dual-Scale Sliding Time Scrubber | Math Shared | Done | — | Done (Route Map + Dual-Scale Scrubber; `Swift Charts` Next) | — |
-| OS Health Sync (Overlap-Free + Union Merge) | Merger Shared | Done (Health Connect) | Syncs via Phone | Next (`HealthKit`) | Next (`HealthKit` + `HKLiveWorkoutBuilder`) |
+| OS Health Sync (Overlap-Free + Union Merge) | Merger Shared | Done (Health Connect) | Syncs via Phone | Next (`HealthKit`) | Live HR Done (`HKLiveWorkoutBuilder`) / Export Next |
 | Phone ↔ Watch Live Sync | GZIP Codec Shared | Done (Wear Data Layer) | Done (Wear Data Layer) | Next (`WatchConnectivity` + App Group) | Next (`WatchConnectivity` + App Group) |
-| Local Workout Database | Models Shared | Done (`Room`) | Done (`Room`/files) | Next (`SwiftData` / `SQLite`) | Next (Local queue → Phone) |
+| Local Workout Database | Models Shared | Done (`Room`) | Done (`Room`/files) | Done (`LocalWorkoutStore` atomic JSON) | Done (`LocalWorkoutStore` atomic JSON) |
 
 ---
 

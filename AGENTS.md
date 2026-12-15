@@ -51,5 +51,5 @@ This file captures the developer's standing UX, architecture, and workflow prefe
   - `:app`: Android Phone Jetpack Compose UI, foreground tracking service, MapLibre maps, Health Connect.
   - `:wear`: Wear OS Jetpack Compose UI, perimeter compass, Watch Data Layer sync.
   - `iosApp/`: Native Xcode project (`DerFuchsGevaltmarsch.xcodeproj`) with iPhone (`DerFuchsGevaltmarsch`), Apple Watch (`DerFuchsWatch`), and `DerFuchsGevaltmarschTests` targets linked to `RuckCore.xcframework` via `iosApp/scripts/build_ruckcore_if_needed.sh`.
-- Keep all 4 targets synchronized on `main` through `:core`, CI (`.github/workflows/ci.yml` running both `android-tests` and `ios-tests`), and the living parity tracker in `docs/CROSS_PLATFORM_SYNC_AND_PARITY.md`.
+- Keep all 4 targets synchronized on `main` through `:core`, split CI workflows (`.github/workflows/ci.yml` for Android/Wear on Ubuntu and `.github/workflows/ios-ci.yml` for iOS/watchOS on macOS with `concurrency` + `workflow_dispatch`), and the living parity tracker in `docs/CROSS_PLATFORM_SYNC_AND_PARITY.md`.
 - Keep phone and watch settings/biometrics/units synchronized through `:core` models and the Wear Data Layer (and `WatchConnectivity` / App Groups on Apple).

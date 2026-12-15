@@ -128,7 +128,7 @@ struct WatchMapView: View {
         .onAppear {
             snapToFox()
         }
-        .onChange(of: store.currentCoordinate.latitude) { _, _ in
+        .onChange(of: store.locationUpdateSequence) { _, _ in
             if isCameraLocked { snapToFox() }
         }
         .onChange(of: store.headingDegrees) { _, _ in

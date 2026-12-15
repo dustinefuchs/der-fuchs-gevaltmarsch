@@ -17,6 +17,7 @@ struct DerFuchsGevaltmarschApp: App {
 private struct RootTabView: View {
     @EnvironmentObject private var store: RuckAppStore
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         let palette = RuckPalette.forNightMode(store.profileState.nightMode, colorScheme: colorScheme)
@@ -38,5 +39,13 @@ private struct RootTabView: View {
                 }
         }
         .tint(palette.accent)
+        .onAppear {
+            store.onSceneActive()
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .active {
+                store.onSceneActive()
+            }
+        }
     }
 }

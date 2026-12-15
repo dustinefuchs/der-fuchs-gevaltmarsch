@@ -97,4 +97,36 @@ final class RuckCoreBridgeTests: XCTestCase {
         XCTAssertGreaterThan(snapshot.distanceMeters, 100.0)
         XCTAssertEqual(snapshot.headingDegrees, 0.0, accuracy: 1e-6)
     }
+
+    func testLocalWorkoutStorePersistsReloadsAndDeletesAtomically() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("DerFuchsStoreTest-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = LocalWorkoutStore(directoryName: "Workouts", baseDirectory: tempDir)
+        XCTAssertTrue(store.loadAll().isEmpty)
+
+        let generated = TestRuckDataGenerator.shared.generateSampleWorkouts(
+            nowEpochMillis: PlatformSupportKt.currentTimeMillis()
+        )
+        let first = try XCTUnwrap(generated.first)
+        XCTAssertTrue(store.save(first))
+
+        let reloaded = store.loadAll()
+        XCTAssertEqual(reloaded.count, 1)
+        XCTAssertEqual(reloaded.first?.id, first.id)
+        XCTAssertEqual(reloaded.first?.samples.count, first.samples.count)
+        XCTAssertEqual(reloaded.first?.splits.count, first.splits.count)
+
+        // Verify Data <-> KotlinByteArray round-trip with GZIP codec
+        let gzipped = WorkoutSyncProtocol.shared.encodeWorkoutGzip(workout: first)
+        let swiftData = Data(kotlinByteArray: gzipped)
+        let backToKotlin = swiftData.toKotlinByteArray()
+        let decoded = WorkoutSyncProtocol.shared.decodeWorkoutGzip(compressedBytes: backToKotlin)
+        XCTAssertEqual(decoded.id, first.id)
+        XCTAssertEqual(decoded.samples.count, first.samples.count)
+
+        store.delete(id: first.id)
+        XCTAssertTrue(store.loadAll().isEmpty)
+    }
 }

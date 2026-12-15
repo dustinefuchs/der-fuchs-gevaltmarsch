@@ -28,5 +28,21 @@
 	<true/>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Der Fuchs Gevaltmarsch uses GPS on Apple Watch to measure ruck distance, pace, and elevation.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>Der Fuchs Gevaltmarsch tracks GPS distance, pace, and elevation continuously during active Apple Watch rucks.</string>
+	<key>NSMotionUsageDescription</key>
+	<string>Der Fuchs Gevaltmarsch uses the Apple Watch barometer and pedometer to measure elevation gain, steps, and cadence.</string>
+	<key>NSHealthShareUsageDescription</key>
+	<string>Der Fuchs Gevaltmarsch reads live Apple Watch optical heart rate during active ruck sessions.</string>
+	<key>NSHealthUpdateUsageDescription</key>
+	<string>Der Fuchs Gevaltmarsch uses active workout sessions on Apple Watch to record live ruck telemetry.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>location</string>
+	</array>
+	<key>WKBackgroundModes</key>
+	<array>
+		<string>workout-processing</string>
+	</array>
 </dict>
 </plist>

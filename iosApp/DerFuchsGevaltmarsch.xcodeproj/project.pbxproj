@@ -16,11 +16,15 @@
 		C1000000000000000000001A /* RuckMapView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000001A /* RuckMapView.swift */; };
 		C1000000000000000000001B /* PhoneHalfCompassHudView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000001B /* PhoneHalfCompassHudView.swift */; };
 		C1000000000000000000001C /* WorkoutDetailRouteMapView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000001C /* WorkoutDetailRouteMapView.swift */; };
+		C1000000000000000000001D /* AppleSensorManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000001D /* AppleSensorManager.swift */; };
+		C1000000000000000000001E /* LocalWorkoutStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000041 /* LocalWorkoutStore.swift */; };
 		C10000000000000000000017 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000017 /* Assets.xcassets */; };
 		C10000000000000000000019 /* RuckCore.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = B10000000000000000000004 /* RuckCore.xcframework */; };
 		C10000000000000000000021 /* DerFuchsWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000021 /* DerFuchsWatchApp.swift */; };
 		C10000000000000000000022 /* WatchRuckStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000022 /* WatchRuckStore.swift */; };
 		C10000000000000000000025 /* WatchMapView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000025 /* WatchMapView.swift */; };
+		C10000000000000000000026 /* WatchSensorManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000026 /* WatchSensorManager.swift */; };
+		C10000000000000000000027 /* LocalWorkoutStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000041 /* LocalWorkoutStore.swift */; };
 		C10000000000000000000023 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000023 /* Assets.xcassets */; };
 		C10000000000000000000029 /* RuckCore.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = B10000000000000000000004 /* RuckCore.xcframework */; };
 		C10000000000000000000031 /* RuckCoreBridgeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000031 /* RuckCoreBridgeTests.swift */; };
@@ -51,11 +55,14 @@
 		B1000000000000000000001A /* RuckMapView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RuckMapView.swift; sourceTree = "<group>"; };
 		B1000000000000000000001B /* PhoneHalfCompassHudView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneHalfCompassHudView.swift; sourceTree = "<group>"; };
 		B1000000000000000000001C /* WorkoutDetailRouteMapView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutDetailRouteMapView.swift; sourceTree = "<group>"; };
+		B1000000000000000000001D /* AppleSensorManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleSensorManager.swift; sourceTree = "<group>"; };
 		B10000000000000000000017 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		B10000000000000000000018 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		B10000000000000000000021 /* DerFuchsWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DerFuchsWatchApp.swift; sourceTree = "<group>"; };
 		B10000000000000000000022 /* WatchRuckStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchRuckStore.swift; sourceTree = "<group>"; };
 		B10000000000000000000025 /* WatchMapView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchMapView.swift; sourceTree = "<group>"; };
+		B10000000000000000000026 /* WatchSensorManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchSensorManager.swift; sourceTree = "<group>"; };
+		B10000000000000000000041 /* LocalWorkoutStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalWorkoutStore.swift; sourceTree = "<group>"; };
 		B10000000000000000000023 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		B10000000000000000000024 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		B10000000000000000000031 /* RuckCoreBridgeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RuckCoreBridgeTests.swift; sourceTree = "<group>"; };
@@ -92,6 +99,7 @@
 		A10000000000000000000002 = {
 			isa = PBXGroup;
 			children = (
+				A10000000000000000000008 /* Shared */,
 				A10000000000000000000005 /* DerFuchsGevaltmarsch */,
 				A10000000000000000000006 /* DerFuchsWatch */,
 				A10000000000000000000007 /* DerFuchsGevaltmarschTests */,
@@ -130,6 +138,7 @@
 				B1000000000000000000001A /* RuckMapView.swift */,
 				B1000000000000000000001B /* PhoneHalfCompassHudView.swift */,
 				B1000000000000000000001C /* WorkoutDetailRouteMapView.swift */,
+				B1000000000000000000001D /* AppleSensorManager.swift */,
 				B10000000000000000000017 /* Assets.xcassets */,
 				B10000000000000000000018 /* Info.plist */,
 			);
@@ -142,10 +151,19 @@
 				B10000000000000000000021 /* DerFuchsWatchApp.swift */,
 				B10000000000000000000022 /* WatchRuckStore.swift */,
 				B10000000000000000000025 /* WatchMapView.swift */,
+				B10000000000000000000026 /* WatchSensorManager.swift */,
 				B10000000000000000000023 /* Assets.xcassets */,
 				B10000000000000000000024 /* Info.plist */,
 			);
 			path = DerFuchsWatch;
+			sourceTree = "<group>";
+		};
+		A10000000000000000000008 /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				B10000000000000000000041 /* LocalWorkoutStore.swift */,
+			);
+			path = Shared;
 			sourceTree = "<group>";
 		};
 		A10000000000000000000007 /* DerFuchsGevaltmarschTests */ = {
@@ -320,6 +338,8 @@
 				C1000000000000000000001A /* RuckMapView.swift in Sources */,
 				C1000000000000000000001B /* PhoneHalfCompassHudView.swift in Sources */,
 				C1000000000000000000001C /* WorkoutDetailRouteMapView.swift in Sources */,
+				C1000000000000000000001D /* AppleSensorManager.swift in Sources */,
+				C1000000000000000000001E /* LocalWorkoutStore.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -330,6 +350,8 @@
 				C10000000000000000000021 /* DerFuchsWatchApp.swift in Sources */,
 				C10000000000000000000022 /* WatchRuckStore.swift in Sources */,
 				C10000000000000000000025 /* WatchMapView.swift in Sources */,
+				C10000000000000000000026 /* WatchSensorManager.swift in Sources */,
+				C10000000000000000000027 /* LocalWorkoutStore.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

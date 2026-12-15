@@ -151,9 +151,22 @@ struct ProfileSettingsView: View {
 
     private var diagnosticsCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("TEST DATA")
+            Text("SENSORS & TEST DATA")
                 .font(.caption.weight(.bold))
                 .foregroundStyle(palette.secondaryText)
+
+            Toggle(isOn: $store.useSimulatedGps) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Simulated Trail GPS (Demo Mode)")
+                        .font(.subheadline)
+                        .foregroundStyle(palette.primaryText)
+                    Text("OFF uses real CoreLocation GPS, CLHeading, Barometer & Pedometer")
+                        .font(.caption2)
+                        .foregroundStyle(palette.secondaryText)
+                }
+            }
+            .tint(palette.accent)
+            .disabled(store.isTracking)
 
             Button {
                 store.reloadSampleWorkouts()

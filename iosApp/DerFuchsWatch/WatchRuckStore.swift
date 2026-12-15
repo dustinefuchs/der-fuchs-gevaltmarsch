@@ -7,7 +7,44 @@ import RuckCore
 final class WatchRuckStore: ObservableObject {
 
     private let profileStorage = AppleSettingsProfileStorage(suiteName: nil)
+    private let workoutStore = LocalWorkoutStore(directoryName: "DerFuchsWatchWorkouts")
+    let sensorManager = WatchSensorManager()
+
+    // Shared KMP :core telemetry pipeline
+    private let gpsFilter = GpsLocationFilter(
+        maxAccuracyMeters: GpsLocationFilter.companion.DEFAULT_MAX_ACCURACY_METERS,
+        initialLockMaxAccuracyMeters: GpsLocationFilter.companion.INITIAL_LOCK_MAX_ACCURACY_METERS,
+        initialFallbackAccuracyMeters: GpsLocationFilter.companion.INITIAL_FALLBACK_ACCURACY_METERS,
+        initialFallbackDelayMillis: GpsLocationFilter.companion.INITIAL_FALLBACK_DELAY_MILLIS,
+        maxSpeedMps: GpsLocationFilter.companion.DEFAULT_MAX_SPEED_MPS,
+        requiredInitialFixes: GpsLocationFilter.companion.DEFAULT_REQUIRED_INITIAL_FIXES
+    )
+    private let elevationTracker = ElevationTracker()
+    private let gradeEstimator = GradeEstimator(
+        targetSpanMeters: GradeEstimator.companion.TARGET_SPAN_METERS,
+        minValidSpanMeters: GradeEstimator.companion.MIN_VALID_SPAN_METERS,
+        maxWindowAgeMs: GradeEstimator.companion.MAX_WINDOW_AGE_MS,
+        gradeEmaTauSec: GradeEstimator.companion.GRADE_EMA_TAU_SEC,
+        stationaryDecayTauSec: GradeEstimator.companion.STATIONARY_DECAY_TAU_SEC
+    )
+    private let stepCadenceTracker = StepCadenceTracker(
+        cadenceWindowMillis: StepCadenceTracker.companion.DEFAULT_CADENCE_WINDOW_MS,
+        staleCadenceTimeoutMillis: StepCadenceTracker.companion.DEFAULT_STALE_TIMEOUT_MS
+    )
+    private let autoPauseDetector = AutoPauseDetector(
+        lowSpeedWindowMs: AutoPauseDetector.companion.DEFAULT_LOW_SPEED_WINDOW_MS,
+        noLocationTimeoutMs: AutoPauseDetector.companion.DEFAULT_NO_LOCATION_TIMEOUT_MS,
+        gpsStaleThresholdMs: AutoPauseDetector.companion.DEFAULT_GPS_STALE_THRESHOLD_MS,
+        lowSpeedThresholdMps: AutoPauseDetector.companion.DEFAULT_LOW_SPEED_THRESHOLD_MPS,
+        resumeWindowMs: AutoPauseDetector.companion.DEFAULT_RESUME_WINDOW_MS,
+        resumeSpeedThresholdMps: AutoPauseDetector.companion.DEFAULT_RESUME_SPEED_THRESHOLD_MPS,
+        strongResumeSpeedMps: AutoPauseDetector.companion.DEFAULT_STRONG_RESUME_SPEED_MPS,
+        requiredStrongResumeTicks: AutoPauseDetector.companion.DEFAULT_REQUIRED_STRONG_RESUME_TICKS,
+        minResumeWindowSamples: AutoPauseDetector.companion.DEFAULT_MIN_RESUME_WINDOW_SAMPLES
+    )
+    private let powerSmoother = LivePowerSmoother(tauSeconds: LivePowerSmoother.companion.DEFAULT_TAU_SECONDS)
     private var timerCancellable: AnyCancellable?
+    private var sensorChangeCancellable: AnyCancellable?
     private static let defaultOrigin = CLLocationCoordinate2D(latitude: 38.9182, longitude: -104.8442)
 
     @Published var profileState: ProfileStoreState
@@ -17,24 +54,113 @@ final class WatchRuckStore: ObservableObject {
 
     @Published var isTracking: Bool = false
     @Published var isPaused: Bool = false
+    @Published var isAutoPaused: Bool = false
+    @Published var isManuallyPaused: Bool = false
     @Published var elapsedSeconds: Int64 = 0
     @Published var distanceMeters: Double = 0.0
+    @Published var elevationGainMeters: Double = 0.0
+    @Published var currentElevationMeters: Double = 0.0
+    @Published var currentSpeedMps: Double = 0.0
+    @Published var currentGradePercent: Double = 0.0
+    @Published var caloriesPandolfKcal: Double = 0.0
+    @Published var caloriesHeartRateKcal: Double = 0.0
     @Published var liveWatts: Double = 0.0
+    @Published var hasGpsLock: Bool = false
+    @Published var gpsAccuracyMeters: Double? = nil
+    @Published var hasHardwareCompassHeading: Bool = false
+    @Published var locationUpdateSequence: Int = 0
+    @Published var useSimulatedGps: Bool = false
+
+    // Strict HR gating: stays false until genuine optical Watch HR (or explicit demo toggle) arrives
     @Published var isHeartRateSynced: Bool = false
-    @Published var liveHeartRateBpm: Int32 = 142
+    @Published var liveHeartRateBpm: Int32 = 0
 
     // Live GPS coordinates for Apple Watch Map page
     @Published var currentCoordinate: CLLocationCoordinate2D = defaultOrigin
-    @Published var routeCoordinates: [CLLocationCoordinate2D] = [defaultOrigin]
+    @Published var routeCoordinates: [CLLocationCoordinate2D] = []
+    @Published var savedWatchWorkoutCount: Int = 0
 
     @Published var pendingHeavyPackAssessment: PackWeightSafetyAssessment? = nil
+
+    private var liveSamples: [RuckSample] = []
+    private var trackingStartedAtMs: Int64 = 0
+    private var lastValidGpsTimestampMs: Int64 = 0
+    private var hrSum: Int64 = 0
+    private var hrCount: Int = 0
+    private var maxHrRecorded: Int32 = 0
 
     init() {
         let loaded = profileStorage.loadInitialState()
         self.profileState = loaded
         self.packWeightKg = loaded.lastRuckDefaults.packWeightKg
         self.terrain = loaded.lastRuckDefaults.terrain
+        self.savedWatchWorkoutCount = workoutStore.loadAll().count
+        wireSensorCallbacks()
+        sensorChangeCancellable = sensorManager.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
         recomputePower()
+    }
+
+    /// Invoked once the watchOS scene is active so Location -> Motion & Fitness -> HealthKit
+    /// prompts are displayed reliably in sequence before the user starts a ruck.
+    func onSceneActive() {
+        sensorManager.requestPermissionsAndWarmUp()
+    }
+
+    var gpsStatusLabel: String {
+        if useSimulatedGps {
+            return "SIM GPS"
+        }
+        if !sensorManager.hasLocationPermission {
+            return "ALLOW GPS"
+        }
+        if hasGpsLock, let acc = gpsAccuracyMeters {
+            return String(format: "GPS ±%.0fm", acc)
+        }
+        return "GPS…"
+    }
+
+    private func wireSensorCallbacks() {
+        sensorManager.onLocationUpdate = { [weak self] location in
+            Task { @MainActor in
+                self?.handleRealLocation(location)
+            }
+        }
+        sensorManager.onHeadingUpdate = { [weak self] trueDeg, magDeg in
+            Task { @MainActor in
+                guard let self, !self.useSimulatedGps else { return }
+                if let h = trueDeg ?? magDeg {
+                    self.hasHardwareCompassHeading = true
+                    self.headingDegrees = h
+                }
+            }
+        }
+        sensorManager.onBarometerPressureHpa = { [weak self] hpa, nowMs in
+            Task { @MainActor in
+                guard let self, self.isTracking, !self.useSimulatedGps else { return }
+                self.elevationTracker.recordBarometerPressure(pressureHpa: hpa, timestampMillis: nowMs)
+                if self.elevationTracker.hasElevationFix {
+                    self.currentElevationMeters = self.elevationTracker.currentElevationMeters
+                    if !self.isPaused {
+                        self.elevationGainMeters = self.elevationTracker.totalElevationGainMeters
+                    }
+                }
+            }
+        }
+        sensorManager.onPedometerSteps = { [weak self] steps, nowMs in
+            Task { @MainActor in
+                guard let self, self.isTracking, !self.isPaused, !self.useSimulatedGps else { return }
+                self.stepCadenceTracker.recordHardwareStepCounter(cumulativeSinceReboot: steps, timestampMillis: nowMs)
+            }
+        }
+        sensorManager.onHeartRateUpdate = { [weak self] bpm in
+            Task { @MainActor in
+                guard let self, bpm > 40 else { return }
+                self.liveHeartRateBpm = bpm
+                self.isHeartRateSynced = true
+            }
+        }
     }
 
     var activeProfile: SettingsProfile { profileState.activeProfile }
@@ -42,6 +168,15 @@ final class WatchRuckStore: ObservableObject {
     var mapType: MapTypePreference { profileState.mapType }
     var isRedNightVision: Bool { profileState.nightMode == .redNightVision }
     var isImperial: Bool { units.distanceUnit == .miles || units.weightUnit == .pounds }
+
+    var metCalibration: CorrectedMetCalibration {
+        activeProfile.correctedMetCalibration(
+            referenceEpochMillis: PlatformSupportKt.currentTimeMillis(),
+            bodyWeightKgOverride: nil,
+            bodyFatPercentOverride: nil,
+            muscleMassPercentOverride: nil
+        )
+    }
 
     var safetyAssessment: PackWeightSafetyAssessment {
         PackWeightSafety.shared.assess(
@@ -51,19 +186,15 @@ final class WatchRuckStore: ObservableObject {
     }
 
     func recomputePower() {
-        let cal = activeProfile.correctedMetCalibration(
-            referenceEpochMillis: PlatformSupportKt.currentTimeMillis(),
-            bodyWeightKgOverride: nil,
-            bodyFatPercentOverride: nil,
-            muscleMassPercentOverride: nil
-        )
+        let spd = isTracking ? currentSpeedMps : 1.40
+        let grd = isTracking ? currentGradePercent : 2.0
         liveWatts = PandolfCalculator.shared.calculateMetabolicRateWatts(
             bodyWeightKg: activeProfile.userBodyWeightKg,
             packWeightKg: packWeightKg,
-            speedMetersPerSec: 1.40,
-            gradePercent: 2.0,
+            speedMetersPerSec: spd,
+            gradePercent: grd,
             terrain: terrain,
-            metCalibration: cal
+            metCalibration: metCalibration
         )
     }
 
@@ -99,45 +230,315 @@ final class WatchRuckStore: ObservableObject {
             targetPaceSecPerMile: profileState.lastRuckDefaults.targetPaceSecPerMile,
             terrain: terrain
         )
+
+        let nowMs = PlatformSupportKt.currentTimeMillis()
+        trackingStartedAtMs = nowMs
+        lastValidGpsTimestampMs = 0
         elapsedSeconds = 0
         distanceMeters = 0.0
-        currentCoordinate = Self.defaultOrigin
-        routeCoordinates = [Self.defaultOrigin]
+        elevationGainMeters = 0.0
+        caloriesPandolfKcal = 0.0
+        caloriesHeartRateKcal = 0.0
+        currentSpeedMps = 0.0
+        currentGradePercent = 0.0
+        hrSum = 0
+        hrCount = 0
+        maxHrRecorded = 0
+        liveSamples = []
+
+        gpsFilter.reset(nowMillis: KotlinLong(value: nowMs))
+        gpsFilter.resetSessionFom()
+        elevationTracker.reset()
+        gradeEstimator.reset()
+        stepCadenceTracker.reset()
+        autoPauseDetector.reset()
+        powerSmoother.reset()
+
+        if useSimulatedGps {
+            currentCoordinate = Self.defaultOrigin
+            routeCoordinates = [Self.defaultOrigin]
+            currentElevationMeters = 1912.0
+            hasGpsLock = true
+        } else {
+            routeCoordinates = []
+            hasGpsLock = false
+            sensorManager.startTrackingSensors()
+        }
+
         isTracking = true
         isPaused = false
+        isAutoPaused = false
+        isManuallyPaused = false
         recomputePower()
+
         timerCancellable?.cancel()
         timerCancellable = Timer.publish(every: 1.0, on: .main, in: .common)
             .autoconnect()
             .sink { [weak self] _ in
-                guard let self, self.isTracking, !self.isPaused else { return }
-                self.elapsedSeconds += 1
-                let step = 1.40
-                self.distanceMeters += step
-                let rad = self.headingDegrees * .pi / 180.0
-                let dLat = (step * cos(rad)) / 111_320.0
-                let cosLat = max(0.2, cos(self.currentCoordinate.latitude * .pi / 180.0))
-                let dLon = (step * sin(rad)) / (111_320.0 * cosLat)
-                let nextCoord = CLLocationCoordinate2D(
-                    latitude: self.currentCoordinate.latitude + dLat,
-                    longitude: self.currentCoordinate.longitude + dLon
-                )
-                self.currentCoordinate = nextCoord
-                self.routeCoordinates.append(nextCoord)
-                self.headingDegrees = (self.headingDegrees + 1.5).truncatingRemainder(dividingBy: 360.0)
+                self?.onTick()
             }
     }
 
     func togglePause() {
         guard isTracking else { return }
-        isPaused.toggle()
+        if isPaused {
+            isPaused = false
+            isManuallyPaused = false
+            isAutoPaused = false
+            autoPauseDetector.onManualResume()
+            elevationTracker.markRebaselineOnNextReading()
+            stepCadenceTracker.markRebaselineOnNextReading()
+            sensorManager.resumeTrackingSensors()
+        } else {
+            isPaused = true
+            isManuallyPaused = true
+            isAutoPaused = false
+            sensorManager.pauseTrackingSensors()
+        }
     }
 
     func stop() {
         timerCancellable?.cancel()
         timerCancellable = nil
+        sensorManager.stopTrackingSensors()
+
+        if isTracking && elapsedSeconds > 0 {
+            persistCompletedWatchWorkout()
+        }
+
         isTracking = false
         isPaused = false
+        isAutoPaused = false
+        isManuallyPaused = false
+    }
+
+    private func handleRealLocation(_ location: CLLocation) {
+        guard !useSimulatedGps, location.horizontalAccuracy >= 0 else { return }
+        let nowMs = Int64(location.timestamp.timeIntervalSince1970 * 1000.0)
+        gpsAccuracyMeters = location.horizontalAccuracy
+
+        if !isTracking {
+            if location.horizontalAccuracy <= 65.0 {
+                currentCoordinate = location.coordinate
+                hasGpsLock = true
+                if location.verticalAccuracy >= 0 && location.verticalAccuracy <= 30.0 {
+                    currentElevationMeters = location.altitude
+                }
+                if !hasHardwareCompassHeading && location.course >= 0 {
+                    headingDegrees = location.course
+                }
+                locationUpdateSequence += 1
+            }
+            return
+        }
+
+        // Clamp accuracyMeters >= 1.0 so exact 0.0m Simulator GPX coordinates are accepted cleanly
+        let reportedSpeed: KotlinDouble? = location.speed >= 0 ? KotlinDouble(value: location.speed) : nil
+        let clampedAccuracy = Float(max(1.0, location.horizontalAccuracy))
+        let fix = RawGpsFix(
+            latitude: location.coordinate.latitude,
+            longitude: location.coordinate.longitude,
+            accuracyMeters: clampedAccuracy,
+            timestampMillis: nowMs,
+            reportedSpeedMps: reportedSpeed,
+            isDirectGnss: true
+        )
+        let filtered = gpsFilter.processFix(fix: fix)
+        guard filtered.accepted else { return }
+
+        hasGpsLock = true
+        lastValidGpsTimestampMs = nowMs
+        let coord = CLLocationCoordinate2D(latitude: filtered.latitude, longitude: filtered.longitude)
+        currentCoordinate = coord
+        currentSpeedMps = filtered.smoothedSpeedMps
+        if !hasHardwareCompassHeading && location.course >= 0 {
+            headingDegrees = location.course
+        }
+        locationUpdateSequence += 1
+
+        if !isPaused {
+            distanceMeters += filtered.addedDistanceMeters
+            routeCoordinates.append(coord)
+        }
+
+        let vertAcc: KotlinFloat? = location.verticalAccuracy >= 0 ? KotlinFloat(value: Float(location.verticalAccuracy)) : nil
+        elevationTracker.recordLocationAltitude(
+            altitudeMeters: location.altitude,
+            isDirectGnss: true,
+            timestampMillis: nowMs,
+            verticalAccuracyMeters: vertAcc,
+            speedMps: filtered.smoothedSpeedMps
+        )
+        if elevationTracker.hasElevationFix {
+            currentElevationMeters = elevationTracker.currentElevationMeters
+            if !isPaused {
+                elevationGainMeters = elevationTracker.totalElevationGainMeters
+                currentGradePercent = gradeEstimator.update(
+                    timestampMs: nowMs,
+                    totalDistanceMeters: distanceMeters,
+                    elevationMeters: elevationTracker.currentElevationMeters,
+                    currentSpeedMps: filtered.smoothedSpeedMps
+                )
+            }
+        }
+    }
+
+    private func onTick() {
+        guard isTracking else { return }
+        let nowMs = PlatformSupportKt.currentTimeMillis()
+
+        if useSimulatedGps {
+            guard !isPaused else { return }
+            elapsedSeconds += 1
+            currentSpeedMps = 1.40
+            currentGradePercent = 2.0
+            let step = currentSpeedMps
+            distanceMeters += step
+            let rad = headingDegrees * .pi / 180.0
+            let dLat = (step * cos(rad)) / 111_320.0
+            let cosLat = max(0.2, cos(currentCoordinate.latitude * .pi / 180.0))
+            let dLon = (step * sin(rad)) / (111_320.0 * cosLat)
+            let nextCoord = CLLocationCoordinate2D(
+                latitude: currentCoordinate.latitude + dLat,
+                longitude: currentCoordinate.longitude + dLon
+            )
+            currentCoordinate = nextCoord
+            routeCoordinates.append(nextCoord)
+            locationUpdateSequence += 1
+            headingDegrees = (headingDegrees + 1.5).truncatingRemainder(dividingBy: 360.0)
+        } else {
+            if !isManuallyPaused {
+                let eval = autoPauseDetector.evaluate(
+                    nowMillis: nowMs,
+                    hasValidGpsFix: hasGpsLock,
+                    lastValidGpsTimestampMs: lastValidGpsTimestampMs,
+                    currentSpeedMps: currentSpeedMps,
+                    trackingStartedAtMs: trackingStartedAtMs
+                )
+                if eval.action == .autoPause {
+                    isAutoPaused = true
+                    isPaused = true
+                } else if eval.action == .autoResume {
+                    isAutoPaused = false
+                    isPaused = false
+                    elevationTracker.markRebaselineOnNextReading()
+                    stepCadenceTracker.markRebaselineOnNextReading()
+                }
+            }
+            guard !isPaused else { return }
+            elapsedSeconds += 1
+        }
+
+        let rawWatts = PandolfCalculator.shared.calculateMetabolicRateWatts(
+            bodyWeightKg: activeProfile.userBodyWeightKg,
+            packWeightKg: packWeightKg,
+            speedMetersPerSec: currentSpeedMps,
+            gradePercent: currentGradePercent,
+            terrain: terrain,
+            metCalibration: metCalibration
+        )
+        liveWatts = powerSmoother.update(timestampMs: nowMs, rawPowerWatts: rawWatts)
+        caloriesPandolfKcal += PandolfCalculator.shared.wattsToCalories(watts: rawWatts, durationSeconds: 1.0)
+
+        let activeHr: Int32 = (isHeartRateSynced && liveHeartRateBpm > 40) ? liveHeartRateBpm : 0
+        if activeHr > 0 {
+            let ageYears = activeProfile.effectiveAgeYears(referenceEpochMillis: nowMs, defaultAge: 32)
+            caloriesHeartRateKcal += KeytelCalculator.shared.calculateSegmentCalories(
+                heartRate: activeHr,
+                bodyWeightKg: activeProfile.userBodyWeightKg,
+                ageYears: ageYears,
+                gender: activeProfile.gender,
+                durationSeconds: 1.0
+            )
+            hrSum += Int64(activeHr)
+            hrCount += 1
+            if activeHr > maxHrRecorded { maxHrRecorded = activeHr }
+        }
+
+        if hasGpsLock {
+            let paceKm = currentSpeedMps > 0.1 ? (1000.0 / currentSpeedMps) : 0.0
+            let paceMi = currentSpeedMps > 0.1 ? (1609.344 / currentSpeedMps) : 0.0
+            liveSamples.append(
+                RuckSample(
+                    timestampEpochMillis: nowMs,
+                    latitude: currentCoordinate.latitude,
+                    longitude: currentCoordinate.longitude,
+                    elevationMeters: currentElevationMeters,
+                    heartRate: activeHr,
+                    speedMetersPerSec: currentSpeedMps,
+                    paceSecPerKm: paceKm,
+                    paceSecPerMile: paceMi,
+                    gradePercent: currentGradePercent,
+                    distanceSoFarMeters: distanceMeters,
+                    elevationGainSoFarMeters: elevationGainMeters,
+                    caloriesPandolfSoFar: caloriesPandolfKcal,
+                    caloriesHeartRateSoFar: activeHr > 0 ? caloriesHeartRateKcal : 0.0,
+                    stepsSoFar: stepCadenceTracker.totalSteps,
+                    cadenceSpm: stepCadenceTracker.currentCadenceSpm(nowMillis: nowMs),
+                    powerWatts: rawWatts,
+                    extraMetrics: [:]
+                )
+            )
+        }
+    }
+
+    private func persistCompletedWatchWorkout() {
+        let endMs = PlatformSupportKt.currentTimeMillis()
+        let dur = max(1, elapsedSeconds)
+        let avgPaceKm = distanceMeters > 10.0 ? (Double(dur) / (distanceMeters / 1000.0)) : 0.0
+        let avgPaceMi = distanceMeters > 10.0 ? (Double(dur) / (distanceMeters / 1609.344)) : 0.0
+        let recordedAvgHr: Int32 = hrCount > 0 ? Int32(hrSum / Int64(hrCount)) : 0
+        let recordedMaxHr: Int32 = hrCount > 0 ? maxHrRecorded : 0
+        let ageYears = activeProfile.effectiveAgeYears(referenceEpochMillis: endMs, defaultAge: 32)
+
+        var extra: [String: KotlinDouble] = [:]
+        if let avgFom = gpsFilter.averageAcceptedAccuracyMeters?.doubleValue, avgFom.isFinite {
+            extra[MetricKeys.shared.GPS_AVG_FOM_METERS] = KotlinDouble(value: avgFom)
+        }
+
+        let workout = Workout(
+            id: PlatformSupportKt.randomUuidString(),
+            startTimeEpochMillis: trackingStartedAtMs > 0 ? trackingStartedAtMs : (endMs - dur * 1000),
+            endTimeEpochMillis: endMs,
+            durationSeconds: dur,
+            distanceMeters: distanceMeters,
+            totalElevationGainMeters: elevationGainMeters,
+            caloriesPandolf: caloriesPandolfKcal,
+            caloriesHeartRate: recordedAvgHr > 0 ? caloriesHeartRateKcal : 0.0,
+            packWeightKg: packWeightKg,
+            bodyWeightKg: activeProfile.userBodyWeightKg,
+            avgPaceSecPerKm: avgPaceKm,
+            avgPaceSecPerMile: avgPaceMi,
+            avgHeartRate: recordedAvgHr,
+            maxHeartRate: recordedMaxHr,
+            sweatLossMl: PostWorkoutInsightsCalculator.shared.estimateSweatLossMl(
+                durationSeconds: dur,
+                totalCaloriesBurned: caloriesPandolfKcal,
+                packWeightKg: packWeightKg
+            ),
+            recoveryTimeHours: PostWorkoutInsightsCalculator.shared.estimateRecoveryTimeHours(
+                durationSeconds: dur,
+                bodyWeightKg: activeProfile.userBodyWeightKg,
+                packWeightKg: packWeightKg,
+                avgHeartRate: recordedAvgHr,
+                userAge: ageYears,
+                restingHeartRate: activeProfile.restingHeartRateBpm
+            ),
+            estimatedVo2Max: 0.0,
+            terrain: terrain,
+            samples: liveSamples,
+            splits: SplitCalculator.shared.computeSplits(
+                samples: liveSamples,
+                splitUnitMeters: units.distanceUnit == .kilometers ? SplitCalculator.shared.METERS_PER_KM : SplitCalculator.shared.METERS_PER_MILE,
+                unitLabel: units.distanceUnit == .kilometers ? "km" : "mile"
+            ),
+            totalSteps: stepCadenceTracker.totalSteps,
+            avgCadenceSpm: stepCadenceTracker.averageCadenceSpm(activeDurationSeconds: dur),
+            avgStrideLengthMeters: stepCadenceTracker.averageStrideLengthMeters(totalDistanceMeters: distanceMeters),
+            extraMetrics: extra
+        )
+        workoutStore.save(workout)
+        savedWatchWorkoutCount = workoutStore.loadAll().count
     }
 
     func formatElapsed(_ seconds: Int64) -> String {

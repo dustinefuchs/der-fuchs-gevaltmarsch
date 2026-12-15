@@ -262,7 +262,7 @@ struct LiveRuckMapView: View {
         } else {
             let raw = store.useTrueNorth
                 ? currentMapHeadingDegrees
-                : (currentMapHeadingDegrees - RuckAppStore.defaultMagneticDeclinationDeg)
+                : (currentMapHeadingDegrees - store.activeMagneticDeclinationDeg)
             let mod = raw.truncatingRemainder(dividingBy: 360.0)
             return mod < 0 ? mod + 360.0 : mod
         }
@@ -409,6 +409,11 @@ struct LiveRuckMapView: View {
             applyInitialCamera()
         }
         .onChange(of: store.currentCoordinate.latitude) { _, _ in
+            if isCameraLocked {
+                snapCameraToFox(animated: true)
+            }
+        }
+        .onChange(of: store.currentCoordinate.longitude) { _, _ in
             if isCameraLocked {
                 snapCameraToFox(animated: true)
             }

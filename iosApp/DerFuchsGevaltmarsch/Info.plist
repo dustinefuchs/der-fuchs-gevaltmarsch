@@ -24,6 +24,18 @@
 	<true/>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Der Fuchs Gevaltmarsch uses GPS to measure ruck distance, pace, elevation, and route tracks.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>Der Fuchs Gevaltmarsch continues tracking GPS distance, pace, elevation, and route tracks when your phone is locked or in your pocket.</string>
+	<key>NSMotionUsageDescription</key>
+	<string>Der Fuchs Gevaltmarsch uses the barometer and pedometer to measure elevation gain, step count, and cadence.</string>
+	<key>NSHealthShareUsageDescription</key>
+	<string>Der Fuchs Gevaltmarsch reads resting heart rate, body composition, and existing step intervals to prevent duplicate Health data and calculate accurate recovery and VO2 Max.</string>
+	<key>NSHealthUpdateUsageDescription</key>
+	<string>Der Fuchs Gevaltmarsch saves completed ruck workouts, routes, Pandolf energy, and overlap-free step telemetry to Apple Health.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>location</string>
+	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

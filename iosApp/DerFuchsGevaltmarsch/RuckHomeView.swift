@@ -103,9 +103,19 @@ struct RuckHomeView: View {
     private var headerBanner: some View {
         HStack {
             VStack(alignment: .leading, spacing: 3) {
-                Text("SHARED KMP ENGINE • RUCKCORE")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(palette.accent)
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(store.hasGpsLock ? Color(red: 0.0, green: 0.90, blue: 0.46) : palette.accent)
+                        .frame(width: 7, height: 7)
+                    Text(store.gpsStatusLabel.uppercased())
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(store.hasGpsLock ? Color(red: 0.0, green: 0.90, blue: 0.46) : palette.accent)
+                    if store.isAutoPaused {
+                        Text("• AUTO-PAUSED")
+                            .font(.caption2.weight(.heavy))
+                            .foregroundStyle(.orange)
+                    }
+                }
                 Text(store.activeProfile.name)
                     .font(.headline)
                     .foregroundStyle(palette.primaryText)
@@ -380,52 +390,75 @@ struct RuckHomeView: View {
 
     private var simulatorControlsCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("SIMULATOR TELEMETRY INPUTS")
-                .font(.caption.weight(.bold))
-                .foregroundStyle(palette.secondaryText)
-
             HStack {
-                Text("Speed")
-                    .font(.caption)
+                Text("HARDWARE SENSORS & SIMULATOR")
+                    .font(.caption.weight(.bold))
                     .foregroundStyle(palette.secondaryText)
-                Slider(
-                    value: Binding(
-                        get: { store.simulatedSpeedMps },
-                        set: { newVal in
-                            store.simulatedSpeedMps = newVal
-                            store.recomputePreviewPower()
-                        }
-                    ),
-                    in: 0.4...2.4,
-                    step: 0.05
-                )
-                .tint(palette.accent)
-                Text(String(format: "%.2f m/s", store.simulatedSpeedMps))
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(palette.primaryText)
-                    .frame(width: 64, alignment: .trailing)
+                Spacer()
+                Text(store.useSimulatedGps ? "DEMO GPS" : "LIVE CORELOCATION")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(store.useSimulatedGps ? .orange : palette.accent)
             }
 
-            HStack {
-                Text("Grade")
+            HStack(spacing: 8) {
+                sensorChip(label: "GPS", active: store.hasGpsLock)
+                sensorChip(label: "BARO", active: store.hasHardwareBarometer)
+                sensorChip(label: "STEP", active: store.hasHardwarePedometer)
+                sensorChip(label: "COMP", active: store.hasHardwareCompassHeading)
+            }
+
+            Toggle(isOn: $store.useSimulatedGps) {
+                Text("Simulated Trail GPS (for Simulator testing)")
                     .font(.caption)
-                    .foregroundStyle(palette.secondaryText)
-                Slider(
-                    value: Binding(
-                        get: { store.simulatedGradePercent },
-                        set: { newVal in
-                            store.simulatedGradePercent = newVal
-                            store.recomputePreviewPower()
-                        }
-                    ),
-                    in: -10...20,
-                    step: 0.5
-                )
-                .tint(palette.accent)
-                Text(String(format: "%+.1f%%", store.simulatedGradePercent))
-                    .font(.caption.monospacedDigit())
                     .foregroundStyle(palette.primaryText)
-                    .frame(width: 64, alignment: .trailing)
+            }
+            .tint(palette.accent)
+            .disabled(store.isTracking)
+
+            if store.useSimulatedGps {
+                HStack {
+                    Text("Speed")
+                        .font(.caption)
+                        .foregroundStyle(palette.secondaryText)
+                    Slider(
+                        value: Binding(
+                            get: { store.simulatedSpeedMps },
+                            set: { newVal in
+                                store.simulatedSpeedMps = newVal
+                                store.recomputePreviewPower()
+                            }
+                        ),
+                        in: 0.4...2.4,
+                        step: 0.05
+                    )
+                    .tint(palette.accent)
+                    Text(String(format: "%.2f m/s", store.simulatedSpeedMps))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(palette.primaryText)
+                        .frame(width: 64, alignment: .trailing)
+                }
+
+                HStack {
+                    Text("Grade")
+                        .font(.caption)
+                        .foregroundStyle(palette.secondaryText)
+                    Slider(
+                        value: Binding(
+                            get: { store.simulatedGradePercent },
+                            set: { newVal in
+                                store.simulatedGradePercent = newVal
+                                store.recomputePreviewPower()
+                            }
+                        ),
+                        in: -10...20,
+                        step: 0.5
+                    )
+                    .tint(palette.accent)
+                    Text(String(format: "%+.1f%%", store.simulatedGradePercent))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(palette.primaryText)
+                        .frame(width: 64, alignment: .trailing)
+                }
             }
 
             Toggle(isOn: $store.isHeartRateSynced) {
@@ -442,6 +475,22 @@ struct RuckHomeView: View {
                 .stroke(palette.cardBorder, lineWidth: 1)
         )
         .cornerRadius(14)
+    }
+
+    private func sensorChip(label: String, active: Bool) -> some View {
+        HStack(spacing: 4) {
+            Circle()
+                .fill(active ? Color(red: 0.0, green: 0.90, blue: 0.46) : palette.secondaryText.opacity(0.4))
+                .frame(width: 6, height: 6)
+            Text(label)
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(active ? palette.primaryText : palette.secondaryText)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(palette.background)
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(palette.cardBorder, lineWidth: 1))
+        .cornerRadius(6)
     }
 
     private var floatingActionBar: some View {
