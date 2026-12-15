@@ -1,0 +1,46 @@
+package com.example.derfuchsgevaltmarsch.core.export
+
+import com.example.derfuchsgevaltmarsch.core.calculations.GpsLocationFilter
+import com.example.derfuchsgevaltmarsch.core.models.Workout
+import com.example.derfuchsgevaltmarsch.core.platform.formatFixed
+import com.example.derfuchsgevaltmarsch.core.platform.formatUtcIso8601
+
+object GpxExporter {
+
+    fun exportToGpx(workout: Workout): String {
+        val sb = StringBuilder()
+        sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
+        sb.append("<gpx version=\"1.1\" creator=\"DerFuchsGevaltmarsch\" ")
+        sb.append("xmlns=\"http://www.topografix.com/GPX/1/1\" ")
+        sb.append("xmlns:gpxtrx=\"http://www.garmin.com/xmlschemas/GpxExtensions/v3\" ")
+        sb.append("xmlns:gpxtpx=\"http://www.garmin.com/xmlschemas/TrackPointExtension/v1\">\n")
+        sb.append("  <metadata>\n")
+        sb.append("    <name>Ruck Workout ${formatUtcIso8601(workout.startTimeEpochMillis)}</name>\n")
+        sb.append("    <time>${formatUtcIso8601(workout.startTimeEpochMillis)}</time>\n")
+        sb.append("  </metadata>\n")
+        sb.append("  <trk>\n")
+        sb.append("    <name>Ruck Session (${formatFixed(workout.packWeightKg, 2)} kg load)</name>\n")
+        sb.append("    <trkseg>\n")
+
+        for (sample in GpsLocationFilter.filterValidSamples(workout.samples)) {
+            val timeStr = formatUtcIso8601(sample.timestampEpochMillis)
+            sb.append("      <trkpt lat=\"${sample.latitude}\" lon=\"${sample.longitude}\">\n")
+            sb.append("        <ele>${sample.elevationMeters}</ele>\n")
+            sb.append("        <time>$timeStr</time>\n")
+            if (sample.heartRate > 0) {
+                sb.append("        <extensions>\n")
+                sb.append("          <gpxtpx:TrackPointExtension>\n")
+                sb.append("            <gpxtpx:hr>${sample.heartRate}</gpxtpx:hr>\n")
+                sb.append("          </gpxtpx:TrackPointExtension>\n")
+                sb.append("        </extensions>\n")
+            }
+            sb.append("      </trkpt>\n")
+        }
+
+        sb.append("    </trkseg>\n")
+        sb.append("  </trk>\n")
+        sb.append("</gpx>\n")
+
+        return sb.toString()
+    }
+}

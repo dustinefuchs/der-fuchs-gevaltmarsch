@@ -33,16 +33,18 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
 
       - name: Run unit tests (:core, :app, :wear)
-        run: ./gradlew :core:testDebugUnitTest :app:testDebugUnitTest :wear:testDebugUnitTest --stacktrace
+        run: ./gradlew :core:testAndroidHostTest :app:testDebugUnitTest :wear:testDebugUnitTest --stacktrace
 
       - name: Assemble debug APKs
         run: ./gradlew :app:assembleDebug :wear:assembleDebug --stacktrace
 
-  # Uncomment once the ios/ Xcode workspace is added:
+  # Uncomment in Phase 3 once iosApp/ is added (or enable earlier to test Apple KMP :core on macOS runners):
   # ios-tests:
-  #   name: iOS & watchOS Tests
+  #   name: iOS & watchOS KMP Core + App Tests
   #   runs-on: macos-15
   #   steps:
   #     - uses: actions/checkout@v7
+  #     - name: Run KMP :core iOS & watchOS simulator tests
+  #       run: ./gradlew :core:iosSimulatorArm64Test :core:watchosSimulatorArm64Test :core:assembleRuckCoreDebugXCFramework --stacktrace
   #     - name: Run Xcode unit tests
-  #       run: xcodebuild test -project ios/DerFuchsGevaltmarsch.xcodeproj -scheme DerFuchsGevaltmarsch -destination 'platform=iOS Simulator,name=iPhone 16'
+  #       run: xcodebuild test -project iosApp/DerFuchsGevaltmarsch.xcodeproj -scheme DerFuchsGevaltmarsch -destination 'platform=iOS Simulator,name=iPhone 16'

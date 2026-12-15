@@ -7,7 +7,7 @@ This file captures the developer's standing UX, architecture, and workflow prefe
 - **Keep it concise & durable:** Record reusable rules and decisions (not one-off bug notes or temporary debugging steps) so the file stays focused, scannable, and easy to reuse across future chats and projects.
 
 ## 1. Workflow, Testing & Git Preferences
-- **Test before committing:** Never auto-commit or push to GitHub. Always verify changes locally first with Gradle unit tests and debug builds (`:core:testDebugUnitTest :app:testDebugUnitTest :wear:testDebugUnitTest :app:assembleDebug :wear:assembleDebug`), then let the developer test on their physical phone and Wear OS watch.
+- **Test before committing:** Never auto-commit or push to GitHub. Always verify changes locally first with Gradle unit tests and debug builds (`:core:testAndroidHostTest :app:testDebugUnitTest :wear:testDebugUnitTest :app:assembleDebug :wear:assembleDebug`, plus `:core:iosSimulatorArm64Test :core:watchosSimulatorArm64Test :core:assembleRuckCoreDebugXCFramework` whenever `:core` changes), then let the developer test on their physical phone and Wear OS watch.
 - **Commit & Push reminders:** At natural, tested milestones, remind the developer it is a good time to **Commit (`⌘ K`)** and **Push (`⌘ ⇧ K`)** in Android Studio.
 - **Plain-English tooling guidance:** Keep explanations of Git/GitHub/CI workflows concise, practical, and jargon-free.
 - **Documentation parity:** Whenever user-facing controls, gestures, thresholds, or formulas change, update the in-app User Guide in `app/src/main/java/com/example/derfuchsgevaltmarsch/ui/AboutScreen.kt` to stay in sync.
@@ -45,6 +45,9 @@ This file captures the developer's standing UX, architecture, and workflow prefe
   - Instant strong auto-resume: last **2 consecutive ticks `>= 0.85 m/s`**.
   - Manual pause always stays paused until explicitly resumed by the user.
 
-## 5. Multi-Module Architecture Notes
-- Modules: `:core` (shared Kotlin models, physics/MET/split/VO2 calculations, auto-pause, exports), `:app` (Android Phone Jetpack Compose UI, foreground tracking service, MapLibre maps, Health Connect), `:wear` (Wear OS Jetpack Compose UI, perimeter compass, Watch Data Layer sync).
-- Keep phone and watch settings/biometrics/units synchronized through `:core` models and the Wear Data Layer.
+## 5. Multi-Module & KMP Architecture Notes
+- Modules:
+  - `:core`: Kotlin Multiplatform library (`com.android.kotlin.multiplatform.library` + `kotlin-multiplatform` + `kotlin-serialization`) targeting **Android**, **iOS** (`iosArm64`, `iosSimulatorArm64`), and **watchOS** (`watchosArm64`, `watchosDeviceArm64`, `watchosSimulatorArm64`), exporting a static `XCFramework("RuckCore")` for `iosApp/`. Keep `core/src/commonMain` strictly platform-independent (use `kotlinx.serialization`, `kotlinx-datetime`, `PlatformLock`, and `expect`/`actual` helpers in `core.platform` — never `java.*`, `android.*`, or Gson). Android-only wrappers (`SettingsProfileStorage`) live in `androidMain`, and Apple wrappers (`AppleSettingsProfileStorage`, native `platform.zlib` GZIP, `NSRecursiveLock`) live in `appleMain`.
+  - `:app`: Android Phone Jetpack Compose UI, foreground tracking service, MapLibre maps, Health Connect.
+  - `:wear`: Wear OS Jetpack Compose UI, perimeter compass, Watch Data Layer sync.
+- Keep phone and watch settings/biometrics/units synchronized through `:core` models and the Wear Data Layer (and `WatchConnectivity` / App Groups on Apple).

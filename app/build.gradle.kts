@@ -60,8 +60,9 @@ dependencies {
     implementation(libs.play.services.location)
     implementation(libs.androidx.health.connect.client)
 
-    // MapLibre Maps
+    // MapLibre Maps & JSON
     implementation(libs.maplibre.android.sdk)
+    implementation(libs.gson)
 
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))
