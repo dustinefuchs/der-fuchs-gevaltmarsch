@@ -129,4 +129,248 @@ final class RuckCoreBridgeTests: XCTestCase {
         store.delete(id: first.id)
         XCTAssertTrue(store.loadAll().isEmpty)
     }
+
+    func testHealthKitPayloadRespectsStrictHrGatingAndRmrCalorieSplit() {
+        let startMs: Int64 = 1_700_000_000_000
+        let durationSec: Int64 = 1_800 // 30 minutes
+        let endMs = startMs + durationSec * 1_000
+
+        let noHrSamples = [
+            RuckSample(
+                timestampEpochMillis: startMs,
+                latitude: 38.9182,
+                longitude: -104.8442,
+                elevationMeters: 1900.0,
+                heartRate: 0,
+                speedMetersPerSec: 1.5,
+                paceSecPerKm: 666.0,
+                paceSecPerMile: 1072.0,
+                gradePercent: 2.0,
+                distanceSoFarMeters: 0.0,
+                elevationGainSoFarMeters: 0.0,
+                caloriesPandolfSoFar: 0.0,
+                caloriesHeartRateSoFar: 0.0,
+                stepsSoFar: 0,
+                cadenceSpm: 112.0,
+                powerWatts: 520.0,
+                extraMetrics: [:]
+            ),
+            RuckSample(
+                timestampEpochMillis: endMs,
+                latitude: 38.9382,
+                longitude: -104.8442,
+                elevationMeters: 1960.0,
+                heartRate: 0,
+                speedMetersPerSec: 1.5,
+                paceSecPerKm: 666.0,
+                paceSecPerMile: 1072.0,
+                gradePercent: 2.0,
+                distanceSoFarMeters: 2700.0,
+                elevationGainSoFarMeters: 60.0,
+                caloriesPandolfSoFar: 320.0,
+                caloriesHeartRateSoFar: 0.0,
+                stepsSoFar: 3360,
+                cadenceSpm: 112.0,
+                powerWatts: 520.0,
+                extraMetrics: [:]
+            )
+        ]
+
+        let noHrWorkout = Workout(
+            id: "hk-no-hr-test",
+            startTimeEpochMillis: startMs,
+            endTimeEpochMillis: endMs,
+            durationSeconds: durationSec,
+            distanceMeters: 2700.0,
+            totalElevationGainMeters: 60.0,
+            caloriesPandolf: 320.0,
+            caloriesHeartRate: 0.0,
+            packWeightKg: 15.0,
+            bodyWeightKg: 80.0,
+            avgPaceSecPerKm: 666.0,
+            avgPaceSecPerMile: 1072.0,
+            avgHeartRate: 0,
+            maxHeartRate: 0,
+            sweatLossMl: 450.0,
+            recoveryTimeHours: 14.0,
+            estimatedVo2Max: 0.0,
+            terrain: .dirtRoad,
+            samples: noHrSamples,
+            splits: [],
+            totalSteps: 3360,
+            avgCadenceSpm: 112.0,
+            avgStrideLengthMeters: 0.80,
+            extraMetrics: [:]
+        )
+
+        let noHrPayload = HealthKitManager.buildExportPayload(
+            workout: noHrWorkout,
+            occupiedStepIntervals: []
+        )
+        // Strict HR gating: zero HR samples and nil VO2 Max when no real HR was recorded
+        XCTAssertTrue(noHrPayload.heartRateSamples.isEmpty)
+        XCTAssertNil(noHrPayload.vo2MaxMlPerKgMin)
+        XCTAssertEqual(noHrPayload.routeLocations.count, 2)
+        // Clean RMR split: active + basal == total without double-counting BMR
+        XCTAssertGreaterThan(noHrPayload.activeCaloriesKcal, 0.0)
+        XCTAssertGreaterThan(noHrPayload.basalCaloriesKcal, 0.0)
+        XCTAssertEqual(
+            noHrPayload.activeCaloriesKcal + noHrPayload.basalCaloriesKcal,
+            noHrPayload.totalCaloriesKcal,
+            accuracy: 0.01
+        )
+
+        // Now verify real HR enables both HR samples and VO2 Max
+        let hrSamples = noHrSamples.map { s in
+            RuckSample(
+                timestampEpochMillis: s.timestampEpochMillis,
+                latitude: s.latitude,
+                longitude: s.longitude,
+                elevationMeters: s.elevationMeters,
+                heartRate: 142,
+                speedMetersPerSec: s.speedMetersPerSec,
+                paceSecPerKm: s.paceSecPerKm,
+                paceSecPerMile: s.paceSecPerMile,
+                gradePercent: s.gradePercent,
+                distanceSoFarMeters: s.distanceSoFarMeters,
+                elevationGainSoFarMeters: s.elevationGainSoFarMeters,
+                caloriesPandolfSoFar: s.caloriesPandolfSoFar,
+                caloriesHeartRateSoFar: s.caloriesHeartRateSoFar,
+                stepsSoFar: s.stepsSoFar,
+                cadenceSpm: s.cadenceSpm,
+                powerWatts: s.powerWatts,
+                extraMetrics: [:]
+            )
+        }
+        let hrWorkout = noHrWorkout.doCopy(
+            id: "hk-with-hr-test",
+            startTimeEpochMillis: noHrWorkout.startTimeEpochMillis,
+            endTimeEpochMillis: noHrWorkout.endTimeEpochMillis,
+            durationSeconds: noHrWorkout.durationSeconds,
+            distanceMeters: noHrWorkout.distanceMeters,
+            totalElevationGainMeters: noHrWorkout.totalElevationGainMeters,
+            caloriesPandolf: noHrWorkout.caloriesPandolf,
+            caloriesHeartRate: 305.0,
+            packWeightKg: noHrWorkout.packWeightKg,
+            bodyWeightKg: noHrWorkout.bodyWeightKg,
+            avgPaceSecPerKm: noHrWorkout.avgPaceSecPerKm,
+            avgPaceSecPerMile: noHrWorkout.avgPaceSecPerMile,
+            avgHeartRate: 142,
+            maxHeartRate: 158,
+            sweatLossMl: noHrWorkout.sweatLossMl,
+            recoveryTimeHours: noHrWorkout.recoveryTimeHours,
+            estimatedVo2Max: 46.5,
+            terrain: noHrWorkout.terrain,
+            samples: hrSamples,
+            splits: [],
+            totalSteps: noHrWorkout.totalSteps,
+            avgCadenceSpm: noHrWorkout.avgCadenceSpm,
+            avgStrideLengthMeters: noHrWorkout.avgStrideLengthMeters,
+            extraMetrics: [:]
+        )
+
+        let hrPayload = HealthKitManager.buildExportPayload(
+            workout: hrWorkout,
+            occupiedStepIntervals: []
+        )
+        XCTAssertEqual(hrPayload.heartRateSamples.count, 2)
+        XCTAssertEqual(hrPayload.vo2MaxMlPerKgMin ?? 0.0, 46.5, accuracy: 0.01)
+    }
+
+    func testHealthKitPayloadSubtractsOccupiedStepIntervalsWithoutOverlap() {
+        let startMs: Int64 = 1_700_001_000_000
+        let tenMinMs: Int64 = 600_000
+        let endMs = startMs + tenMinMs
+
+        let workout = Workout(
+            id: "hk-step-overlap-test",
+            startTimeEpochMillis: startMs,
+            endTimeEpochMillis: endMs,
+            durationSeconds: 600,
+            distanceMeters: 950.0,
+            totalElevationGainMeters: 15.0,
+            caloriesPandolf: 120.0,
+            caloriesHeartRate: 0.0,
+            packWeightKg: 12.0,
+            bodyWeightKg: 80.0,
+            avgPaceSecPerKm: 631.0,
+            avgPaceSecPerMile: 1016.0,
+            avgHeartRate: 0,
+            maxHeartRate: 0,
+            sweatLossMl: 150.0,
+            recoveryTimeHours: 6.0,
+            estimatedVo2Max: 0.0,
+            terrain: .dirtRoad,
+            samples: [],
+            splits: [],
+            totalSteps: 1200,
+            avgCadenceSpm: 120.0,
+            avgStrideLengthMeters: 0.79,
+            extraMetrics: [:]
+        )
+
+        // Middle 4 minutes [3m..7m] already recorded in Apple Health by Apple Watch / iPhone pedometer
+        let occupiedStart = startMs + 180_000
+        let occupiedEnd = startMs + 420_000
+        let occupied = [TimeIntervalMillis(startEpochMillis: occupiedStart, endEpochMillis: occupiedEnd)]
+
+        let payload = HealthKitManager.buildExportPayload(
+            workout: workout,
+            occupiedStepIntervals: occupied
+        )
+
+        XCTAssertFalse(payload.stepBuckets.isEmpty)
+        for bucket in payload.stepBuckets {
+            let overlapsOccupied = bucket.startEpochMillis < occupiedEnd && occupiedStart < bucket.endEpochMillis
+            XCTAssertFalse(overlapsOccupied, "Exported step bucket must never overlap existing HealthKit step window")
+        }
+        let exportedSteps = payload.stepBuckets.reduce(Int64(0)) { $0 + $1.stepCount }
+        XCTAssertGreaterThan(exportedSteps, 0)
+        XCTAssertLessThan(exportedSteps, 1200)
+    }
+
+    func testSyncBadgeStatesAndManualMergeRoundTripInLocalWorkoutStore() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("DerFuchsHealthSyncTest-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = LocalWorkoutStore(directoryName: "Workouts", baseDirectory: tempDir)
+        let nowMs = PlatformSupportKt.currentTimeMillis()
+        let baseA = Workout(
+            id: "real-ruck-a",
+            startTimeEpochMillis: nowMs - 1_800_000,
+            endTimeEpochMillis: nowMs - 600_000,
+            durationSeconds: 1200,
+            distanceMeters: 1800.0,
+            totalElevationGainMeters: 40.0,
+            caloriesPandolf: 210.0,
+            caloriesHeartRate: 0.0,
+            packWeightKg: 15.0,
+            bodyWeightKg: 80.0,
+            avgPaceSecPerKm: 666.0,
+            avgPaceSecPerMile: 1072.0,
+            avgHeartRate: 0,
+            maxHeartRate: 0,
+            sweatLossMl: 250.0,
+            recoveryTimeHours: 10.0,
+            estimatedVo2Max: 0.0,
+            terrain: .dirtRoad,
+            samples: [],
+            splits: [],
+            totalSteps: 2200,
+            avgCadenceSpm: 110.0,
+            avgStrideLengthMeters: 0.81,
+            extraMetrics: [:]
+        )
+
+        let marked = WorkoutUnionMerger.shared.markWorkoutSyncState(
+            workout: baseA,
+            state: .sentMerged,
+            syncedAtMillis: KotlinLong(value: nowMs)
+        )
+        XCTAssertTrue(store.save(marked))
+
+        let loaded = try XCTUnwrap(store.loadAll().first)
+        XCTAssertEqual(WorkoutUnionMerger.shared.resolveSyncBadgeState(workout: loaded), .sentMerged)
+    }
 }

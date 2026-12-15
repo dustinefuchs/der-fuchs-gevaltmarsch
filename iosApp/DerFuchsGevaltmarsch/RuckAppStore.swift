@@ -8,7 +8,11 @@ final class RuckAppStore: ObservableObject {
 
     private let profileStorage: AppleSettingsProfileStorage
     private let workoutStore: LocalWorkoutStore
+    private let userDefaults: UserDefaults
     let sensorManager: AppleSensorManager
+    let healthKitManager: HealthKitManager
+
+    private static let autoSyncHealthKitKey = "dfg_auto_sync_healthkit"
 
     // Shared KMP :core telemetry pipeline (identical physics & filtering to Android)
     private let gpsFilter = GpsLocationFilter(
@@ -109,6 +113,17 @@ final class RuckAppStore: ObservableObject {
     // Heavy pack (> 1/3 body weight) warning state
     @Published var pendingHeavyPackAssessment: PackWeightSafetyAssessment? = nil
 
+    // Apple Health (HealthKit) sync & conflict rectification state
+    @Published var isSyncingHealthKit: Bool = false
+    @Published var healthKitStatusMessage: String? = nil
+    @Published var autoSyncToHealthKit: Bool {
+        didSet {
+            userDefaults.set(autoSyncToHealthKit, forKey: Self.autoSyncHealthKitKey)
+        }
+    }
+    @Published var pendingConflictCluster: OverlapCluster? = nil
+    @Published var pendingShortCluster: OverlapCluster? = nil
+
     // Persisted workout history (backed by LocalWorkoutStore on disk)
     @Published var workouts: [Workout] = []
 
@@ -116,12 +131,17 @@ final class RuckAppStore: ObservableObject {
         suiteName: String? = nil,
         workoutStore: LocalWorkoutStore = LocalWorkoutStore(),
         sensorManager: AppleSensorManager = AppleSensorManager(),
+        healthKitManager: HealthKitManager = HealthKitManager(),
         startSensorsOnInit: Bool = true
     ) {
+        let defaults = suiteName.flatMap(UserDefaults.init(suiteName:)) ?? .standard
+        self.userDefaults = defaults
+        self.autoSyncToHealthKit = defaults.object(forKey: Self.autoSyncHealthKitKey) as? Bool ?? true
         let storage = AppleSettingsProfileStorage(suiteName: suiteName)
         self.profileStorage = storage
         self.workoutStore = workoutStore
         self.sensorManager = sensorManager
+        self.healthKitManager = healthKitManager
 
         let loaded = storage.loadInitialState()
         self.profileState = loaded
@@ -518,11 +538,316 @@ final class RuckAppStore: ObservableObject {
         isManuallyPaused = false
         isPocketLocked = false
         recomputePreviewPower()
+
+        // Auto-export to Apple Health only if already authorized (never pops a surprise permission
+        // sheet at the end of a ruck) and still respects short-ruck / conflict safety gates.
+        if autoSyncToHealthKit && healthKitManager.workoutWriteAuthorizationStatus == .sharingAuthorized {
+            let savedId = draft.id
+            Task { @MainActor [weak self] in
+                await self?.syncWorkoutToAppleHealth(workoutId: savedId, isAutomatic: true)
+            }
+        }
     }
 
     func deleteWorkout(id: String) {
         workoutStore.delete(id: id)
         workouts.removeAll { $0.id == id }
+    }
+
+    // MARK: - Apple Health (HealthKit) Biometrics Read & Overlap-Free Export
+
+    func isTestWorkout(_ workout: Workout) -> Bool {
+        TestRuckDataGenerator.shared.isTestWorkoutId(id: workout.id)
+    }
+
+    func syncBadgeState(for workout: Workout) -> HealthConnectSyncBadgeState {
+        WorkoutUnionMerger.shared.resolveSyncBadgeState(workout: workout)
+    }
+
+    /// Pulls latest Resting HR, Body Mass, Height, Body Fat %, and Lean Mass from Apple Health
+    /// into the active `SettingsProfile`, updating Corrected MET, VO2 Max, and recovery calculations.
+    func syncBiometricsFromAppleHealth() async {
+        guard !isSyncingHealthKit else { return }
+        isSyncingHealthKit = true
+        defer { isSyncingHealthKit = false }
+
+        do {
+            let snap = try await healthKitManager.fetchLatestBiometrics()
+            guard snap.hasAnyValue else {
+                healthKitStatusMessage = "Connected to Apple Health. No biometrics recorded yet."
+                return
+            }
+
+            let p = activeProfile
+            let updatedWeight = snap.bodyWeightKg ?? p.userBodyWeightKg
+            let updatedHeight = snap.heightCm ?? p.userHeightCm
+            let hasCompUpdate = snap.bodyFatPercent != nil || snap.muscleMassPercent != nil
+            let updatedFat = snap.bodyFatPercent.map { KotlinDouble(value: $0) } ?? p.bodyFatPercent
+            let updatedMuscle = snap.muscleMassPercent.map { KotlinDouble(value: $0) } ?? p.muscleMassPercent
+            let hasRhrUpdate = snap.restingHeartRateBpm != nil
+            let updatedRhr = snap.restingHeartRateBpm.map { KotlinInt(int: $0) } ?? p.restingHeartRateBpm
+            let updatedRhrTs = snap.restingHeartRateTimestampMs.map { KotlinLong(value: $0) } ?? p.restingHeartRateUpdatedAtEpochMillis
+
+            profileState = profileStorage.updateProfileBiometrics(
+                profileId: p.id,
+                bodyWeightKg: KotlinDouble(value: updatedWeight),
+                heightCm: KotlinDouble(value: updatedHeight),
+                updateBirthDate: false,
+                birthDateIso: p.birthDateIso,
+                gender: p.gender,
+                useCorrectedMet: KotlinBoolean(bool: p.useCorrectedMet),
+                updateBodyComposition: hasCompUpdate,
+                bodyFatPercent: updatedFat,
+                muscleMassPercent: updatedMuscle,
+                updateRestingHeartRate: hasRhrUpdate,
+                restingHeartRateBpm: updatedRhr,
+                restingHeartRateUpdatedAtEpochMillis: updatedRhrTs
+            )
+            recomputePreviewPower()
+
+            var parts: [String] = []
+            if let w = snap.bodyWeightKg {
+                parts.append(UnitFormatter.shared.formatWeight(kg: w, unit: units.weightUnit, decimals: 1))
+            }
+            if let rhr = snap.restingHeartRateBpm {
+                parts.append("RHR \(rhr) bpm")
+            }
+            if let bf = snap.bodyFatPercent {
+                parts.append(String(format: "BF %.1f%%", bf))
+            }
+            if let mm = snap.muscleMassPercent {
+                parts.append(String(format: "Lean %.1f%%", mm))
+            }
+            healthKitStatusMessage = "Synced from Apple Health: " + parts.joined(separator: " • ")
+        } catch {
+            healthKitStatusMessage = error.localizedDescription
+        }
+    }
+
+    /// Exports a single workout (or its entire overlapping local cluster merged into a duplicate-free union)
+    /// to Apple Health, holding back unusually short rucks (< 120 s or < 100 m) and pack-weight/terrain
+    /// conflicts unless explicitly approved/resolved by the user.
+    func syncWorkoutToAppleHealth(
+        workoutId: String,
+        allowShortOverride: Bool = false,
+        override: WorkoutMergeOverride? = nil,
+        isAutomatic: Bool = false
+    ) async {
+        guard let target = workouts.first(where: { $0.id == workoutId }) else { return }
+        if isTestWorkout(target) {
+            if !isAutomatic {
+                healthKitStatusMessage = "Sample test rucks are kept local and not sent to Apple Health."
+            }
+            return
+        }
+
+        let nonTestWorkouts = workouts.filter { !isTestWorkout($0) }
+        let cluster = WorkoutUnionMerger.shared.findClusterForWorkout(
+            targetWorkout: target,
+            allWorkouts: nonTestWorkouts
+        )
+        let nowMs = PlatformSupportKt.currentTimeMillis()
+
+        // Gate 1: Pack weight (> 0.25 kg diff) or Terrain conflict across overlapping workouts
+        if cluster.conflict.hasConflict && override == nil {
+            persistSyncState(for: cluster.workouts, state: .heldConflict, syncedAtMillis: nil)
+            if !isAutomatic {
+                pendingConflictCluster = cluster
+            }
+            healthKitStatusMessage = "Overlap conflict detected — review pack weight & terrain before syncing."
+            return
+        }
+
+        // Gate 2: Unusually short ruck (< 2 min or < 100 m)
+        if cluster.isUnusuallyShort && !allowShortOverride {
+            persistSyncState(for: cluster.workouts, state: .heldShort, syncedAtMillis: nil)
+            if !isAutomatic {
+                pendingShortCluster = cluster
+            }
+            healthKitStatusMessage = "Short ruck held (< 2 min or < 100 m) — confirm to send to Apple Health."
+            return
+        }
+
+        guard !isSyncingHealthKit else { return }
+        isSyncingHealthKit = true
+        defer { isSyncingHealthKit = false }
+
+        let ageYears = activeProfile.effectiveAgeYears(referenceEpochMillis: nowMs, defaultAge: 32)
+        let mergedResult = WorkoutUnionMerger.shared.mergeWorkouts(
+            workouts: cluster.workouts,
+            override: override,
+            outputId: cluster.primaryId,
+            metCalibration: metCalibration,
+            userAgeYears: ageYears,
+            restingHeartRateBpm: activeProfile.restingHeartRateBpm
+        )
+
+        do {
+            _ = try await healthKitManager.exportWorkout(
+                mergedResult.mergedWorkout,
+                replacedWorkoutIds: mergedResult.absorbedWorkoutIds,
+                metCalibration: metCalibration,
+                restingHeartRateBpm: activeProfile.restingHeartRateBpm?.int32Value,
+                userAgeYears: ageYears,
+                isMergedUnion: cluster.isOverlappingGroup
+            )
+            let finalBadge: HealthConnectSyncBadgeState = cluster.isOverlappingGroup ? .sentMerged : .sent
+            persistSyncState(for: cluster.workouts, state: finalBadge, syncedAtMillis: nowMs)
+            pendingConflictCluster = nil
+            pendingShortCluster = nil
+            healthKitStatusMessage = cluster.isOverlappingGroup
+                ? "Exported merged union (\(cluster.workouts.count) recordings) to Apple Health."
+                : "Exported ruck to Apple Health."
+        } catch {
+            healthKitStatusMessage = error.localizedDescription
+        }
+    }
+
+    /// Syncs all unsent non-test clusters to Apple Health while safely holding short or conflicting clusters.
+    func syncAllUnsentWorkoutsToAppleHealth() async {
+        guard !isSyncingHealthKit else { return }
+        let nonTest = workouts.filter { !isTestWorkout($0) }
+        guard !nonTest.isEmpty else {
+            healthKitStatusMessage = "No recorded rucks ready to sync (sample rucks stay local)."
+            return
+        }
+
+        isSyncingHealthKit = true
+        defer { isSyncingHealthKit = false }
+
+        do {
+            try await healthKitManager.requestAuthorization()
+        } catch {
+            healthKitStatusMessage = error.localizedDescription
+            return
+        }
+
+        let clusters = WorkoutUnionMerger.shared.clusterOverlappingWorkouts(workouts: nonTest)
+        let nowMs = PlatformSupportKt.currentTimeMillis()
+        let ageYears = activeProfile.effectiveAgeYears(referenceEpochMillis: nowMs, defaultAge: 32)
+
+        var sentCount = 0
+        var heldShortCount = 0
+        var heldConflictCount = 0
+        var lastError: String? = nil
+
+        for cluster in clusters {
+            let needsSend = cluster.workouts.contains { syncBadgeState(for: $0) == .notSent }
+            guard needsSend else { continue }
+
+            if cluster.conflict.hasConflict {
+                persistSyncState(for: cluster.workouts, state: .heldConflict, syncedAtMillis: nil)
+                heldConflictCount += 1
+                continue
+            }
+            if cluster.isUnusuallyShort {
+                persistSyncState(for: cluster.workouts, state: .heldShort, syncedAtMillis: nil)
+                heldShortCount += 1
+                continue
+            }
+
+            let mergedResult = WorkoutUnionMerger.shared.mergeWorkouts(
+                workouts: cluster.workouts,
+                override: nil,
+                outputId: cluster.primaryId,
+                metCalibration: metCalibration,
+                userAgeYears: ageYears,
+                restingHeartRateBpm: activeProfile.restingHeartRateBpm
+            )
+            do {
+                _ = try await healthKitManager.exportWorkout(
+                    mergedResult.mergedWorkout,
+                    replacedWorkoutIds: mergedResult.absorbedWorkoutIds,
+                    metCalibration: metCalibration,
+                    restingHeartRateBpm: activeProfile.restingHeartRateBpm?.int32Value,
+                    userAgeYears: ageYears,
+                    isMergedUnion: cluster.isOverlappingGroup
+                )
+                let badge: HealthConnectSyncBadgeState = cluster.isOverlappingGroup ? .sentMerged : .sent
+                persistSyncState(for: cluster.workouts, state: badge, syncedAtMillis: nowMs)
+                sentCount += 1
+            } catch {
+                lastError = error.localizedDescription
+            }
+        }
+
+        if let err = lastError, sentCount == 0 {
+            healthKitStatusMessage = err
+        } else {
+            var summary: [String] = []
+            if sentCount > 0 { summary.append("Synced \(sentCount)") }
+            if heldShortCount > 0 { summary.append("\(heldShortCount) held short") }
+            if heldConflictCount > 0 { summary.append("\(heldConflictCount) conflicts") }
+            healthKitStatusMessage = summary.isEmpty
+                ? "All recorded rucks are already up to date with Apple Health."
+                : "Apple Health: " + summary.joined(separator: " • ")
+        }
+    }
+
+    /// Manually merges two local workouts into a single stacked merged group (preserving originals
+    /// alongside the combined union workout using `MetricKeys.MERGED_GROUP_KEY`, matching Android).
+    func mergeWorkoutsManually(
+        firstId: String,
+        secondId: String,
+        override: WorkoutMergeOverride? = nil
+    ) {
+        guard firstId != secondId,
+              let first = workouts.first(where: { $0.id == firstId }),
+              let second = workouts.first(where: { $0.id == secondId }) else { return }
+
+        let nowMs = PlatformSupportKt.currentTimeMillis()
+        let groupKey = Double(nowMs)
+        let ageYears = activeProfile.effectiveAgeYears(referenceEpochMillis: nowMs, defaultAge: 32)
+        let outputId = "merged_\(PlatformSupportKt.randomUuidString())"
+
+        let merged = WorkoutUnionMerger.shared.mergeWorkouts(
+            workouts: [first, second],
+            override: override,
+            outputId: outputId,
+            metCalibration: metCalibration,
+            userAgeYears: ageYears,
+            restingHeartRateBpm: activeProfile.restingHeartRateBpm
+        )
+
+        let unionWorkout = merged.mergedWorkout
+            .withExtraMetric(key: MetricKeys.shared.IS_MERGED_UNION, value: 1.0)
+            .withExtraMetric(key: MetricKeys.shared.MERGED_GROUP_KEY, value: groupKey)
+        let taggedFirst = first.normalized()
+            .withExtraMetric(key: MetricKeys.shared.MERGED_GROUP_KEY, value: groupKey)
+        let taggedSecond = second.normalized()
+            .withExtraMetric(key: MetricKeys.shared.MERGED_GROUP_KEY, value: groupKey)
+
+        workoutStore.save(unionWorkout)
+        workoutStore.save(taggedFirst)
+        workoutStore.save(taggedSecond)
+
+        workouts = workouts.map { existing in
+            if existing.id == taggedFirst.id { return taggedFirst }
+            if existing.id == taggedSecond.id { return taggedSecond }
+            return existing
+        }
+        workouts.insert(unionWorkout, at: 0)
+    }
+
+    /// Updates `HEALTH_CONNECT_SYNC_STATE` & `HEALTH_CONNECT_SYNCED_AT_MS` on every workout in the
+    /// cluster and persists them atomically to `LocalWorkoutStore`.
+    func persistSyncState(
+        for clusterWorkouts: [Workout],
+        state: HealthConnectSyncBadgeState,
+        syncedAtMillis: Int64?
+    ) {
+        let syncedKotlinLong = syncedAtMillis.map { KotlinLong(value: $0) }
+        var updatedById: [String: Workout] = [:]
+        for w in clusterWorkouts {
+            let marked = WorkoutUnionMerger.shared.markWorkoutSyncState(
+                workout: w,
+                state: state,
+                syncedAtMillis: syncedKotlinLong
+            )
+            workoutStore.save(marked)
+            updatedById[marked.id] = marked
+        }
+        workouts = workouts.map { updatedById[$0.id] ?? $0 }
     }
 
     // MARK: - Real Hardware Sensor Handlers

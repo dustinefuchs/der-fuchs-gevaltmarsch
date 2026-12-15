@@ -18,6 +18,7 @@
 		C1000000000000000000001C /* WorkoutDetailRouteMapView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000001C /* WorkoutDetailRouteMapView.swift */; };
 		C1000000000000000000001D /* AppleSensorManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000001D /* AppleSensorManager.swift */; };
 		C1000000000000000000001E /* LocalWorkoutStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000041 /* LocalWorkoutStore.swift */; };
+		C1000000000000000000001F /* HealthKitManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000001E /* HealthKitManager.swift */; };
 		C10000000000000000000017 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000017 /* Assets.xcassets */; };
 		C10000000000000000000019 /* RuckCore.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = B10000000000000000000004 /* RuckCore.xcframework */; };
 		C10000000000000000000021 /* DerFuchsWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000021 /* DerFuchsWatchApp.swift */; };
@@ -56,6 +57,8 @@
 		B1000000000000000000001B /* PhoneHalfCompassHudView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneHalfCompassHudView.swift; sourceTree = "<group>"; };
 		B1000000000000000000001C /* WorkoutDetailRouteMapView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutDetailRouteMapView.swift; sourceTree = "<group>"; };
 		B1000000000000000000001D /* AppleSensorManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleSensorManager.swift; sourceTree = "<group>"; };
+		B1000000000000000000001E /* HealthKitManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthKitManager.swift; sourceTree = "<group>"; };
+		B1000000000000000000001F /* DerFuchsGevaltmarsch.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = DerFuchsGevaltmarsch.entitlements; sourceTree = "<group>"; };
 		B10000000000000000000017 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		B10000000000000000000018 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		B10000000000000000000021 /* DerFuchsWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DerFuchsWatchApp.swift; sourceTree = "<group>"; };
@@ -139,6 +142,8 @@
 				B1000000000000000000001B /* PhoneHalfCompassHudView.swift */,
 				B1000000000000000000001C /* WorkoutDetailRouteMapView.swift */,
 				B1000000000000000000001D /* AppleSensorManager.swift */,
+				B1000000000000000000001E /* HealthKitManager.swift */,
+				B1000000000000000000001F /* DerFuchsGevaltmarsch.entitlements */,
 				B10000000000000000000017 /* Assets.xcassets */,
 				B10000000000000000000018 /* Info.plist */,
 			);
@@ -340,6 +345,7 @@
 				C1000000000000000000001C /* WorkoutDetailRouteMapView.swift in Sources */,
 				C1000000000000000000001D /* AppleSensorManager.swift in Sources */,
 				C1000000000000000000001E /* LocalWorkoutStore.swift in Sources */,
+				C1000000000000000000001F /* HealthKitManager.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -427,6 +433,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CODE_SIGN_ENTITLEMENTS = DerFuchsGevaltmarsch/DerFuchsGevaltmarsch.entitlements;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = DerFuchsGevaltmarsch/Info.plist;
@@ -448,6 +455,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CODE_SIGN_ENTITLEMENTS = DerFuchsGevaltmarsch/DerFuchsGevaltmarsch.entitlements;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = DerFuchsGevaltmarsch/Info.plist;

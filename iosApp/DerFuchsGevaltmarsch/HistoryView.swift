@@ -7,6 +7,8 @@ struct HistoryView: View {
 
     @State private var expandedGroupKeys: Set<String> = []
     @State private var selectedWorkout: Workout? = nil
+    @State private var workoutToDelete: Workout? = nil
+    @State private var mergeSourceWorkout: Workout? = nil
 
     var body: some View {
         NavigationStack {
@@ -15,10 +17,15 @@ struct HistoryView: View {
 
                 ScrollView {
                     LazyVStack(spacing: 12) {
+                        if let status = store.healthKitStatusMessage {
+                            healthKitStatusBanner(status)
+                        }
+
                         ForEach(store.historyDisplayItems, id: \.stableKey) { item in
                             if let single = item as? HistoryDisplayItemSingle {
                                 workoutCard(single.workout, roleBadge: nil)
                                     .onTapGesture { selectedWorkout = single.workout }
+                                    .contextMenu { workoutContextMenu(for: single.workout) }
                             } else if let stack = item as? HistoryDisplayItemMergedStack {
                                 mergedStackView(stack)
                             }
@@ -28,6 +35,22 @@ struct HistoryView: View {
                 }
             }
             .navigationTitle("History")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        Task { await store.syncAllUnsentWorkoutsToAppleHealth() }
+                    } label: {
+                        if store.isSyncingHealthKit {
+                            ProgressView()
+                                .tint(palette.accent)
+                        } else {
+                            Label("Sync Apple Health", systemImage: "heart.text.square")
+                                .foregroundStyle(palette.accent)
+                        }
+                    }
+                    .disabled(store.isSyncingHealthKit)
+                }
+            }
             .sheet(item: Binding(
                 get: { selectedWorkout.map(WorkoutSelection.init) },
                 set: { selectedWorkout = $0?.workout }
@@ -35,11 +58,116 @@ struct HistoryView: View {
                 WorkoutDetailSheet(workout: wrapper.workout, palette: palette)
                     .environmentObject(store)
             }
+            .sheet(item: Binding(
+                get: { store.pendingConflictCluster.map(ConflictClusterSelection.init) },
+                set: { if $0 == nil { store.pendingConflictCluster = nil } }
+            )) { wrapper in
+                ConflictRectificationSheet(cluster: wrapper.cluster, palette: palette)
+                    .environmentObject(store)
+            }
+            .sheet(item: Binding(
+                get: { mergeSourceWorkout.map(WorkoutSelection.init) },
+                set: { mergeSourceWorkout = $0?.workout }
+            )) { wrapper in
+                ManualMergePickerSheet(sourceWorkout: wrapper.workout, palette: palette)
+                    .environmentObject(store)
+            }
+            .alert(
+                "Short Ruck Held",
+                isPresented: Binding(
+                    get: { store.pendingShortCluster != nil },
+                    set: { if !$0 { store.pendingShortCluster = nil } }
+                ),
+                presenting: store.pendingShortCluster
+            ) { cluster in
+                Button("Keep Local", role: .cancel) {
+                    store.pendingShortCluster = nil
+                }
+                Button("Send Anyway") {
+                    let targetId = cluster.primaryId
+                    store.pendingShortCluster = nil
+                    Task {
+                        await store.syncWorkoutToAppleHealth(workoutId: targetId, allowShortOverride: true)
+                    }
+                }
+            } message: { cluster in
+                let dist = UnitFormatter.shared.formatDistance(
+                    meters: cluster.primaryGpsWorkout.distanceMeters,
+                    unit: store.units.distanceUnit
+                )
+                let dur = store.formatElapsed(cluster.primaryGpsWorkout.durationSeconds)
+                Text("This ruck (\(dist), \(dur)) is under 2 minutes or 100 m and was held back automatically. Send it to Apple Health anyway?")
+            }
+            .alert(
+                "Delete Workout?",
+                isPresented: Binding(
+                    get: { workoutToDelete != nil },
+                    set: { if !$0 { workoutToDelete = nil } }
+                ),
+                presenting: workoutToDelete
+            ) { workout in
+                Button("Cancel", role: .cancel) { workoutToDelete = nil }
+                Button("Delete", role: .destructive) {
+                    store.deleteWorkout(id: workout.id)
+                    workoutToDelete = nil
+                }
+            } message: { workout in
+                let dist = UnitFormatter.shared.formatDistance(meters: workout.distanceMeters, unit: store.units.distanceUnit)
+                Text("Permanently remove this \(dist) ruck from local storage?")
+            }
+        }
+    }
+
+    private func healthKitStatusBanner(_ message: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "heart.fill")
+                .foregroundStyle(palette.accent)
+            Text(message)
+                .font(.caption)
+                .foregroundStyle(palette.primaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            Button {
+                store.healthKitStatusMessage = nil
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .foregroundStyle(palette.secondaryText)
+            }
+        }
+        .padding(10)
+        .background(palette.cardBackground)
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.accent.opacity(0.45), lineWidth: 1))
+        .cornerRadius(12)
+    }
+
+    @ViewBuilder
+    private func workoutContextMenu(for workout: Workout) -> some View {
+        Button(role: .destructive) {
+            workoutToDelete = workout
+        } label: {
+            Label("Delete Workout", systemImage: "trash")
+        }
+
+        if store.workouts.count >= 2 {
+            Button {
+                mergeSourceWorkout = workout
+            } label: {
+                Label("⊕ Merge with Another", systemImage: "plus.circle")
+            }
+        }
+
+        if !store.isTestWorkout(workout) {
+            Button {
+                Task { await store.syncWorkoutToAppleHealth(workoutId: workout.id) }
+            } label: {
+                Label("Sync to Apple Health", systemImage: "heart.fill")
+            }
         }
     }
 
     private func mergedStackView(_ stack: HistoryDisplayItemMergedStack) -> some View {
         let isExpanded = expandedGroupKeys.contains(stack.groupKey)
+        let hasNonTestMember = stack.memberWorkouts.contains { !store.isTestWorkout($0) }
 
         return VStack(spacing: 8) {
             ZStack(alignment: .bottom) {
@@ -59,7 +187,7 @@ struct HistoryView: View {
                     .offset(y: 3.5)
 
                 VStack(alignment: .leading, spacing: 6) {
-                    HStack {
+                    HStack(spacing: 6) {
                         Text("⊕ \(stack.memberWorkouts.count) Merged \(isExpanded ? "▴" : "▾")")
                             .font(.caption2.weight(.bold))
                             .padding(.horizontal, 8)
@@ -68,6 +196,12 @@ struct HistoryView: View {
                             .foregroundStyle(palette.accent)
                             .cornerRadius(6)
                         Spacer()
+                        if hasNonTestMember {
+                            healthSyncBadgeButton(
+                                state: stack.syncBadgeState,
+                                targetWorkoutId: stack.summaryWorkout.id
+                            )
+                        }
                         Text(stack.summaryWorkout.terrain.displayName)
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(palette.secondaryText)
@@ -99,6 +233,7 @@ struct HistoryView: View {
                     workoutCard(member, roleBadge: role)
                         .padding(.leading, 14)
                         .onTapGesture { selectedWorkout = member }
+                        .contextMenu { workoutContextMenu(for: member) }
                 }
             }
         }
@@ -106,7 +241,7 @@ struct HistoryView: View {
 
     private func workoutCard(_ workout: Workout, roleBadge: String?) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
+            HStack(spacing: 6) {
                 Text(workout.terrain.displayName)
                     .font(.caption.weight(.bold))
                     .foregroundStyle(palette.accent)
@@ -118,8 +253,15 @@ struct HistoryView: View {
                         .background(palette.background)
                         .foregroundStyle(palette.secondaryText)
                         .cornerRadius(5)
+                        .lineLimit(1)
                 }
                 Spacer()
+                if !store.isTestWorkout(workout) {
+                    healthSyncBadgeButton(
+                        state: store.syncBadgeState(for: workout),
+                        targetWorkoutId: workout.id
+                    )
+                }
                 Text(UnitFormatter.shared.formatWeight(kg: workout.packWeightKg, unit: store.units.weightUnit, decimals: 0))
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(palette.secondaryText)
@@ -133,6 +275,45 @@ struct HistoryView: View {
                 .stroke(palette.cardBorder, lineWidth: 1)
         )
         .cornerRadius(14)
+    }
+
+    private func healthSyncBadgeButton(
+        state: HealthConnectSyncBadgeState,
+        targetWorkoutId: String
+    ) -> some View {
+        let style = badgeStyle(for: state)
+        return Button {
+            Task { await store.syncWorkoutToAppleHealth(workoutId: targetWorkoutId) }
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: style.icon)
+                    .font(.system(size: 10, weight: .bold))
+                Text(style.label)
+                    .font(.system(size: 10, weight: .bold))
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .background(style.tint.opacity(0.18))
+            .foregroundStyle(style.tint)
+            .cornerRadius(6)
+        }
+        .buttonStyle(.plain)
+        .disabled(store.isSyncingHealthKit)
+    }
+
+    private func badgeStyle(for state: HealthConnectSyncBadgeState) -> (icon: String, label: String, tint: Color) {
+        switch state {
+        case .sent:
+            return ("checkmark.circle.fill", "Health", palette.compassNorthGreen)
+        case .sentMerged:
+            return ("checkmark.circle.badge.plus", "Merged", palette.compassNorthGreen)
+        case .heldConflict:
+            return ("exclamationmark.triangle.fill", "Conflict", palette.danger)
+        case .heldShort:
+            return ("clock.badge.exclamationmark", "Short", palette.accent)
+        default:
+            return ("arrow.up.heart", "Sync", palette.secondaryText)
+        }
     }
 
     private func workoutSummaryRow(_ workout: Workout) -> some View {
@@ -164,6 +345,191 @@ struct HistoryView: View {
 private struct WorkoutSelection: Identifiable {
     let workout: Workout
     var id: String { workout.id }
+}
+
+private struct ConflictClusterSelection: Identifiable {
+    let cluster: OverlapCluster
+    var id: String { cluster.primaryId }
+}
+
+private struct ConflictRectificationSheet: View {
+    @EnvironmentObject private var store: RuckAppStore
+    @Environment(\.dismiss) private var dismiss
+    let cluster: OverlapCluster
+    let palette: RuckPalette
+
+    @State private var chosenPackWeightKg: Double
+    @State private var chosenTerrain: TerrainType
+
+    init(cluster: OverlapCluster, palette: RuckPalette) {
+        self.cluster = cluster
+        self.palette = palette
+        _chosenPackWeightKg = State(initialValue: cluster.primaryGpsWorkout.packWeightKg)
+        _chosenTerrain = State(initialValue: cluster.primaryGpsWorkout.terrain)
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("Overlapping recordings disagree on pack weight or terrain. Choose the correct values to merge and send a single duplicate-free workout to Apple Health.")
+                        .font(.subheadline)
+                        .foregroundStyle(palette.secondaryText)
+
+                    if cluster.conflict.packWeightMismatch {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("PACK WEIGHT")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(palette.secondaryText)
+                            ForEach(cluster.conflict.distinctPackWeightsKg.map(\.doubleValue), id: \.self) { kg in
+                                let selected = abs(chosenPackWeightKg - kg) < 0.05
+                                Button {
+                                    chosenPackWeightKg = kg
+                                } label: {
+                                    HStack {
+                                        Text(UnitFormatter.shared.formatWeight(kg: kg, unit: store.units.weightUnit, decimals: 1))
+                                            .font(.subheadline.weight(.semibold))
+                                        Spacer()
+                                        if selected {
+                                            Image(systemName: "checkmark.circle.fill")
+                                        }
+                                    }
+                                    .padding(12)
+                                    .background(selected ? palette.accent.opacity(0.20) : palette.cardBackground)
+                                    .foregroundStyle(selected ? palette.accent : palette.primaryText)
+                                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(selected ? palette.accent : palette.cardBorder, lineWidth: 1))
+                                    .cornerRadius(10)
+                                }
+                            }
+                        }
+                    }
+
+                    if cluster.conflict.terrainMismatch {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("TERRAIN")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(palette.secondaryText)
+                            ForEach(cluster.conflict.distinctTerrains, id: \.name) { terrain in
+                                let selected = chosenTerrain == terrain
+                                Button {
+                                    chosenTerrain = terrain
+                                } label: {
+                                    HStack {
+                                        Text(terrain.displayName)
+                                            .font(.subheadline.weight(.semibold))
+                                        Spacer()
+                                        if selected {
+                                            Image(systemName: "checkmark.circle.fill")
+                                        }
+                                    }
+                                    .padding(12)
+                                    .background(selected ? palette.accent.opacity(0.20) : palette.cardBackground)
+                                    .foregroundStyle(selected ? palette.accent : palette.primaryText)
+                                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(selected ? palette.accent : palette.cardBorder, lineWidth: 1))
+                                    .cornerRadius(10)
+                                }
+                            }
+                        }
+                    }
+
+                    Button {
+                        let override = WorkoutMergeOverride(
+                            packWeightKg: KotlinDouble(value: chosenPackWeightKg),
+                            terrain: chosenTerrain
+                        )
+                        let targetId = cluster.primaryId
+                        dismiss()
+                        Task {
+                            await store.syncWorkoutToAppleHealth(
+                                workoutId: targetId,
+                                allowShortOverride: true,
+                                override: override
+                            )
+                        }
+                    } label: {
+                        Text("Merge & Send to Apple Health")
+                            .font(.headline.weight(.bold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 13)
+                            .background(palette.accent)
+                            .foregroundStyle(.white)
+                            .cornerRadius(12)
+                    }
+                    .padding(.top, 6)
+                }
+                .padding(16)
+            }
+            .background(palette.background.ignoresSafeArea())
+            .navigationTitle("Resolve Overlap Conflict")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Cancel") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+private struct ManualMergePickerSheet: View {
+    @EnvironmentObject private var store: RuckAppStore
+    @Environment(\.dismiss) private var dismiss
+    let sourceWorkout: Workout
+    let palette: RuckPalette
+
+    private var candidates: [Workout] {
+        store.workouts.filter { $0.id != sourceWorkout.id }
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Pick another workout to combine into a stacked merged group. Both original recordings remain preserved inside the stack.")
+                        .font(.caption)
+                        .foregroundStyle(palette.secondaryText)
+                        .padding(.bottom, 4)
+
+                    ForEach(candidates, id: \.id) { candidate in
+                        Button {
+                            store.mergeWorkoutsManually(firstId: sourceWorkout.id, secondId: candidate.id)
+                            dismiss()
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(candidate.terrain.displayName)
+                                        .font(.caption.weight(.bold))
+                                        .foregroundStyle(palette.accent)
+                                    Text(UnitFormatter.shared.formatDistance(meters: candidate.distanceMeters, unit: store.units.distanceUnit))
+                                        .font(.headline.weight(.bold))
+                                        .foregroundStyle(palette.primaryText)
+                                }
+                                Spacer()
+                                Text(store.formatElapsed(candidate.durationSeconds))
+                                    .font(.subheadline.monospacedDigit())
+                                    .foregroundStyle(palette.secondaryText)
+                                Image(systemName: "plus.circle.fill")
+                                    .foregroundStyle(palette.accent)
+                            }
+                            .padding(12)
+                            .background(palette.cardBackground)
+                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.cardBorder, lineWidth: 1))
+                            .cornerRadius(12)
+                        }
+                    }
+                }
+                .padding(16)
+            }
+            .background(palette.background.ignoresSafeArea())
+            .navigationTitle("Merge with Another")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Cancel") { dismiss() }
+                }
+            }
+        }
+    }
 }
 
 private struct WorkoutDetailSheet: View {

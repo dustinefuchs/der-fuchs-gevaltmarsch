@@ -12,6 +12,7 @@ struct ProfileSettingsView: View {
                     nightModeCard
                     unitsCard
                     biometricsCard
+                    appleHealthCard
                     diagnosticsCard
                 }
                 .padding(16)
@@ -126,6 +127,20 @@ struct ProfileSettingsView: View {
                 .font(.caption)
                 .foregroundStyle(palette.secondaryText)
 
+            if profile.restingHeartRateBpm != nil || profile.bodyFatPercent != nil || profile.muscleMassPercent != nil {
+                HStack(spacing: 12) {
+                    if let rhr = profile.restingHeartRateBpm?.int32Value {
+                        biometricPill(label: "RHR", value: "\(rhr) bpm")
+                    }
+                    if let bf = profile.bodyFatPercent?.doubleValue {
+                        biometricPill(label: "Body Fat", value: String(format: "%.1f%%", bf))
+                    }
+                    if let mm = profile.muscleMassPercent?.doubleValue {
+                        biometricPill(label: "Lean", value: String(format: "%.1f%%", mm))
+                    }
+                }
+            }
+
             Toggle(
                 isOn: Binding(
                     get: { profile.useCorrectedMet },
@@ -142,6 +157,98 @@ struct ProfileSettingsView: View {
                 }
             }
             .tint(palette.accent)
+        }
+        .padding(14)
+        .background(palette.cardBackground)
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(palette.cardBorder, lineWidth: 1))
+        .cornerRadius(14)
+    }
+
+    private func biometricPill(label: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label.uppercased())
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(palette.secondaryText)
+            Text(value)
+                .font(.caption.weight(.bold))
+                .foregroundStyle(palette.primaryText)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(palette.background)
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(palette.cardBorder, lineWidth: 1))
+        .cornerRadius(8)
+    }
+
+    private var appleHealthCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("APPLE HEALTH (HEALTHKIT)", systemImage: "heart.fill")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(palette.secondaryText)
+                Spacer()
+                if store.isSyncingHealthKit {
+                    ProgressView()
+                        .tint(palette.accent)
+                } else {
+                    Text(store.healthKitManager.isAvailable ? "Ready" : "Unavailable")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(
+                            store.healthKitManager.isAvailable ? palette.compassNorthGreen : palette.secondaryText
+                        )
+                }
+            }
+
+            Text("Reads Resting HR, Body Composition & existing step windows to prevent double-counting. Writes routes, Pandolf active/basal calories, overlap-free steps & strictly HR-gated heart rate / VO2 Max.")
+                .font(.caption2)
+                .foregroundStyle(palette.secondaryText)
+
+            Toggle(isOn: $store.autoSyncToHealthKit) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Auto-Sync Completed Rucks")
+                        .font(.subheadline)
+                        .foregroundStyle(palette.primaryText)
+                    Text("Automatically merges overlapping Phone+Watch rucks; holds short (<2m/<100m) & conflicting rucks for review")
+                        .font(.caption2)
+                        .foregroundStyle(palette.secondaryText)
+                }
+            }
+            .tint(palette.accent)
+
+            HStack(spacing: 10) {
+                Button {
+                    Task { await store.syncBiometricsFromAppleHealth() }
+                } label: {
+                    Label("Sync Biometrics", systemImage: "person.badge.heart")
+                        .font(.caption.weight(.bold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(palette.accent)
+                        .foregroundStyle(.white)
+                        .cornerRadius(10)
+                }
+                .disabled(store.isSyncingHealthKit || !store.healthKitManager.isAvailable)
+
+                Button {
+                    Task { await store.syncAllUnsentWorkoutsToAppleHealth() }
+                } label: {
+                    Label("Sync Rucks", systemImage: "arrow.up.heart")
+                        .font(.caption.weight(.bold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(palette.background)
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(palette.cardBorder, lineWidth: 1))
+                        .foregroundStyle(palette.primaryText)
+                        .cornerRadius(10)
+                }
+                .disabled(store.isSyncingHealthKit || !store.healthKitManager.isAvailable)
+            }
+
+            if let status = store.healthKitStatusMessage {
+                Text(status)
+                    .font(.caption)
+                    .foregroundStyle(palette.accent)
+            }
         }
         .padding(14)
         .background(palette.cardBackground)
