@@ -66,8 +66,8 @@ Legend: **Shared** = identical KMP `:core` engine | **Done** = implemented in pl
 | Stacked Merged History Cards (`⊕ N Merged`) | Shared | Done | — | Done | — |
 | GPX / KML / CSV / Full JSON Backup Export | Shared | Done | — | GPX verified / Share Sheet Next | — |
 | Native Background GPS + Barometer + Pedometer | Filters Shared | Done (`ForegroundService`) | Done (`WearService`) | Next (`CoreLocation` + `CMAltimeter`) | Next (`HKWorkoutSession` + `CLLocationManager`) |
-| Live Map + Fox Marker + Double-Tap Lock + Half-Compass HUD | Projection Shared | Done (`MapLibre`) | Done (`MapLibre`) | Next (`MapKit` / `MapLibre iOS`) | Next (`MapKit` + Perimeter Compass) |
-| Workout Details Charts + Dual-Scale Sliding Time Scrubber | Math Shared | Done | — | Next (`Swift Charts`) | — |
+| Live Map + Fox Marker + Double-Tap Lock + Half-Compass HUD | Projection Shared | Done (`MapLibre`) | Done (`MapLibre`) | Done (`MapKit` + Half-Compass Dome) | Done (`MapKit` + Fox Marker + `N` Badge) |
+| Workout Details Route Map + Dual-Scale Sliding Time Scrubber | Math Shared | Done | — | Done (Route Map + Dual-Scale Scrubber; `Swift Charts` Next) | — |
 | OS Health Sync (Overlap-Free + Union Merge) | Merger Shared | Done (Health Connect) | Syncs via Phone | Next (`HealthKit`) | Next (`HealthKit` + `HKLiveWorkoutBuilder`) |
 | Phone ↔ Watch Live Sync | GZIP Codec Shared | Done (Wear Data Layer) | Done (Wear Data Layer) | Next (`WatchConnectivity` + App Group) | Next (`WatchConnectivity` + App Group) |
 | Local Workout Database | Models Shared | Done (`Room`) | Done (`Room`/files) | Next (`SwiftData` / `SQLite`) | Next (Local queue → Phone) |

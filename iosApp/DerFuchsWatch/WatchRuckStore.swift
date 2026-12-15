@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import CoreLocation
 import RuckCore
 
 @MainActor
@@ -7,6 +8,7 @@ final class WatchRuckStore: ObservableObject {
 
     private let profileStorage = AppleSettingsProfileStorage(suiteName: nil)
     private var timerCancellable: AnyCancellable?
+    private static let defaultOrigin = CLLocationCoordinate2D(latitude: 38.9182, longitude: -104.8442)
 
     @Published var profileState: ProfileStoreState
     @Published var packWeightKg: Double
@@ -21,6 +23,10 @@ final class WatchRuckStore: ObservableObject {
     @Published var isHeartRateSynced: Bool = false
     @Published var liveHeartRateBpm: Int32 = 142
 
+    // Live GPS coordinates for Apple Watch Map page
+    @Published var currentCoordinate: CLLocationCoordinate2D = defaultOrigin
+    @Published var routeCoordinates: [CLLocationCoordinate2D] = [defaultOrigin]
+
     @Published var pendingHeavyPackAssessment: PackWeightSafetyAssessment? = nil
 
     init() {
@@ -33,6 +39,7 @@ final class WatchRuckStore: ObservableObject {
 
     var activeProfile: SettingsProfile { profileState.activeProfile }
     var units: UnitPreferences { activeProfile.units }
+    var mapType: MapTypePreference { profileState.mapType }
     var isRedNightVision: Bool { profileState.nightMode == .redNightVision }
     var isImperial: Bool { units.distanceUnit == .miles || units.weightUnit == .pounds }
 
@@ -65,6 +72,10 @@ final class WatchRuckStore: ObservableObject {
         profileState = profileStorage.updateNightMode(nightMode: next)
     }
 
+    func toggleMapType() {
+        profileState = profileStorage.updateMapType(mapType: mapType.next())
+    }
+
     func requestStart() {
         let assessment = safetyAssessment
         if assessment.exceedsOneThirdBodyWeight {
@@ -90,6 +101,8 @@ final class WatchRuckStore: ObservableObject {
         )
         elapsedSeconds = 0
         distanceMeters = 0.0
+        currentCoordinate = Self.defaultOrigin
+        routeCoordinates = [Self.defaultOrigin]
         isTracking = true
         isPaused = false
         recomputePower()
@@ -99,7 +112,19 @@ final class WatchRuckStore: ObservableObject {
             .sink { [weak self] _ in
                 guard let self, self.isTracking, !self.isPaused else { return }
                 self.elapsedSeconds += 1
-                self.distanceMeters += 1.40
+                let step = 1.40
+                self.distanceMeters += step
+                let rad = self.headingDegrees * .pi / 180.0
+                let dLat = (step * cos(rad)) / 111_320.0
+                let cosLat = max(0.2, cos(self.currentCoordinate.latitude * .pi / 180.0))
+                let dLon = (step * sin(rad)) / (111_320.0 * cosLat)
+                let nextCoord = CLLocationCoordinate2D(
+                    latitude: self.currentCoordinate.latitude + dLat,
+                    longitude: self.currentCoordinate.longitude + dLon
+                )
+                self.currentCoordinate = nextCoord
+                self.routeCoordinates.append(nextCoord)
+                self.headingDegrees = (self.headingDegrees + 1.5).truncatingRemainder(dividingBy: 360.0)
             }
     }
 

@@ -1,5 +1,6 @@
 import XCTest
 import RuckCore
+@testable import DerFuchsGevaltmarsch
 
 final class RuckCoreBridgeTests: XCTestCase {
 
@@ -33,8 +34,12 @@ final class RuckCoreBridgeTests: XCTestCase {
         let updated = storage.updateNightMode(nightMode: .redNightVision)
         XCTAssertEqual(updated.nightMode, .redNightVision)
 
+        let withTopo = storage.updateMapType(mapType: .topographic)
+        XCTAssertEqual(withTopo.mapType, .topographic)
+
         let reloaded = AppleSettingsProfileStorage(suiteName: suiteName).loadState()
         XCTAssertEqual(reloaded.nightMode, .redNightVision)
+        XCTAssertEqual(reloaded.mapType, .topographic)
     }
 
     func testSampleDataUnionMergerAndNativeAppleZlibGzipCodec() {
@@ -56,5 +61,40 @@ final class RuckCoreBridgeTests: XCTestCase {
             }
         )
         XCTAssertFalse(items.isEmpty)
+    }
+
+    func testRouteSegmentBuilderPreservesFullSpeedBoundsAcrossTimeframeSlice() throws {
+        let workouts = TestRuckDataGenerator.shared.generateSampleWorkouts(
+            nowEpochMillis: PlatformSupportKt.currentTimeMillis()
+        )
+        let workout = try! XCTUnwrap(workouts.first)
+        let samples = workout.samples
+        XCTAssertGreaterThan(samples.count, 10)
+
+        let fullResult = RouteSegmentBuilder.buildSegments(
+            samples: samples,
+            activeRange: 0...(samples.count - 1),
+            isRedNightVision: false
+        )
+        XCTAssertFalse(fullResult.segments.isEmpty)
+        XCTAssertTrue(fullResult.segments.allSatisfy { !$0.isDimmed })
+
+        let midStart = samples.count / 4
+        let midEnd = (samples.count * 3) / 4
+        let slicedResult = RouteSegmentBuilder.buildSegments(
+            samples: samples,
+            activeRange: midStart...midEnd,
+            isRedNightVision: false
+        )
+
+        // Full-workout speed bounds must remain locked even when cropped to a timeframe slice
+        XCTAssertEqual(slicedResult.minSpeedMps, fullResult.minSpeedMps, accuracy: 1e-6)
+        XCTAssertEqual(slicedResult.maxSpeedMps, fullResult.maxSpeedMps, accuracy: 1e-6)
+        XCTAssertTrue(slicedResult.segments.contains { $0.isDimmed })
+        XCTAssertTrue(slicedResult.segments.contains { !$0.isDimmed })
+
+        let snapshot = try XCTUnwrap(RouteSegmentBuilder.boundingSnapshot(for: samples))
+        XCTAssertGreaterThan(snapshot.distanceMeters, 100.0)
+        XCTAssertEqual(snapshot.headingDegrees, 0.0, accuracy: 1e-6)
     }
 }

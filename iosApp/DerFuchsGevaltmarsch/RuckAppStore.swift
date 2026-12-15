@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import CoreLocation
 import RuckCore
 
 @MainActor
@@ -8,6 +9,11 @@ final class RuckAppStore: ObservableObject {
     private let profileStorage: AppleSettingsProfileStorage
     private let powerSmoother = LivePowerSmoother(tauSeconds: 4.0)
     private var timerCancellable: AnyCancellable?
+
+    // Simulated Front Range trail loop anchor (Colorado Springs / Ute Valley Park)
+    private static let defaultOrigin = CLLocationCoordinate2D(latitude: 38.9182, longitude: -104.8442)
+    /// Approximate local magnetic declination (+East) for True <-> Magnetic North conversion
+    static let defaultMagneticDeclinationDeg: Double = 8.1
 
     @Published var profileState: ProfileStoreState
     @Published var selectedPackWeightKg: Double
@@ -20,10 +26,19 @@ final class RuckAppStore: ObservableObject {
     @Published var elapsedSeconds: Int64 = 0
     @Published var distanceMeters: Double = 0.0
     @Published var elevationGainMeters: Double = 0.0
+    @Published var currentElevationMeters: Double = 1912.0
     @Published var caloriesPandolfKcal: Double = 0.0
     @Published var simulatedSpeedMps: Double = 1.45 // ~18:30 /mi brisk ruck
     @Published var simulatedGradePercent: Double = 2.5
     @Published var currentSmoothedWatts: Double = 0.0
+    @Published var currentCadenceSpm: Double = 114.0
+
+    // Live map & compass state
+    @Published var liveSamples: [RuckSample] = []
+    @Published var currentCoordinate: CLLocationCoordinate2D = defaultOrigin
+    @Published var liveTrueHeadingDegrees: Double = 28.0
+    @Published var useTrueNorth: Bool = true
+    private var loopAngleRadians: Double = 0.0
 
     // Strict HR gating: never display HR unless actively connected/synced
     @Published var isHeartRateSynced: Bool = false
@@ -56,8 +71,32 @@ final class RuckAppStore: ObservableObject {
         activeProfile.units
     }
 
+    var mapType: MapTypePreference {
+        profileState.mapType
+    }
+
     var isImperialPowerDisplay: Bool {
         units.distanceUnit == .miles || units.weightUnit == .pounds
+    }
+
+    /// Heading aligned to the active North reference (True or Magnetic).
+    var displayedCompassHeadingDegrees: Double {
+        let raw = useTrueNorth
+            ? liveTrueHeadingDegrees
+            : (liveTrueHeadingDegrees - Self.defaultMagneticDeclinationDeg)
+        let mod = raw.truncatingRemainder(dividingBy: 360.0)
+        return mod < 0 ? mod + 360.0 : mod
+    }
+
+    var currentPaceSecPerMile: Double {
+        simulatedSpeedMps > 0.15 ? (1609.344 / simulatedSpeedMps) : 0.0
+    }
+
+    var averagePaceSecPerMile: Double {
+        if distanceMeters > 15.0 && elapsedSeconds > 0 {
+            return Double(elapsedSeconds) / (distanceMeters / 1609.344)
+        }
+        return currentPaceSecPerMile
     }
 
     var metCalibration: CorrectedMetCalibration {
@@ -99,6 +138,10 @@ final class RuckAppStore: ObservableObject {
         }
     }
 
+    func setMapType(_ type: MapTypePreference) {
+        profileState = profileStorage.updateMapType(mapType: type)
+    }
+
     func requestStartRuck() {
         let assessment = currentSafetyAssessment
         if assessment.exceedsOneThirdBodyWeight {
@@ -123,7 +166,12 @@ final class RuckAppStore: ObservableObject {
         elapsedSeconds = 0
         distanceMeters = 0.0
         elevationGainMeters = 0.0
+        currentElevationMeters = 1912.0
         caloriesPandolfKcal = 0.0
+        loopAngleRadians = 0.0
+        currentCoordinate = Self.defaultOrigin
+        liveTrueHeadingDegrees = 28.0
+        liveSamples = [makeLiveSample(nowMs: PlatformSupportKt.currentTimeMillis(), rawWatts: currentSmoothedWatts)]
         powerSmoother.reset()
         isTracking = true
         isPaused = false
@@ -179,11 +227,11 @@ final class RuckAppStore: ObservableObject {
             ),
             estimatedVo2Max: 0.0,
             terrain: selectedTerrain,
-            samples: [],
+            samples: liveSamples,
             splits: [],
-            totalSteps: Int64(Double(elapsedSeconds) * 1.9),
-            avgCadenceSpm: elapsedSeconds > 0 ? 114.0 : 0.0,
-            avgStrideLengthMeters: simulatedSpeedMps > 0.1 ? (simulatedSpeedMps / 1.9) : 0.0,
+            totalSteps: Int64(Double(elapsedSeconds) * (currentCadenceSpm / 60.0)),
+            avgCadenceSpm: elapsedSeconds > 0 ? currentCadenceSpm : 0.0,
+            avgStrideLengthMeters: simulatedSpeedMps > 0.1 ? (simulatedSpeedMps / (currentCadenceSpm / 60.0)) : 0.0,
             extraMetrics: [:]
         )
 
@@ -206,10 +254,30 @@ final class RuckAppStore: ObservableObject {
     private func onTick() {
         guard isTracking, !isPaused else { return }
         elapsedSeconds += 1
-        distanceMeters += simulatedSpeedMps
+        let stepMeters = simulatedSpeedMps
+        distanceMeters += stepMeters
         if simulatedGradePercent > 0 {
-            elevationGainMeters += simulatedSpeedMps * (simulatedGradePercent / 100.0)
+            let climb = stepMeters * (simulatedGradePercent / 100.0)
+            elevationGainMeters += climb
+            currentElevationMeters += climb
+        } else {
+            currentElevationMeters += stepMeters * (simulatedGradePercent / 100.0)
         }
+
+        // Advance along a gentle organic trail loop so the Fox visibly moves & turns on the map
+        let headingRad = liveTrueHeadingDegrees * .pi / 180.0
+        let dLat = (stepMeters * cos(headingRad)) / 111_320.0
+        let cosLat = max(0.2, cos(currentCoordinate.latitude * .pi / 180.0))
+        let dLon = (stepMeters * sin(headingRad)) / (111_320.0 * cosLat)
+        currentCoordinate = CLLocationCoordinate2D(
+            latitude: currentCoordinate.latitude + dLat,
+            longitude: currentCoordinate.longitude + dLon
+        )
+        loopAngleRadians += 0.025
+        let gentleTurnDeg = 1.6 + 1.2 * sin(loopAngleRadians)
+        liveTrueHeadingDegrees = (liveTrueHeadingDegrees + gentleTurnDeg).truncatingRemainder(dividingBy: 360.0)
+        currentCadenceSpm = min(145.0, max(78.0, 96.0 + simulatedSpeedMps * 12.5))
+
         let rawWatts = PandolfCalculator.shared.calculateMetabolicRateWatts(
             bodyWeightKg: activeProfile.userBodyWeightKg,
             packWeightKg: selectedPackWeightKg,
@@ -221,6 +289,31 @@ final class RuckAppStore: ObservableObject {
         let nowMs = PlatformSupportKt.currentTimeMillis()
         currentSmoothedWatts = powerSmoother.update(timestampMs: nowMs, rawPowerWatts: rawWatts)
         caloriesPandolfKcal += PandolfCalculator.shared.wattsToCalories(watts: rawWatts, durationSeconds: 1.0)
+        liveSamples.append(makeLiveSample(nowMs: nowMs, rawWatts: rawWatts))
+    }
+
+    private func makeLiveSample(nowMs: Int64, rawWatts: Double) -> RuckSample {
+        let paceKm = simulatedSpeedMps > 0.1 ? (1000.0 / simulatedSpeedMps) : 0.0
+        let paceMi = simulatedSpeedMps > 0.1 ? (1609.344 / simulatedSpeedMps) : 0.0
+        return RuckSample(
+            timestampEpochMillis: nowMs,
+            latitude: currentCoordinate.latitude,
+            longitude: currentCoordinate.longitude,
+            elevationMeters: currentElevationMeters,
+            heartRate: isHeartRateSynced ? liveHeartRateBpm : 0,
+            speedMetersPerSec: simulatedSpeedMps,
+            paceSecPerKm: paceKm,
+            paceSecPerMile: paceMi,
+            gradePercent: simulatedGradePercent,
+            distanceSoFarMeters: distanceMeters,
+            elevationGainSoFarMeters: elevationGainMeters,
+            caloriesPandolfSoFar: caloriesPandolfKcal,
+            caloriesHeartRateSoFar: 0.0,
+            stepsSoFar: Int64(Double(elapsedSeconds) * (currentCadenceSpm / 60.0)),
+            cadenceSpm: currentCadenceSpm,
+            powerWatts: rawWatts,
+            extraMetrics: [:]
+        )
     }
 
     // MARK: - Profile & Settings Mutations (Persisted via KMP AppleSettingsProfileStorage)

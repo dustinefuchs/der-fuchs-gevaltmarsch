@@ -173,46 +173,120 @@ private struct WorkoutDetailSheet: View {
     let palette: RuckPalette
 
     @State private var gpxByteCount: Int? = nil
+    @State private var startFraction: Double = 0.0
+    @State private var endFraction: Double = 1.0
+    @State private var cursorFraction: Double = 0.0
+    @State private var isFullScreenMap: Bool = false
+    @State private var cameraSnapshot: MapCameraSnapshot? = nil
+
+    private var validSamples: [RuckSample] {
+        workout.samples.filter { abs($0.latitude) > 0.0001 || abs($0.longitude) > 0.0001 }
+    }
+
+    private var activeRange: ClosedRange<Int> {
+        let count = max(1, validSamples.count)
+        let maxIdx = count - 1
+        let lo = min(max(0, Int(round(Double(maxIdx) * startFraction))), maxIdx)
+        let hi = min(max(lo, Int(round(Double(maxIdx) * endFraction))), maxIdx)
+        return lo...hi
+    }
+
+    private var cursorIndex: Int {
+        let count = max(1, validSamples.count)
+        let maxIdx = count - 1
+        return min(max(activeRange.lowerBound, Int(round(Double(maxIdx) * cursorFraction))), activeRange.upperBound)
+    }
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    detailRow("Distance", UnitFormatter.shared.formatDistance(meters: workout.distanceMeters, unit: store.units.distanceUnit))
-                    detailRow("Duration", store.formatElapsed(workout.durationSeconds))
-                    detailRow("Pack Weight", UnitFormatter.shared.formatWeight(kg: workout.packWeightKg, unit: store.units.weightUnit, decimals: 1))
-                    detailRow("Elevation Gain", UnitFormatter.shared.formatElevation(meters: workout.totalElevationGainMeters, unit: store.units.elevationUnit))
-                    detailRow("Pandolf Energy", UnitFormatter.shared.formatEnergy(kcal: workout.caloriesPandolf, unit: store.units.energyUnit))
-                    detailRow("Terrain", workout.terrain.displayName)
-                    if workout.avgHeartRate > 0 {
-                        detailRow("Avg / Max HR", "\(workout.avgHeartRate) / \(workout.maxHeartRate) bpm")
-                    }
-                    if workout.estimatedVo2Max > 0 {
-                        detailRow("Est. VO2 Max", String(format: "%.1f mL/kg/min", workout.estimatedVo2Max))
-                    }
+            ZStack(alignment: .bottom) {
+                palette.background.ignoresSafeArea()
 
-                    Button {
-                        let gpx = GpxExporter.shared.exportToGpx(workout: workout)
-                        gpxByteCount = gpx.utf8.count
-                    } label: {
-                        Label("Verify KMP GPX Export", systemImage: "square.and.arrow.up")
-                            .font(.subheadline.weight(.bold))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 12)
-                            .background(palette.accent)
-                            .foregroundStyle(.white)
-                            .cornerRadius(12)
-                    }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        // 240 pt Route Map Card (single active Map instance rule)
+                        ZStack {
+                            if isFullScreenMap {
+                                palette.cardBackground
+                                    .overlay(
+                                        Text("Full-Screen Route Map Active")
+                                            .font(.caption)
+                                            .foregroundStyle(palette.secondaryText)
+                                    )
+                            } else {
+                                WorkoutDetailRouteMapView(
+                                    workout: workout,
+                                    palette: palette,
+                                    activeRange: activeRange,
+                                    cursorIndex: cursorIndex,
+                                    isFullScreen: false,
+                                    cameraSnapshot: $cameraSnapshot,
+                                    onRequestFullScreen: { isFullScreenMap = true }
+                                )
+                                .environmentObject(store)
+                            }
+                        }
+                        .frame(height: 240)
+                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(palette.cardBorder, lineWidth: 1))
 
-                    if let bytes = gpxByteCount {
-                        Text("Generated valid GPX XML via RuckCore (\(bytes) bytes)")
-                            .font(.caption)
-                            .foregroundStyle(palette.compassNorthGreen)
+                        if validSamples.indices.contains(cursorIndex) {
+                            scrubbedCursorSummary(validSamples[cursorIndex])
+                        }
+
+                        detailRow("Distance", UnitFormatter.shared.formatDistance(meters: workout.distanceMeters, unit: store.units.distanceUnit))
+                        detailRow("Duration", store.formatElapsed(workout.durationSeconds))
+                        detailRow("Pack Weight", UnitFormatter.shared.formatWeight(kg: workout.packWeightKg, unit: store.units.weightUnit, decimals: 1))
+                        detailRow("Elevation Gain", UnitFormatter.shared.formatElevation(meters: workout.totalElevationGainMeters, unit: store.units.elevationUnit))
+                        detailRow("Pandolf Energy", UnitFormatter.shared.formatEnergy(kcal: workout.caloriesPandolf, unit: store.units.energyUnit))
+                        detailRow("Terrain", workout.terrain.displayName)
+                        if workout.avgHeartRate > 0 {
+                            detailRow("Avg / Max HR", "\(workout.avgHeartRate) / \(workout.maxHeartRate) bpm")
+                        }
+                        if workout.estimatedVo2Max > 0 {
+                            detailRow("Est. VO2 Max", String(format: "%.1f mL/kg/min", workout.estimatedVo2Max))
+                        }
+
+                        Button {
+                            let gpx = GpxExporter.shared.exportToGpx(workout: workout)
+                            gpxByteCount = gpx.utf8.count
+                        } label: {
+                            Label("Verify KMP GPX Export", systemImage: "square.and.arrow.up")
+                                .font(.subheadline.weight(.bold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
+                                .background(palette.accent)
+                                .foregroundStyle(.white)
+                                .cornerRadius(12)
+                        }
+
+                        if let bytes = gpxByteCount {
+                            Text("Generated valid GPX XML via RuckCore (\(bytes) bytes)")
+                                .font(.caption)
+                                .foregroundStyle(palette.compassNorthGreen)
+                        }
+
+                        // Generous clearance behind the floating Route Time Scrubber
+                        Spacer().frame(height: validSamples.count >= 2 ? 168 : 24)
                     }
+                    .padding(14)
                 }
-                .padding(16)
+
+                if validSamples.count >= 2 {
+                    FloatingRouteTimeScrubber(
+                        samples: validSamples,
+                        totalDurationSeconds: workout.durationSeconds,
+                        totalDistanceMeters: workout.distanceMeters,
+                        distanceUnit: store.units.distanceUnit,
+                        palette: palette,
+                        startFraction: $startFraction,
+                        endFraction: $endFraction,
+                        cursorFraction: $cursorFraction
+                    )
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 10)
+                }
             }
-            .background(palette.background.ignoresSafeArea())
             .navigationTitle("Workout Details")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -220,7 +294,54 @@ private struct WorkoutDetailSheet: View {
                     Button("Done") { dismiss() }
                 }
             }
+            .fullScreenCover(isPresented: $isFullScreenMap) {
+                WorkoutDetailRouteMapView(
+                    workout: workout,
+                    palette: palette,
+                    activeRange: activeRange,
+                    cursorIndex: cursorIndex,
+                    isFullScreen: true,
+                    cameraSnapshot: $cameraSnapshot,
+                    onRequestExitFullScreen: { isFullScreenMap = false }
+                )
+                .environmentObject(store)
+                .ignoresSafeArea()
+            }
         }
+    }
+
+    private func scrubbedCursorSummary(_ sample: RuckSample) -> some View {
+        let elev = UnitFormatter.shared.formatElevation(meters: sample.elevationMeters, unit: store.units.elevationUnit)
+        let pace = sample.paceSecPerMile > 10
+            ? UnitFormatter.shared.formatPace(secPerMile: sample.paceSecPerMile, unit: store.units.paceUnit)
+            : "--"
+        return HStack(spacing: 12) {
+            Text("POINT")
+                .font(.caption2.weight(.black))
+                .foregroundStyle(palette.accent)
+            Text(pace)
+                .font(.caption.weight(.bold).monospacedDigit())
+                .foregroundStyle(palette.primaryText)
+            Text(elev)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(palette.secondaryText)
+            if sample.cadenceSpm > 0 {
+                Text("\(Int(sample.cadenceSpm.rounded())) spm")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.secondaryText)
+            }
+            Spacer()
+            if sample.heartRate > 0 {
+                Text("♥ \(sample.heartRate)")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(palette.danger)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(palette.cardBackground)
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(palette.cardBorder, lineWidth: 1))
+        .cornerRadius(10)
     }
 
     private func detailRow(_ label: String, _ value: String) -> some View {

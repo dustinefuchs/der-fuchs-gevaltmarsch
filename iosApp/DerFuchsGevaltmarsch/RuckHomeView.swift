@@ -1,10 +1,19 @@
 import SwiftUI
 import UIKit
+import CoreLocation
 import RuckCore
 
 struct RuckHomeView: View {
     @EnvironmentObject private var store: RuckAppStore
     let palette: RuckPalette
+
+    @State private var isFullScreenMap: Bool = false
+    @State private var isCameraLocked: Bool = true
+    @State private var cameraSnapshot = MapCameraSnapshot(
+        center: CLLocationCoordinate2D(latitude: 38.9182, longitude: -104.8442),
+        distanceMeters: 650.0,
+        headingDegrees: 28.0
+    )
 
     var body: some View {
         NavigationStack {
@@ -14,6 +23,7 @@ struct RuckHomeView: View {
                 ScrollView {
                     VStack(spacing: 14) {
                         headerBanner
+                        liveMapCard
                         powerGaugeCard
                         if store.isTracking {
                             liveMetricsGrid
@@ -41,6 +51,19 @@ struct RuckHomeView: View {
             }
             .navigationTitle("Der Fuchs")
             .navigationBarTitleDisplayMode(.inline)
+            .fullScreenCover(isPresented: $isFullScreenMap) {
+                LiveRuckMapView(
+                    palette: palette,
+                    isFullScreen: true,
+                    isCameraLocked: $isCameraLocked,
+                    cameraSnapshot: $cameraSnapshot,
+                    onRequestExitFullScreen: {
+                        isFullScreenMap = false
+                    }
+                )
+                .environmentObject(store)
+                .ignoresSafeArea()
+            }
             .alert(
                 "Heavy Pack Warning (> 1/3 Body Weight)",
                 isPresented: Binding(
@@ -111,6 +134,37 @@ struct RuckHomeView: View {
                 .stroke(palette.cardBorder, lineWidth: 1)
         )
         .cornerRadius(14)
+    }
+
+    private var liveMapCard: some View {
+        ZStack {
+            if isFullScreenMap {
+                // Single active MapView rule: hold exact height while Full-Screen map is active
+                palette.cardBackground
+                    .overlay(
+                        Text("Full-Screen Map Active")
+                            .font(.caption)
+                            .foregroundStyle(palette.secondaryText)
+                    )
+            } else {
+                LiveRuckMapView(
+                    palette: palette,
+                    isFullScreen: false,
+                    isCameraLocked: $isCameraLocked,
+                    cameraSnapshot: $cameraSnapshot,
+                    onRequestFullScreen: {
+                        isFullScreenMap = true
+                    }
+                )
+                .environmentObject(store)
+            }
+        }
+        .frame(height: 240)
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .stroke(palette.cardBorder, lineWidth: 1)
+        )
     }
 
     private var powerGaugeCard: some View {

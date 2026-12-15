@@ -10,6 +10,8 @@ struct DerFuchsWatchApp: App {
             TabView {
                 WatchCompassHudView()
                     .environmentObject(store)
+                WatchMapView()
+                    .environmentObject(store)
                 WatchRuckSetupView()
                     .environmentObject(store)
             }
