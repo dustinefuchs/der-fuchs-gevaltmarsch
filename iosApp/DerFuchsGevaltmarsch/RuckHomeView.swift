@@ -49,8 +49,17 @@ struct RuckHomeView: View {
                     .transition(.opacity)
                 }
             }
-            .navigationTitle("Der Fuchs")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    HStack(spacing: 8) {
+                        AppHeaderIconBadge(palette: palette, size: 26)
+                        Text("Der Fuchs")
+                            .font(.headline.weight(.bold))
+                            .foregroundStyle(palette.primaryText)
+                    }
+                }
+            }
             .fullScreenCover(isPresented: $isFullScreenMap) {
                 LiveRuckMapView(
                     palette: palette,
@@ -270,32 +279,178 @@ struct RuckHomeView: View {
             kcal: store.caloriesPandolfKcal,
             unit: store.units.energyUnit
         )
+        let curPaceStr = store.currentPaceSecPerMile > 1.0
+            ? UnitFormatter.shared.formatPace(secPerMile: store.currentPaceSecPerMile, unit: store.units.paceUnit)
+            : "--:--"
+        let avgPaceStr = store.averagePaceSecPerMile > 1.0
+            ? UnitFormatter.shared.formatPace(secPerMile: store.averagePaceSecPerMile, unit: store.units.paceUnit)
+            : "--:--"
+        let metTitle = store.metCalibration.isCorrected ? "CORR. MET" : "CURR. MET"
+        let metStr = String(format: "%.1f MET", store.currentMet)
+        let stepsStr = UnitFormatter.shared.formatSteps(steps: store.totalSteps)
+        let cadStr = UnitFormatter.shared.formatCadence(cadenceSpm: store.currentCadenceSpm)
+        let strideStr = UnitFormatter.shared.formatStrideLength(
+            strideMeters: store.avgStrideLengthMeters,
+            elevationUnit: store.units.elevationUnit
+        )
 
-        return LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-            metricTile(title: "TIME", value: store.formatElapsed(store.elapsedSeconds))
-            metricTile(title: "DIST", value: distStr)
-            metricTile(title: "ENERGY", value: kcalStr)
-            metricTile(title: "ELEV GAIN", value: elevStr)
+        return VStack(spacing: 10) {
+            // Pace & Grade Banner (mirrors Android PhoneRecordRuckScreen)
+            HStack(spacing: 0) {
+                VStack(spacing: 3) {
+                    Text("CURRENT PACE")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(palette.secondaryText)
+                    Text(curPaceStr)
+                        .font(.title3.weight(.heavy).monospacedDigit())
+                        .foregroundStyle(palette.primaryText)
+                }
+                .frame(maxWidth: .infinity)
+
+                Divider()
+                    .frame(height: 36)
+                    .overlay(palette.cardBorder)
+
+                VStack(spacing: 3) {
+                    Text("AVERAGE PACE")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(palette.secondaryText)
+                    Text(avgPaceStr)
+                        .font(.title3.weight(.heavy).monospacedDigit())
+                        .foregroundStyle(palette.accent)
+                }
+                .frame(maxWidth: .infinity)
+
+                Divider()
+                    .frame(height: 36)
+                    .overlay(palette.cardBorder)
+
+                VStack(spacing: 3) {
+                    Text("GRADE")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(palette.secondaryText)
+                    Text(String(format: "%+.1f%%", store.currentGradePercent))
+                        .font(.headline.weight(.bold).monospacedDigit())
+                        .foregroundStyle(palette.primaryText)
+                }
+                .frame(width: 72)
+            }
+            .padding(.vertical, 10)
+            .padding(.horizontal, 8)
+            .background(palette.cardBackground)
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.cardBorder, lineWidth: 1))
+            .cornerRadius(12)
+
+            // Full 3-column Core Non-HR Telemetry Grid (matching Android)
+            LazyVGrid(
+                columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())],
+                spacing: 8
+            ) {
+                metricTile(title: "TIME", value: store.formatElapsed(store.elapsedSeconds))
+                metricTile(title: "DIST", value: distStr)
+                metricTile(title: "ELEV GAIN", value: elevStr)
+                metricTile(title: "PANDOLF", value: kcalStr)
+                metricTile(title: metTitle, value: metStr)
+                metricTile(title: "STEPS", value: stepsStr)
+                metricTile(title: "CADENCE", value: cadStr)
+                metricTile(title: "AVG STRIDE", value: strideStr)
+                metricTile(
+                    title: "PACK LOAD",
+                    value: UnitFormatter.shared.formatWeight(
+                        kg: store.selectedPackWeightKg,
+                        unit: store.units.weightUnit,
+                        decimals: 0
+                    )
+                )
+            }
+
+            // Strictly HR-Gated Heart Rate Telemetry Card (matching Android PhoneRecordRuckScreen)
+            if store.isHeartRateSynced {
+                let hrKcalStr = UnitFormatter.shared.formatEnergy(
+                    kcal: store.caloriesHeartRateKcal,
+                    unit: store.units.energyUnit
+                )
+                let vo2Val = store.estimatedLiveVo2Max
+                let vo2Str = vo2Val > 0 ? String(format: "%.1f", vo2Val) : "--"
+
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        HStack(spacing: 5) {
+                            Circle()
+                                .fill(palette.danger)
+                                .frame(width: 7, height: 7)
+                            Text(store.isWatchHeartRateActive ? "♥ APPLE WATCH HR • SYNCED" : "♥ HEART RATE • SYNCED")
+                                .font(.system(size: 10, weight: .black))
+                                .foregroundStyle(palette.danger)
+                        }
+                        Spacer()
+                        Text(store.currentHeartRateZoneLabel)
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(palette.secondaryText)
+                            .lineLimit(1)
+                    }
+
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("HEART RATE")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(palette.secondaryText)
+                            Text(store.liveHeartRateBpm > 0 ? "\(store.liveHeartRateBpm) bpm" : "--")
+                                .font(.headline.weight(.bold).monospacedDigit())
+                                .foregroundStyle(palette.danger)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("HR ENERGY")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(palette.secondaryText)
+                            Text(hrKcalStr)
+                                .font(.headline.weight(.bold).monospacedDigit())
+                                .foregroundStyle(palette.primaryText)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("EST. VO2 MAX")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(palette.secondaryText)
+                            Text(vo2Str)
+                                .font(.headline.weight(.bold).monospacedDigit())
+                                .foregroundStyle(palette.primaryText)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .padding(12)
+                .background(palette.cardBackground)
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.danger.opacity(0.45), lineWidth: 1))
+                .cornerRadius(12)
+            }
         }
     }
 
     private func metricTile(title: String, value: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 3) {
             Text(title)
-                .font(.caption2.weight(.bold))
+                .font(.system(size: 9.5, weight: .bold))
                 .foregroundStyle(palette.secondaryText)
+                .lineLimit(1)
             Text(value)
-                .font(.title3.weight(.bold))
+                .font(.subheadline.weight(.bold).monospacedDigit())
                 .foregroundStyle(palette.primaryText)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 9)
         .background(palette.cardBackground)
         .overlay(
-            RoundedRectangle(cornerRadius: 12)
+            RoundedRectangle(cornerRadius: 10)
                 .stroke(palette.cardBorder, lineWidth: 1)
         )
-        .cornerRadius(12)
+        .cornerRadius(10)
     }
 
     private var setupCard: some View {

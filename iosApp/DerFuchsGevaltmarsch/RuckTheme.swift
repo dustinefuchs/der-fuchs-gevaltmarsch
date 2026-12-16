@@ -73,3 +73,85 @@ struct RuckPalette {
         return nil
     }
 }
+
+/// Renders the Der Fuchs Gevaltmarsch rucksack-and-fox app icon cleanly inside a rounded badge,
+/// matching Android's `AppHeaderIcon` across Light, Dark, and Red Night Vision themes.
+struct AppHeaderIconBadge: View {
+    let palette: RuckPalette
+    var size: CGFloat = 28
+
+    var body: some View {
+        Image("AppHeaderIcon")
+            .resizable()
+            .scaledToFill()
+            .frame(width: size, height: size)
+            .clipShape(RoundedRectangle(cornerRadius: size * 0.26, style: .continuous))
+            .overlay(
+                palette.isRedNightVision
+                    ? Color(red: 0.55, green: 0.0, blue: 0.0)
+                        .opacity(0.35)
+                        .clipShape(RoundedRectangle(cornerRadius: size * 0.26, style: .continuous))
+                    : nil
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
+                    .stroke(palette.cardBorder, lineWidth: 1)
+            )
+    }
+}
+
+/// Crisp geometric 8-tooth settings gear vector matching Android's `SettingsCogIcon`.
+struct SettingsCogIconView: View {
+    var size: CGFloat = 16
+    var tint: Color = .white
+
+    var body: some View {
+        Canvas { ctx, canvasSize in
+            let minDim = min(canvasSize.width, canvasSize.height)
+            let center = CGPoint(x: canvasSize.width / 2.0, y: canvasSize.height / 2.0)
+            let outerR = minDim * 0.44
+            let baseR = minDim * 0.30
+            let innerR = minDim * 0.14
+            let strokeW = minDim * 0.12
+
+            for i in 0..<8 {
+                let angle = Double(i) * (2.0 * .pi / 8.0)
+                var tooth = Path()
+                tooth.move(to: CGPoint(x: center.x + cos(angle) * baseR, y: center.y + sin(angle) * baseR))
+                tooth.addLine(to: CGPoint(x: center.x + cos(angle) * outerR, y: center.y + sin(angle) * outerR))
+                ctx.stroke(tooth, with: .color(tint), style: StrokeStyle(lineWidth: strokeW, lineCap: .round))
+            }
+
+            let ringRect = CGRect(x: center.x - baseR, y: center.y - baseR, width: baseR * 2.0, height: baseR * 2.0)
+            ctx.stroke(Path(ellipseIn: ringRect), with: .color(tint), lineWidth: strokeW)
+
+            let innerRect = CGRect(x: center.x - innerR, y: center.y - innerR, width: innerR * 2.0, height: innerR * 2.0)
+            ctx.fill(Path(ellipseIn: innerRect), with: .color(tint.opacity(0.28)))
+        }
+        .frame(width: size, height: size)
+    }
+}
+
+/// Tactical Fox & Gear composite emblem for the Settings screen header, pairing the Der Fuchs
+/// geometric fox badge with an overlapping 8-tooth precision gear in a dark cutout halo.
+struct FoxAndGearHeaderIcon: View {
+    let palette: RuckPalette
+    var size: CGFloat = 30
+
+    var body: some View {
+        ZStack(alignment: .bottomTrailing) {
+            AppHeaderIconBadge(palette: palette, size: size)
+                .padding(.trailing, 5)
+                .padding(.bottom, 3)
+
+            ZStack {
+                Circle()
+                    .fill(palette.cardBackground)
+                    .frame(width: size * 0.58, height: size * 0.58)
+                    .overlay(Circle().stroke(palette.accent.opacity(0.85), lineWidth: 1.2))
+                SettingsCogIconView(size: size * 0.44, tint: palette.accent)
+            }
+        }
+        .frame(width: size + 5, height: size + 3)
+    }
+}

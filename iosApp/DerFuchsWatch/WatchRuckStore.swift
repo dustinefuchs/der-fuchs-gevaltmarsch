@@ -55,6 +55,9 @@ final class WatchRuckStore: ObservableObject {
     @Published var packWeightKg: Double
     @Published var terrain: TerrainType
     @Published var headingDegrees: Double = 24.0
+    @Published var liveMagneticHeadingDegrees: Double = 16.0
+    @Published var activeMagneticDeclinationDeg: Double = 8.1
+    @Published var useTrueNorth: Bool = true
 
     @Published var isTracking: Bool = false
     @Published var isPaused: Bool = false
@@ -69,6 +72,8 @@ final class WatchRuckStore: ObservableObject {
     @Published var caloriesPandolfKcal: Double = 0.0
     @Published var caloriesHeartRateKcal: Double = 0.0
     @Published var liveWatts: Double = 0.0
+    @Published var totalSteps: Int64 = 0
+    @Published var currentCadenceSpm: Double = 0.0
     @Published var hasGpsLock: Bool = false
     @Published var gpsAccuracyMeters: Double? = nil
     @Published var hasHardwareCompassHeading: Bool = false
@@ -79,9 +84,10 @@ final class WatchRuckStore: ObservableObject {
     @Published var isHeartRateSynced: Bool = false
     @Published var liveHeartRateBpm: Int32 = 0
 
-    // Live GPS coordinates for Apple Watch Map page
+    // Live GPS coordinates & speeds for Apple Watch Map page
     @Published var currentCoordinate: CLLocationCoordinate2D = defaultOrigin
     @Published var routeCoordinates: [CLLocationCoordinate2D] = []
+    @Published var routeSpeedsMps: [Double] = []
     @Published var savedWatchWorkoutCount: Int = 0
     @Published var pendingSyncWorkoutCount: Int = 0
 
@@ -90,6 +96,9 @@ final class WatchRuckStore: ObservableObject {
     private var liveSamples: [RuckSample] = []
     private var trackingStartedAtMs: Int64 = 0
     private var lastValidGpsTimestampMs: Int64 = 0
+    private var powerWattsSum: Double = 0.0
+    private var powerWattsCount: Int = 0
+    private var maxPowerWatts: Double = 0.0
     private var hrSum: Int64 = 0
     private var hrCount: Int = 0
     private var maxHrRecorded: Int32 = 0
@@ -248,9 +257,21 @@ final class WatchRuckStore: ObservableObject {
         sensorManager.onHeadingUpdate = { [weak self] trueDeg, magDeg in
             Task { @MainActor in
                 guard let self, !self.useSimulatedGps else { return }
-                if let h = trueDeg ?? magDeg {
+                if let t = trueDeg {
+                    self.headingDegrees = t
                     self.hasHardwareCompassHeading = true
-                    self.headingDegrees = h
+                }
+                if let m = magDeg {
+                    self.liveMagneticHeadingDegrees = m
+                    self.hasHardwareCompassHeading = true
+                }
+                if let t = trueDeg, let m = magDeg {
+                    var decl = t - m
+                    if decl > 180 { decl -= 360 }
+                    if decl < -180 { decl += 360 }
+                    self.activeMagneticDeclinationDeg = decl
+                } else if let m = magDeg, trueDeg == nil {
+                    self.headingDegrees = (m + self.activeMagneticDeclinationDeg).truncatingRemainder(dividingBy: 360.0)
                 }
             }
         }
@@ -270,6 +291,8 @@ final class WatchRuckStore: ObservableObject {
             Task { @MainActor in
                 guard let self, self.isTracking, !self.isPaused, !self.useSimulatedGps else { return }
                 self.stepCadenceTracker.recordHardwareStepCounter(cumulativeSinceReboot: steps, timestampMillis: nowMs)
+                self.totalSteps = self.stepCadenceTracker.totalSteps
+                self.currentCadenceSpm = self.stepCadenceTracker.currentCadenceSpm(nowMillis: nowMs)
             }
         }
         sensorManager.onHeartRateUpdate = { [weak self] bpm in
@@ -287,6 +310,44 @@ final class WatchRuckStore: ObservableObject {
     var mapType: MapTypePreference { profileState.mapType }
     var isRedNightVision: Bool { profileState.nightMode == .redNightVision }
     var isImperial: Bool { units.distanceUnit == .miles || units.weightUnit == .pounds }
+
+    /// Displayed compass azimuth aligned to True or Magnetic North (matching WearCompassMath).
+    var displayedCompassHeadingDegrees: Double {
+        let raw: Double
+        if useTrueNorth {
+            raw = headingDegrees
+        } else if hasHardwareCompassHeading {
+            raw = liveMagneticHeadingDegrees
+        } else {
+            raw = headingDegrees - activeMagneticDeclinationDeg
+        }
+        let mod = raw.truncatingRemainder(dividingBy: 360.0)
+        return mod < 0 ? mod + 360.0 : mod
+    }
+
+    var currentPaceSecPerMile: Double {
+        currentSpeedMps > 0.15 ? (1609.344 / currentSpeedMps) : 0.0
+    }
+
+    var averagePaceSecPerMile: Double {
+        if distanceMeters > 15.0 && elapsedSeconds > 0 {
+            return Double(elapsedSeconds) / (distanceMeters / 1609.344)
+        }
+        return currentPaceSecPerMile
+    }
+
+    var currentMet: Double {
+        PandolfCalculator.shared.wattsToMet(
+            watts: liveWatts,
+            bodyWeightKg: activeProfile.userBodyWeightKg,
+            metCalibration: metCalibration
+        )
+    }
+
+    func setMapType(_ type: MapTypePreference) {
+        profileState = profileStorage.updateMapType(mapType: type)
+        pushProfileStateToPhone()
+    }
 
     var metCalibration: CorrectedMetCalibration {
         activeProfile.correctedMetCalibration(
@@ -362,6 +423,11 @@ final class WatchRuckStore: ObservableObject {
         caloriesHeartRateKcal = 0.0
         currentSpeedMps = 0.0
         currentGradePercent = 0.0
+        totalSteps = 0
+        currentCadenceSpm = 0.0
+        powerWattsSum = 0.0
+        powerWattsCount = 0
+        maxPowerWatts = 0.0
         hrSum = 0
         hrCount = 0
         maxHrRecorded = 0
@@ -378,10 +444,12 @@ final class WatchRuckStore: ObservableObject {
         if useSimulatedGps {
             currentCoordinate = Self.defaultOrigin
             routeCoordinates = [Self.defaultOrigin]
+            routeSpeedsMps = [1.40]
             currentElevationMeters = 1912.0
             hasGpsLock = true
         } else {
             routeCoordinates = []
+            routeSpeedsMps = []
             hasGpsLock = false
             sensorManager.startTrackingSensors()
         }
@@ -493,6 +561,7 @@ final class WatchRuckStore: ObservableObject {
         if !isPaused {
             distanceMeters += filtered.addedDistanceMeters
             routeCoordinates.append(coord)
+            routeSpeedsMps.append(filtered.smoothedSpeedMps)
         }
 
         let vertAcc: KotlinFloat? = location.verticalAccuracy >= 0 ? KotlinFloat(value: Float(location.verticalAccuracy)) : nil
@@ -538,8 +607,11 @@ final class WatchRuckStore: ObservableObject {
             )
             currentCoordinate = nextCoord
             routeCoordinates.append(nextCoord)
+            routeSpeedsMps.append(currentSpeedMps)
             locationUpdateSequence += 1
             headingDegrees = (headingDegrees + 1.5).truncatingRemainder(dividingBy: 360.0)
+            currentCadenceSpm = 114.0
+            totalSteps = Int64(Double(elapsedSeconds) * (currentCadenceSpm / 60.0))
         } else {
             if !isManuallyPaused {
                 let eval = autoPauseDetector.evaluate(
@@ -561,6 +633,8 @@ final class WatchRuckStore: ObservableObject {
             }
             guard !isPaused else { return }
             elapsedSeconds += 1
+            totalSteps = stepCadenceTracker.totalSteps
+            currentCadenceSpm = stepCadenceTracker.currentCadenceSpm(nowMillis: nowMs)
         }
 
         let rawWatts = PandolfCalculator.shared.calculateMetabolicRateWatts(
@@ -573,6 +647,9 @@ final class WatchRuckStore: ObservableObject {
         )
         liveWatts = powerSmoother.update(timestampMs: nowMs, rawPowerWatts: rawWatts)
         caloriesPandolfKcal += PandolfCalculator.shared.wattsToCalories(watts: rawWatts, durationSeconds: 1.0)
+        powerWattsSum += rawWatts
+        powerWattsCount += 1
+        if rawWatts > maxPowerWatts { maxPowerWatts = rawWatts }
 
         let activeHr: Int32 = (isHeartRateSynced && liveHeartRateBpm > 40) ? liveHeartRateBpm : 0
         if activeHr > 0 {
@@ -626,14 +703,42 @@ final class WatchRuckStore: ObservableObject {
         let avgPaceMi = distanceMeters > 10.0 ? (Double(dur) / (distanceMeters / 1609.344)) : 0.0
         let recordedAvgHr: Int32 = hrCount > 0 ? Int32(hrSum / Int64(hrCount)) : 0
         let recordedMaxHr: Int32 = hrCount > 0 ? maxHrRecorded : 0
-        let ageYears = activeProfile.effectiveAgeYears(referenceEpochMillis: endMs, defaultAge: 32)
+        let ageYears = activeProfile.effectiveAgeYears(referenceEpochMillis: endMs, defaultAge: Vo2MaxCalculator.shared.DEFAULT_AGE_YEARS)
+        let restingHr = activeProfile.restingHeartRateBpm?.int32Value ?? Vo2MaxCalculator.shared.DEFAULT_RESTING_HR
+
+        let finalSteps = stepCadenceTracker.totalSteps > 0 ? stepCadenceTracker.totalSteps : totalSteps
+        let avgCadence = stepCadenceTracker.totalSteps > 0
+            ? stepCadenceTracker.averageCadenceSpm(activeDurationSeconds: dur)
+            : (dur > 0 ? currentCadenceSpm : 0.0)
+        let avgStride = finalSteps > 0
+            ? (distanceMeters / Double(finalSteps))
+            : stepCadenceTracker.averageStrideLengthMeters(totalDistanceMeters: distanceMeters)
 
         var extra: [String: KotlinDouble] = [:]
         if let avgFom = gpsFilter.averageAcceptedAccuracyMeters?.doubleValue, avgFom.isFinite {
             extra[MetricKeys.shared.GPS_AVG_FOM_METERS] = KotlinDouble(value: avgFom)
         }
+        if powerWattsCount > 0 {
+            extra[MetricKeys.shared.AVG_POWER_WATTS] = KotlinDouble(value: powerWattsSum / Double(powerWattsCount))
+        }
+        if maxPowerWatts > 0 {
+            extra[MetricKeys.shared.MAX_POWER_WATTS] = KotlinDouble(value: maxPowerWatts)
+        }
+        if let rhr = activeProfile.restingHeartRateBpm?.int32Value {
+            extra[MetricKeys.shared.RESTING_HR_BPM] = KotlinDouble(value: Double(rhr))
+        }
+        if caloriesPandolfKcal > 0 {
+            let energySplit = PandolfCalculator.shared.splitActiveAndTotalCalories(
+                totalCaloriesKcal: caloriesPandolfKcal,
+                bodyWeightKg: activeProfile.userBodyWeightKg,
+                durationSeconds: dur,
+                metCalibration: metCalibration
+            )
+            extra[MetricKeys.shared.TOTAL_CALORIES_KCAL] = KotlinDouble(value: energySplit.totalKcal)
+            extra[MetricKeys.shared.ACTIVE_CALORIES_KCAL] = KotlinDouble(value: energySplit.activeKcal)
+        }
 
-        let workout = Workout(
+        var workout = Workout(
             id: PlatformSupportKt.randomUuidString(),
             startTimeEpochMillis: trackingStartedAtMs > 0 ? trackingStartedAtMs : (endMs - dur * 1000),
             endTimeEpochMillis: endMs,
@@ -669,11 +774,49 @@ final class WatchRuckStore: ObservableObject {
                 splitUnitMeters: units.distanceUnit == .kilometers ? SplitCalculator.shared.METERS_PER_KM : SplitCalculator.shared.METERS_PER_MILE,
                 unitLabel: units.distanceUnit == .kilometers ? "km" : "mile"
             ),
-            totalSteps: stepCadenceTracker.totalSteps,
-            avgCadenceSpm: stepCadenceTracker.averageCadenceSpm(activeDurationSeconds: dur),
-            avgStrideLengthMeters: stepCadenceTracker.averageStrideLengthMeters(totalDistanceMeters: distanceMeters),
+            totalSteps: finalSteps,
+            avgCadenceSpm: avgCadence,
+            avgStrideLengthMeters: avgStride,
             extraMetrics: extra
         )
+
+        // Strictly HR-gated VO2 Max calculation matching Android
+        if recordedAvgHr > 0 {
+            let vo2 = Vo2MaxCalculator.shared.estimateFromWorkout(
+                workout: workout,
+                ageYears: ageYears,
+                restingHeartRate: restingHr,
+                metCalibration: metCalibration
+            )
+            if vo2 > 0 {
+                workout = workout.doCopy(
+                    id: workout.id,
+                    startTimeEpochMillis: workout.startTimeEpochMillis,
+                    endTimeEpochMillis: workout.endTimeEpochMillis,
+                    durationSeconds: workout.durationSeconds,
+                    distanceMeters: workout.distanceMeters,
+                    totalElevationGainMeters: workout.totalElevationGainMeters,
+                    caloriesPandolf: workout.caloriesPandolf,
+                    caloriesHeartRate: workout.caloriesHeartRate,
+                    packWeightKg: workout.packWeightKg,
+                    bodyWeightKg: workout.bodyWeightKg,
+                    avgPaceSecPerKm: workout.avgPaceSecPerKm,
+                    avgPaceSecPerMile: workout.avgPaceSecPerMile,
+                    avgHeartRate: workout.avgHeartRate,
+                    maxHeartRate: workout.maxHeartRate,
+                    sweatLossMl: workout.sweatLossMl,
+                    recoveryTimeHours: workout.recoveryTimeHours,
+                    estimatedVo2Max: vo2,
+                    terrain: workout.terrain,
+                    samples: workout.samples,
+                    splits: workout.splits,
+                    totalSteps: workout.totalSteps,
+                    avgCadenceSpm: workout.avgCadenceSpm,
+                    avgStrideLengthMeters: workout.avgStrideLengthMeters,
+                    extraMetrics: workout.extraMetrics
+                )
+            }
+        }
         workoutStore.save(workout)
         savedWatchWorkoutCount = workoutStore.loadAll().count
 

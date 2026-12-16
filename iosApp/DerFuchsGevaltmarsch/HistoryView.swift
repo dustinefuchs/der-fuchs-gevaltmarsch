@@ -25,6 +25,13 @@ struct HistoryView: View {
                             healthKitStatusBanner(status)
                         }
 
+                        ProgressionCardView(
+                            workouts: store.workouts,
+                            activeProfile: store.activeProfile,
+                            units: store.units,
+                            palette: palette
+                        )
+
                         ForEach(store.historyDisplayItems, id: \.stableKey) { item in
                             if let single = item as? HistoryDisplayItemSingle {
                                 workoutCard(single.workout, roleBadge: nil)
@@ -38,8 +45,17 @@ struct HistoryView: View {
                     .padding(16)
                 }
             }
-            .navigationTitle("History")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .principal) {
+                    HStack(spacing: 8) {
+                        AppHeaderIconBadge(palette: palette, size: 26)
+                        Text("History")
+                            .font(.headline.weight(.bold))
+                            .foregroundStyle(palette.primaryText)
+                    }
+                }
+
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     if store.watchBridge.isCompanionPairedAndInstalled {
                         Button {
@@ -354,28 +370,69 @@ struct HistoryView: View {
 
     private func workoutSummaryRow(_ workout: Workout) -> some View {
         let dist = UnitFormatter.shared.formatDistance(meters: workout.distanceMeters, unit: store.units.distanceUnit)
+        let elev = UnitFormatter.shared.formatElevation(meters: workout.totalElevationGainMeters, unit: store.units.elevationUnit)
         let energy = UnitFormatter.shared.formatEnergy(kcal: workout.caloriesPandolf, unit: store.units.energyUnit)
+        let pace = workout.avgPaceSecPerMile > 1.0
+            ? UnitFormatter.shared.formatPace(secPerMile: workout.avgPaceSecPerMile, unit: store.units.paceUnit)
+            : "--"
+        let avgMet = PandolfCalculator.shared.calculateAverageMet(
+            totalCaloriesKcal: workout.caloriesPandolf,
+            bodyWeightKg: workout.bodyWeightKg,
+            durationSeconds: workout.durationSeconds,
+            metCalibration: store.metCalibration
+        )
+        let dateStr = Self.historyDateFormatter.string(
+            from: Date(timeIntervalSince1970: Double(workout.startTimeEpochMillis) / 1000.0)
+        )
 
-        return HStack {
-            Text(dist)
-                .font(.headline.weight(.bold))
-                .foregroundStyle(palette.primaryText)
-            Spacer()
-            Text(store.formatElapsed(workout.durationSeconds))
-                .font(.subheadline.monospacedDigit())
-                .foregroundStyle(palette.secondaryText)
-            Spacer()
-            Text(energy)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(palette.primaryText)
-            // Strict HR gating: show BPM only if real HR was recorded
-            if workout.avgHeartRate > 0 {
-                Text("♥ \(workout.avgHeartRate)")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(palette.danger)
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Text(dist)
+                    .font(.headline.weight(.bold))
+                    .foregroundStyle(palette.primaryText)
+                Text("•")
+                    .font(.caption)
+                    .foregroundStyle(palette.secondaryText)
+                Text(store.formatElapsed(workout.durationSeconds))
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(palette.secondaryText)
+                Spacer()
+                Text(dateStr)
+                    .font(.caption2)
+                    .foregroundStyle(palette.secondaryText)
+            }
+
+            HStack(spacing: 8) {
+                Text(pace)
+                    .font(.caption.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(palette.accent)
+                Text("↗ \(elev)")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(palette.secondaryText)
+                Text(energy)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(palette.primaryText)
+                if avgMet > 0.5 {
+                    Text(String(format: "%.1f MET", avgMet))
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(palette.secondaryText)
+                }
+                Spacer()
+                // Strict HR gating: show BPM & VO2 only if real HR was recorded
+                if workout.avgHeartRate > 0 {
+                    Text("♥ \(workout.avgHeartRate)")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(palette.danger)
+                }
             }
         }
     }
+
+    private static let historyDateFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.dateFormat = "MMM d, h:mm a"
+        return df
+    }()
 }
 
 private struct WorkoutSelection: Identifiable {
@@ -574,7 +631,8 @@ private struct WorkoutDetailSheet: View {
     let workout: Workout
     let palette: RuckPalette
 
-    @State private var gpxByteCount: Int? = nil
+    @State private var shareItem: ShareableExportItem? = nil
+    @State private var exportErrorMessage: String? = nil
     @State private var startFraction: Double = 0.0
     @State private var endFraction: Double = 1.0
     @State private var cursorFraction: Double = 0.0
@@ -585,8 +643,12 @@ private struct WorkoutDetailSheet: View {
         workout.samples.filter { abs($0.latitude) > 0.0001 || abs($0.longitude) > 0.0001 }
     }
 
+    private var chartSamples: [RuckSample] {
+        validSamples.count >= 2 ? validSamples : workout.samples
+    }
+
     private var activeRange: ClosedRange<Int> {
-        let count = max(1, validSamples.count)
+        let count = max(1, chartSamples.count)
         let maxIdx = count - 1
         let lo = min(max(0, Int(round(Double(maxIdx) * startFraction))), maxIdx)
         let hi = min(max(lo, Int(round(Double(maxIdx) * endFraction))), maxIdx)
@@ -594,7 +656,7 @@ private struct WorkoutDetailSheet: View {
     }
 
     private var cursorIndex: Int {
-        let count = max(1, validSamples.count)
+        let count = max(1, chartSamples.count)
         let maxIdx = count - 1
         return min(max(activeRange.lowerBound, Int(round(Double(maxIdx) * cursorFraction))), activeRange.upperBound)
     }
@@ -605,7 +667,7 @@ private struct WorkoutDetailSheet: View {
                 palette.background.ignoresSafeArea()
 
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 6) {
                         // 240 pt Route Map Card (single active Map instance rule)
                         ZStack {
                             if isFullScreenMap {
@@ -629,54 +691,53 @@ private struct WorkoutDetailSheet: View {
                             }
                         }
                         .frame(height: 240)
-                        .clipShape(RoundedRectangle(cornerRadius: 14))
-                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(palette.cardBorder, lineWidth: 1))
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.cardBorder, lineWidth: 1))
 
-                        if validSamples.indices.contains(cursorIndex) {
-                            scrubbedCursorSummary(validSamples[cursorIndex])
-                        }
-
-                        detailRow("Distance", UnitFormatter.shared.formatDistance(meters: workout.distanceMeters, unit: store.units.distanceUnit))
-                        detailRow("Duration", store.formatElapsed(workout.durationSeconds))
-                        detailRow("Pack Weight", UnitFormatter.shared.formatWeight(kg: workout.packWeightKg, unit: store.units.weightUnit, decimals: 1))
-                        detailRow("Elevation Gain", UnitFormatter.shared.formatElevation(meters: workout.totalElevationGainMeters, unit: store.units.elevationUnit))
-                        detailRow("Pandolf Energy", UnitFormatter.shared.formatEnergy(kcal: workout.caloriesPandolf, unit: store.units.energyUnit))
-                        detailRow("Terrain", workout.terrain.displayName)
-                        if workout.avgHeartRate > 0 {
-                            detailRow("Avg / Max HR", "\(workout.avgHeartRate) / \(workout.maxHeartRate) bpm")
-                        }
-                        if workout.estimatedVo2Max > 0 {
-                            detailRow("Est. VO2 Max", String(format: "%.1f mL/kg/min", workout.estimatedVo2Max))
+                        // Compact 112 pt Swift Charts: Elevation -> Cadence -> strictly HR-gated Heart Rate
+                        if chartSamples.count >= 2 {
+                            WorkoutProfileChartsStack(
+                                samples: chartSamples,
+                                activeRange: activeRange,
+                                cursorIndex: cursorIndex,
+                                elevationUnit: store.units.elevationUnit,
+                                palette: palette
+                            )
                         }
 
-                        Button {
-                            let gpx = GpxExporter.shared.exportToGpx(workout: workout)
-                            gpxByteCount = gpx.utf8.count
-                        } label: {
-                            Label("Verify KMP GPX Export", systemImage: "square.and.arrow.up")
-                                .font(.subheadline.weight(.bold))
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 12)
-                                .background(palette.accent)
-                                .foregroundStyle(.white)
-                                .cornerRadius(12)
+                        if chartSamples.indices.contains(cursorIndex) {
+                            scrubbedCursorSummary(chartSamples[cursorIndex])
+                                .padding(.top, 2)
                         }
 
-                        if let bytes = gpxByteCount {
-                            Text("Generated valid GPX XML via RuckCore (\(bytes) bytes)")
-                                .font(.caption)
-                                .foregroundStyle(palette.compassNorthGreen)
+                        // Summary & Biomechanics 3-Column Stats Grid (mirrors Android WorkoutDetailScreen)
+                        summaryStatsCard
+                            .padding(.top, 4)
+
+                        // Post-Workout Insights Card (Sweat, VO2 Feedback, Karvonen HR Zone, Corrected MET, Recovery)
+                        postWorkoutInsightsCard
+                            .padding(.top, 4)
+
+                        // Mile / km Splits Card
+                        if !workout.splits.isEmpty {
+                            splitsCard
+                                .padding(.top, 4)
                         }
+
+                        // Native iOS Share Sheet Export Card (GPX, KML, CSV, JSON via RuckCore)
+                        exportShareCard
+                            .padding(.top, 4)
 
                         // Generous clearance behind the floating Route Time Scrubber
-                        Spacer().frame(height: validSamples.count >= 2 ? 168 : 24)
+                        Spacer().frame(height: chartSamples.count >= 2 ? 176 : 28)
                     }
-                    .padding(14)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 8)
                 }
 
-                if validSamples.count >= 2 {
+                if chartSamples.count >= 2 {
                     FloatingRouteTimeScrubber(
-                        samples: validSamples,
+                        samples: chartSamples,
                         totalDurationSeconds: workout.durationSeconds,
                         totalDistanceMeters: workout.distanceMeters,
                         distanceUnit: store.units.distanceUnit,
@@ -709,6 +770,342 @@ private struct WorkoutDetailSheet: View {
                 .environmentObject(store)
                 .ignoresSafeArea()
             }
+            .sheet(item: $shareItem) { item in
+                ActivityShareSheet(items: [item.url])
+                    .presentationDetents([.medium, .large])
+            }
+        }
+    }
+
+    private var effectiveWorkoutCalibration: CorrectedMetCalibration {
+        store.activeProfile.correctedMetCalibration(
+            referenceEpochMillis: workout.startTimeEpochMillis,
+            bodyWeightKgOverride: KotlinDouble(value: workout.bodyWeightKg),
+            bodyFatPercentOverride: nil,
+            muscleMassPercentOverride: nil
+        )
+    }
+
+    private var effectiveWorkoutRestingHr: Int32? {
+        if let stored = workout.extraMetric(key: MetricKeys.shared.RESTING_HR_BPM)?.doubleValue {
+            let rounded = Int32(stored.rounded())
+            if rounded >= 35 && rounded <= 110 { return rounded }
+        }
+        return store.activeProfile.restingHeartRateBpm?.int32Value
+    }
+
+    private var hasRealHeartRate: Bool {
+        workout.avgHeartRate > 0 || workout.samples.contains { $0.heartRate > 0 }
+    }
+
+    private var effectiveAgeAtWorkout: Int32? {
+        store.activeProfile.ageYearsOrNull(referenceEpochMillis: workout.startTimeEpochMillis)?.int32Value
+    }
+
+    private var effectiveVo2Max: Double {
+        guard hasRealHeartRate else { return 0.0 }
+        let age = effectiveAgeAtWorkout ?? Vo2MaxCalculator.shared.DEFAULT_AGE_YEARS
+        let rhr = effectiveWorkoutRestingHr ?? Vo2MaxCalculator.shared.DEFAULT_RESTING_HR
+        let computed = Vo2MaxCalculator.shared.estimateFromWorkout(
+            workout: workout,
+            ageYears: age,
+            restingHeartRate: rhr,
+            metCalibration: effectiveWorkoutCalibration
+        )
+        return computed > 0 ? computed : workout.estimatedVo2Max
+    }
+
+    private var summaryStatsCard: some View {
+        let cal = effectiveWorkoutCalibration
+        let avgMet = PandolfCalculator.shared.calculateAverageMet(
+            totalCaloriesKcal: workout.caloriesPandolf,
+            bodyWeightKg: workout.bodyWeightKg,
+            durationSeconds: workout.durationSeconds,
+            metCalibration: cal
+        )
+        let metLabel = cal.isCorrected ? "Corr. MET" : "Avg MET"
+        let paceStr = workout.avgPaceSecPerMile > 1.0
+            ? UnitFormatter.shared.formatPace(secPerMile: workout.avgPaceSecPerMile, unit: store.units.paceUnit)
+            : "--:--"
+        let totalSteps = workout.effectiveTotalSteps()
+        let avgCadence = workout.effectiveAvgCadenceSpm()
+        let avgStride = workout.effectiveAvgStrideLengthMeters()
+        let avgWatts = workout.extraMetric(key: MetricKeys.shared.AVG_POWER_WATTS)?.doubleValue
+        let maxWatts = workout.extraMetric(key: MetricKeys.shared.MAX_POWER_WATTS)?.doubleValue
+        let gpsFom = workout.extraMetric(key: MetricKeys.shared.GPS_AVG_FOM_METERS)?.doubleValue
+        let vo2Feedback = Vo2MaxCalculator.shared.buildFeedback(
+            vo2Max: effectiveVo2Max,
+            ageYears: effectiveAgeAtWorkout.map { KotlinInt(int: $0) },
+            gender: store.activeProfile.gender,
+            restingHeartRate: effectiveWorkoutRestingHr.map { KotlinInt(int: $0) }
+        )
+
+        return VStack(spacing: 10) {
+            HStack {
+                statCell("Distance", UnitFormatter.shared.formatDistance(meters: workout.distanceMeters, unit: store.units.distanceUnit))
+                statCell("Duration", store.formatElapsed(workout.durationSeconds))
+                statCell("Avg Pace", paceStr)
+            }
+
+            HStack {
+                statCell("Pack Load", UnitFormatter.shared.formatWeight(kg: workout.packWeightKg, unit: store.units.weightUnit, decimals: 1))
+                statCell("Elev Gain", UnitFormatter.shared.formatElevation(meters: workout.totalElevationGainMeters, unit: store.units.elevationUnit))
+                statCell("Pandolf", UnitFormatter.shared.formatEnergy(kcal: workout.caloriesPandolf, unit: store.units.energyUnit))
+            }
+
+            if hasRealHeartRate {
+                HStack {
+                    statCell("HR Energy", workout.caloriesHeartRate > 0 ? UnitFormatter.shared.formatEnergy(kcal: workout.caloriesHeartRate, unit: store.units.energyUnit) : "--")
+                    statCell(metLabel, String(format: "%.1f MET", avgMet))
+                    statCell("Terrain", String(format: "%@ (%.1fx)", workout.terrain.displayName, workout.terrain.pandolfFactor))
+                }
+                HStack {
+                    statCell("Avg HR", workout.avgHeartRate > 0 ? "\(workout.avgHeartRate) bpm" : "--", tint: palette.danger)
+                    statCell("Max HR", workout.maxHeartRate > 0 ? "\(workout.maxHeartRate) bpm" : "--", tint: palette.danger)
+                    statCell("Est. VO2 Max", effectiveVo2Max > 0 ? String(format: "%.1f (%@)", effectiveVo2Max, vo2Feedback.tier) : "--")
+                }
+            } else {
+                HStack {
+                    statCell(metLabel, String(format: "%.1f MET", avgMet))
+                    statCell("Terrain", String(format: "%@ (%.1fx)", workout.terrain.displayName, workout.terrain.pandolfFactor))
+                    statCell(
+                        "Body Wt",
+                        UnitFormatter.shared.formatWeight(kg: workout.bodyWeightKg, unit: store.units.weightUnit, decimals: 1)
+                    )
+                }
+            }
+
+            HStack {
+                statCell("Steps", UnitFormatter.shared.formatSteps(steps: totalSteps))
+                statCell("Avg Cadence", UnitFormatter.shared.formatCadence(cadenceSpm: avgCadence))
+                statCell("Avg Stride", UnitFormatter.shared.formatStrideLength(strideMeters: avgStride, elevationUnit: store.units.elevationUnit))
+            }
+
+            if avgWatts != nil || maxWatts != nil || gpsFom != nil {
+                HStack {
+                    statCell("Avg Power", (avgWatts ?? 0) > 1.0 ? store.formatPower(avgWatts!) : "--")
+                    statCell("Max Power", (maxWatts ?? 0) > 1.0 ? store.formatPower(maxWatts!) : "--")
+                    statCell("GPS FOM", (gpsFom ?? 0) > 0.1 ? String(format: "±%.1f m", gpsFom!) : "--")
+                }
+            }
+        }
+        .padding(12)
+        .background(palette.cardBackground)
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.cardBorder, lineWidth: 1))
+        .cornerRadius(12)
+    }
+
+    private func statCell(_ title: String, _ value: String, tint: Color? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title.uppercased())
+                .font(.system(size: 8.5, weight: .bold))
+                .foregroundStyle(palette.secondaryText)
+                .lineLimit(1)
+            Text(value)
+                .font(.caption.weight(.bold).monospacedDigit())
+                .foregroundStyle(tint ?? palette.primaryText)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var postWorkoutInsightsCard: some View {
+        let cal = effectiveWorkoutCalibration
+        let sweatText = UnitFormatter.shared.formatFluid(ml: workout.sweatLossMl, unit: store.units.fluidUnit)
+        let rehydrationNote = UnitFormatter.shared.formatRehydrationRecommendation(
+            sweatLossMl: workout.sweatLossMl,
+            unit: store.units.fluidUnit
+        )
+        let ageYears = effectiveAgeAtWorkout ?? Vo2MaxCalculator.shared.DEFAULT_AGE_YEARS
+        let effectiveRecoveryHours = PostWorkoutInsightsCalculator.shared.estimateRecoveryTimeHours(
+            durationSeconds: workout.durationSeconds,
+            bodyWeightKg: workout.bodyWeightKg,
+            packWeightKg: workout.packWeightKg,
+            avgHeartRate: hasRealHeartRate ? workout.avgHeartRate : 0,
+            userAge: ageYears,
+            restingHeartRate: effectiveWorkoutRestingHr.map { KotlinInt(int: $0) }
+        )
+        let vo2Feedback = Vo2MaxCalculator.shared.buildFeedback(
+            vo2Max: effectiveVo2Max,
+            ageYears: effectiveAgeAtWorkout.map { KotlinInt(int: $0) },
+            gender: store.activeProfile.gender,
+            restingHeartRate: effectiveWorkoutRestingHr.map { KotlinInt(int: $0) }
+        )
+        let hrZone = hasRealHeartRate && workout.avgHeartRate > 0
+            ? Vo2MaxCalculator.shared.heartRateZoneLabel(
+                avgHeartRate: workout.avgHeartRate,
+                ageYears: ageYears,
+                restingHeartRate: effectiveWorkoutRestingHr.map { KotlinInt(int: $0) }
+            )
+            : nil
+
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("POST-WORKOUT INSIGHTS")
+                .font(.caption2.weight(.black))
+                .foregroundStyle(palette.secondaryText)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("💧 Est. Sweat Loss: \(sweatText)")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.primaryText)
+                Text(rehydrationNote)
+                    .font(.caption)
+                    .foregroundStyle(palette.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if hasRealHeartRate && effectiveVo2Max > 0.0 {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(String(format: "🫁 Est. VO2 Max: %.1f mL/kg/min (%@)", effectiveVo2Max, vo2Feedback.tier))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(palette.primaryText)
+                    Text(vo2Feedback.summary)
+                        .font(.caption)
+                        .foregroundStyle(palette.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let hint = vo2Feedback.nextTierHint {
+                        Text(hint)
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(palette.accent)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let hrZone {
+                        Text("❤️ Avg Effort: \(hrZone)")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.danger)
+                    }
+                }
+            }
+
+            if cal.isCorrected {
+                Text(
+                    String(
+                        format: "⚡ Corrected MET (%@): 1 MET = %.2f mL/kg/min (%.2f× std)",
+                        cal.equationName,
+                        cal.rmrVo2MlKgMin,
+                        cal.metMultiplierVsStandard
+                    )
+                )
+                .font(.caption.weight(.medium))
+                .foregroundStyle(palette.accent)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Text(String(format: "🔋 Est. Recovery Time: %.0f Hours", max(1.0, effectiveRecoveryHours)))
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(palette.primaryText)
+        }
+        .padding(12)
+        .background(palette.cardBackground)
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.cardBorder, lineWidth: 1))
+        .cornerRadius(12)
+    }
+
+    private var splitsCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("SPLITS")
+                .font(.caption2.weight(.black))
+                .foregroundStyle(palette.secondaryText)
+
+            ForEach(workout.splits, id: \.index) { split in
+                let paceText = UnitFormatter.shared.formatPaceValue(
+                    secPerMile: split.unit == "km"
+                        ? split.avgPaceSecPerUnit * (UnitFormatter.shared.METERS_PER_MILE / UnitFormatter.shared.METERS_PER_KM)
+                        : split.avgPaceSecPerUnit,
+                    unit: store.units.paceUnit
+                )
+                let elevText = UnitFormatter.shared.formatElevation(
+                    meters: split.elevationGainMeters,
+                    unit: store.units.elevationUnit
+                )
+                HStack(spacing: 8) {
+                    Text("#\(split.index)")
+                        .font(.caption.weight(.black).monospacedDigit())
+                        .foregroundStyle(palette.accent)
+                        .frame(width: 28, alignment: .leading)
+                    Text(paceText)
+                        .font(.caption.weight(.bold).monospacedDigit())
+                        .foregroundStyle(palette.primaryText)
+                    Spacer()
+                    Text("↗ \(elevText)")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(palette.secondaryText)
+                    Text(String(format: "%+.1f%%", split.avgGradePercent))
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(palette.secondaryText)
+                        .frame(width: 44, alignment: .trailing)
+                    if split.avgHeartRate > 0 {
+                        Text("♥ \(split.avgHeartRate)")
+                            .font(.caption2.weight(.bold).monospacedDigit())
+                            .foregroundStyle(palette.danger)
+                            .frame(width: 42, alignment: .trailing)
+                    }
+                }
+                .padding(.vertical, 3)
+            }
+        }
+        .padding(12)
+        .background(palette.cardBackground)
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.cardBorder, lineWidth: 1))
+        .cornerRadius(12)
+    }
+
+    private var exportShareCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("EXPORT & SHARE")
+                    .font(.caption2.weight(.black))
+                    .foregroundStyle(palette.secondaryText)
+                Spacer()
+                Text("Native iOS Share Sheet")
+                    .font(.caption2)
+                    .foregroundStyle(palette.secondaryText)
+            }
+
+            HStack(spacing: 8) {
+                ForEach(WorkoutExportFormat.allCases) { format in
+                    Button {
+                        exportAndShare(format: format)
+                    } label: {
+                        VStack(spacing: 4) {
+                            Image(systemName: format.systemIcon)
+                                .font(.system(size: 14, weight: .bold))
+                            Text(format.rawValue)
+                                .font(.caption2.weight(.black))
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(palette.background)
+                        .foregroundStyle(palette.accent)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10)
+                                .stroke(palette.accent.opacity(0.45), lineWidth: 1)
+                        )
+                        .cornerRadius(10)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            if let exportErrorMessage {
+                Text(exportErrorMessage)
+                    .font(.caption2)
+                    .foregroundStyle(palette.danger)
+            }
+        }
+        .padding(12)
+        .background(palette.cardBackground)
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.cardBorder, lineWidth: 1))
+        .cornerRadius(12)
+    }
+
+    private func exportAndShare(format: WorkoutExportFormat) {
+        exportErrorMessage = nil
+        if let fileUrl = WorkoutChartSeriesBuilder.writeExportFile(workout: workout, format: format) {
+            shareItem = ShareableExportItem(format: format, url: fileUrl)
+        } else {
+            exportErrorMessage = "Could not create \(format.rawValue) export file."
         }
     }
 
@@ -749,13 +1146,15 @@ private struct WorkoutDetailSheet: View {
     private func detailRow(_ label: String, _ value: String) -> some View {
         HStack {
             Text(label)
+                .font(.subheadline)
                 .foregroundStyle(palette.secondaryText)
             Spacer()
             Text(value)
-                .fontWeight(.semibold)
+                .font(.subheadline.weight(.semibold))
                 .foregroundStyle(palette.primaryText)
         }
-        .padding(12)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
         .background(palette.cardBackground)
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(palette.cardBorder, lineWidth: 1))
         .cornerRadius(10)

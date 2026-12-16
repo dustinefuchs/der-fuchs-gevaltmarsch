@@ -1,9 +1,14 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import RuckCore
 
 struct ProfileSettingsView: View {
     @EnvironmentObject private var store: RuckAppStore
     let palette: RuckPalette
+
+    @State private var shareFileItem: SettingsExportItem? = nil
+    @State private var isImportingBackup: Bool = false
+    @State private var backupStatusMessage: String? = nil
 
     var body: some View {
         NavigationStack {
@@ -14,12 +19,44 @@ struct ProfileSettingsView: View {
                     biometricsCard
                     appleHealthCard
                     appleWatchSyncCard
+                    backupAndExportCard
                     diagnosticsCard
                 }
                 .padding(16)
             }
             .background(palette.background.ignoresSafeArea())
-            .navigationTitle("Profile & Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    HStack(spacing: 8) {
+                        FoxAndGearHeaderIcon(palette: palette, size: 28)
+                        Text("Settings")
+                            .font(.headline.weight(.bold))
+                            .foregroundStyle(palette.primaryText)
+                    }
+                }
+            }
+            .sheet(item: $shareFileItem) { item in
+                ActivityShareSheet(items: [item.url])
+                    .presentationDetents([.medium, .large])
+            }
+            .fileImporter(
+                isPresented: $isImportingBackup,
+                allowedContentTypes: [.json],
+                allowsMultipleSelection: false
+            ) { result in
+                switch result {
+                case .success(let urls):
+                    guard let url = urls.first else { return }
+                    do {
+                        backupStatusMessage = try store.importFullBackup(from: url)
+                    } catch {
+                        backupStatusMessage = "Import failed: \(error.localizedDescription)"
+                    }
+                case .failure(let error):
+                    backupStatusMessage = "Import cancelled: \(error.localizedDescription)"
+                }
+            }
         }
     }
 
@@ -65,7 +102,7 @@ struct ProfileSettingsView: View {
                     Text("Imperial (mi / lb / hp)")
                         .font(.caption.weight(.semibold))
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
+                        .padding(.vertical, 9)
                         .background(store.isImperialPowerDisplay ? palette.accent : palette.background)
                         .foregroundStyle(store.isImperialPowerDisplay ? .white : palette.primaryText)
                         .cornerRadius(10)
@@ -77,10 +114,60 @@ struct ProfileSettingsView: View {
                     Text("Metric (km / kg / W)")
                         .font(.caption.weight(.semibold))
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
+                        .padding(.vertical, 9)
                         .background(!store.isImperialPowerDisplay ? palette.accent : palette.background)
                         .foregroundStyle(!store.isImperialPowerDisplay ? .white : palette.primaryText)
                         .cornerRadius(10)
+                }
+            }
+
+            // Granular per-unit overrides matching Android SettingsScreen
+            VStack(spacing: 6) {
+                unitPickerRow(
+                    label: "Distance",
+                    options: [("Miles", store.units.distanceUnit == .miles), ("Kilometers", store.units.distanceUnit == .kilometers)]
+                ) { idx in
+                    let dist: DistanceUnit = idx == 0 ? .miles : .kilometers
+                    let pace: PaceUnit = idx == 0 ? .minPerMile : .minPerKm
+                    store.updateUnitPreferences { u in
+                        u.doCopy(distanceUnit: dist, paceUnit: pace, weightUnit: u.weightUnit, elevationUnit: u.elevationUnit, energyUnit: u.energyUnit, fluidUnit: u.fluidUnit)
+                    }
+                }
+                unitPickerRow(
+                    label: "Weight",
+                    options: [("lb", store.units.weightUnit == .pounds), ("kg", store.units.weightUnit == .kilograms)]
+                ) { idx in
+                    let wt: WeightUnit = idx == 0 ? .pounds : .kilograms
+                    store.updateUnitPreferences { u in
+                        u.doCopy(distanceUnit: u.distanceUnit, paceUnit: u.paceUnit, weightUnit: wt, elevationUnit: u.elevationUnit, energyUnit: u.energyUnit, fluidUnit: u.fluidUnit)
+                    }
+                }
+                unitPickerRow(
+                    label: "Elevation",
+                    options: [("ft", store.units.elevationUnit == .feet), ("m", store.units.elevationUnit == .meters)]
+                ) { idx in
+                    let el: ElevationUnit = idx == 0 ? .feet : .meters
+                    store.updateUnitPreferences { u in
+                        u.doCopy(distanceUnit: u.distanceUnit, paceUnit: u.paceUnit, weightUnit: u.weightUnit, elevationUnit: el, energyUnit: u.energyUnit, fluidUnit: u.fluidUnit)
+                    }
+                }
+                unitPickerRow(
+                    label: "Energy",
+                    options: [("kcal", store.units.energyUnit == .kilocalories), ("kJ", store.units.energyUnit == .kilojoules)]
+                ) { idx in
+                    let en: EnergyUnit = idx == 0 ? .kilocalories : .kilojoules
+                    store.updateUnitPreferences { u in
+                        u.doCopy(distanceUnit: u.distanceUnit, paceUnit: u.paceUnit, weightUnit: u.weightUnit, elevationUnit: u.elevationUnit, energyUnit: en, fluidUnit: u.fluidUnit)
+                    }
+                }
+                unitPickerRow(
+                    label: "Fluid",
+                    options: [("fl oz", store.units.fluidUnit == .fluidOunces), ("mL", store.units.fluidUnit == .milliliters)]
+                ) { idx in
+                    let fl: FluidUnit = idx == 0 ? .fluidOunces : .milliliters
+                    store.updateUnitPreferences { u in
+                        u.doCopy(distanceUnit: u.distanceUnit, paceUnit: u.paceUnit, weightUnit: u.weightUnit, elevationUnit: u.elevationUnit, energyUnit: u.energyUnit, fluidUnit: fl)
+                    }
                 }
             }
         }
@@ -88,6 +175,36 @@ struct ProfileSettingsView: View {
         .background(palette.cardBackground)
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(palette.cardBorder, lineWidth: 1))
         .cornerRadius(14)
+    }
+
+    private func unitPickerRow(
+        label: String,
+        options: [(String, Bool)],
+        onSelect: @escaping (Int) -> Void
+    ) -> some View {
+        HStack {
+            Text(label)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(palette.secondaryText)
+            Spacer()
+            HStack(spacing: 4) {
+                ForEach(options.indices, id: \.self) { idx in
+                    let (title, isSelected) = options[idx]
+                    Button {
+                        onSelect(idx)
+                    } label: {
+                        Text(title)
+                            .font(.caption2.weight(.bold))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5)
+                            .background(isSelected ? palette.accent : palette.background)
+                            .foregroundStyle(isSelected ? .white : palette.primaryText)
+                            .cornerRadius(7)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
     }
 
     private var biometricsCard: some View {
@@ -102,44 +219,245 @@ struct ProfileSettingsView: View {
             unit: store.units.weightUnit,
             decimals: 1
         )
+        let heightStr: String = {
+            if store.units.elevationUnit == .feet {
+                let totalIn = Int((profile.userHeightCm / 2.54).rounded())
+                return "\(totalIn / 12)' \(totalIn % 12)\" (\(Int(profile.userHeightCm.rounded())) cm)"
+            }
+            return "\(Int(profile.userHeightCm.rounded())) cm"
+        }()
+        let currentAge = profile.effectiveAgeYears(
+            referenceEpochMillis: PlatformSupportKt.currentTimeMillis(),
+            defaultAge: Vo2MaxCalculator.shared.DEFAULT_AGE_YEARS
+        )
 
         return VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("BODY WEIGHT")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(palette.secondaryText)
-                Spacer()
-                Text(bodyWeightStr)
-                    .font(.headline.weight(.bold))
-                    .foregroundStyle(palette.primaryText)
-            }
-
-            Slider(
-                value: Binding(
-                    get: { profile.userBodyWeightKg },
-                    set: { store.updateBodyWeightKg($0) }
-                ),
-                in: 45...140,
-                step: 1.0
-            )
-            .tint(palette.accent)
-
-            Text("1/3 Body Weight Pack Guideline: \(maxPackStr)")
-                .font(.caption)
+            Text("PROFILE & BIOMETRICS")
+                .font(.caption.weight(.bold))
                 .foregroundStyle(palette.secondaryText)
 
-            if profile.restingHeartRateBpm != nil || profile.bodyFatPercent != nil || profile.muscleMassPercent != nil {
-                HStack(spacing: 12) {
-                    if let rhr = profile.restingHeartRateBpm?.int32Value {
-                        biometricPill(label: "RHR", value: "\(rhr) bpm")
+            // Body Weight
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("Body Weight")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.secondaryText)
+                    Spacer()
+                    Text(bodyWeightStr)
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(palette.primaryText)
+                }
+                Slider(
+                    value: Binding(
+                        get: { profile.userBodyWeightKg },
+                        set: { store.updateBodyWeightKg($0) }
+                    ),
+                    in: 45...140,
+                    step: 0.5
+                )
+                .tint(palette.accent)
+                Text("1/3 Body Weight Pack Guideline: \(maxPackStr)")
+                    .font(.caption2)
+                    .foregroundStyle(palette.secondaryText)
+            }
+
+            // Height
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("Height")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.secondaryText)
+                    Spacer()
+                    Text(heightStr)
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(palette.primaryText)
+                }
+                Slider(
+                    value: Binding(
+                        get: { profile.userHeightCm },
+                        set: { store.updateProfileBiometrics(heightCm: $0) }
+                    ),
+                    in: 140...215,
+                    step: 1.0
+                )
+                .tint(palette.accent)
+            }
+
+            // Gender & Birth Year (for VO2 Max norms, Keytel HR & Corrected MET)
+            HStack(spacing: 8) {
+                ForEach(ProfileGender.entries, id: \.name) { gender in
+                    let selected = profile.gender == gender
+                    Button {
+                        store.updateProfileBiometrics(gender: gender)
+                    } label: {
+                        Text(gender.displayName)
+                            .font(.caption2.weight(.bold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 7)
+                            .background(selected ? palette.accent : palette.background)
+                            .foregroundStyle(selected ? .white : palette.primaryText)
+                            .cornerRadius(8)
                     }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            HStack {
+                Text("Age (VO2 & HRmax)")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.secondaryText)
+                Spacer()
+                Stepper("\(currentAge) yrs", value: Binding(
+                    get: { Int(currentAge) },
+                    set: { newAge in
+                        let cal = Calendar.current
+                        let yr = cal.component(.year, from: Date()) - max(14, min(90, newAge))
+                        store.updateProfileBiometrics(updateBirthDate: true, birthDateIso: String(format: "%04d-06-15", yr))
+                    }
+                ), in: 14...90)
+                .font(.caption.weight(.bold))
+                .foregroundStyle(palette.primaryText)
+            }
+
+            Divider().overlay(palette.cardBorder)
+
+            // Resting Heart Rate (Karvonen %HRR HR Zones, VO2 Max & Recovery)
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Resting Heart Rate")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.secondaryText)
+                    Text("Feeds Karvonen %HRR zones, VO2 Max & recovery")
+                        .font(.system(size: 10))
+                        .foregroundStyle(palette.secondaryText.opacity(0.8))
+                }
+                Spacer()
+                if let rhr = profile.restingHeartRateBpm?.int32Value {
+                    Stepper("\(rhr) bpm", value: Binding(
+                        get: { Int(rhr) },
+                        set: { store.updateProfileBiometrics(updateRestingHeartRate: true, restingHeartRateBpm: Int32($0)) }
+                    ), in: 35...110)
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(palette.primaryText)
+                } else {
+                    Button("Set RHR") {
+                        store.updateProfileBiometrics(updateRestingHeartRate: true, restingHeartRateBpm: 58)
+                    }
+                    .font(.caption2.weight(.bold))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(palette.background)
+                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(palette.cardBorder, lineWidth: 1))
+                    .foregroundStyle(palette.accent)
+                    .cornerRadius(7)
+                }
+            }
+
+            // Optional Body Fat % & Muscle/Lean % (Müller Corrected MET + Progression Row 4)
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("BODY FAT %")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(palette.secondaryText)
                     if let bf = profile.bodyFatPercent?.doubleValue {
-                        biometricPill(label: "Body Fat", value: String(format: "%.1f%%", bf))
-                    }
-                    if let mm = profile.muscleMassPercent?.doubleValue {
-                        biometricPill(label: "Lean", value: String(format: "%.1f%%", mm))
+                        HStack(spacing: 4) {
+                            Button("-") {
+                                store.updateProfileBiometrics(
+                                    updateBodyComposition: true,
+                                    bodyFatPercent: max(4.0, bf - 0.5),
+                                    muscleMassPercent: profile.muscleMassPercent?.doubleValue
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.horizontal, 6)
+                            .background(palette.background)
+                            .cornerRadius(5)
+
+                            Text(String(format: "%.1f%%", bf))
+                                .font(.caption.weight(.bold).monospacedDigit())
+                                .foregroundStyle(palette.primaryText)
+                                .frame(maxWidth: .infinity)
+
+                            Button("+") {
+                                store.updateProfileBiometrics(
+                                    updateBodyComposition: true,
+                                    bodyFatPercent: min(55.0, bf + 0.5),
+                                    muscleMassPercent: profile.muscleMassPercent?.doubleValue
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.horizontal, 6)
+                            .background(palette.background)
+                            .cornerRadius(5)
+                        }
+                    } else {
+                        Button("Set BF %") {
+                            store.updateProfileBiometrics(
+                                updateBodyComposition: true,
+                                bodyFatPercent: 18.0,
+                                muscleMassPercent: profile.muscleMassPercent?.doubleValue
+                            )
+                        }
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(palette.accent)
                     }
                 }
+                .padding(8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(palette.background.opacity(0.65))
+                .cornerRadius(8)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("MUSCLE / LEAN %")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(palette.secondaryText)
+                    if let mm = profile.muscleMassPercent?.doubleValue {
+                        HStack(spacing: 4) {
+                            Button("-") {
+                                store.updateProfileBiometrics(
+                                    updateBodyComposition: true,
+                                    bodyFatPercent: profile.bodyFatPercent?.doubleValue,
+                                    muscleMassPercent: max(25.0, mm - 0.5)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.horizontal, 6)
+                            .background(palette.background)
+                            .cornerRadius(5)
+
+                            Text(String(format: "%.1f%%", mm))
+                                .font(.caption.weight(.bold).monospacedDigit())
+                                .foregroundStyle(palette.primaryText)
+                                .frame(maxWidth: .infinity)
+
+                            Button("+") {
+                                store.updateProfileBiometrics(
+                                    updateBodyComposition: true,
+                                    bodyFatPercent: profile.bodyFatPercent?.doubleValue,
+                                    muscleMassPercent: min(90.0, mm + 0.5)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.horizontal, 6)
+                            .background(palette.background)
+                            .cornerRadius(5)
+                        }
+                    } else {
+                        Button("Set Lean %") {
+                            store.updateProfileBiometrics(
+                                updateBodyComposition: true,
+                                bodyFatPercent: profile.bodyFatPercent?.doubleValue,
+                                muscleMassPercent: 78.0
+                            )
+                        }
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(palette.accent)
+                    }
+                }
+                .padding(8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(palette.background.opacity(0.65))
+                .cornerRadius(8)
             }
 
             Toggle(
@@ -152,9 +470,15 @@ struct ProfileSettingsView: View {
                     Text("Corrected MET (Müller / Mifflin-St Jeor)")
                         .font(.subheadline)
                         .foregroundStyle(palette.primaryText)
-                    Text(store.metCalibration.equationName)
-                        .font(.caption2)
-                        .foregroundStyle(palette.secondaryText)
+                    Text(
+                        String(
+                            format: "%@ • 1 MET = %.2f mL/kg/min",
+                            store.metCalibration.equationName,
+                            store.metCalibration.rmrVo2MlKgMin
+                        )
+                    )
+                    .font(.caption2)
+                    .foregroundStyle(palette.secondaryText)
                 }
             }
             .tint(palette.accent)
@@ -163,22 +487,6 @@ struct ProfileSettingsView: View {
         .background(palette.cardBackground)
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(palette.cardBorder, lineWidth: 1))
         .cornerRadius(14)
-    }
-
-    private func biometricPill(label: String, value: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(label.uppercased())
-                .font(.system(size: 9, weight: .bold))
-                .foregroundStyle(palette.secondaryText)
-            Text(value)
-                .font(.caption.weight(.bold))
-                .foregroundStyle(palette.primaryText)
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(palette.background)
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(palette.cardBorder, lineWidth: 1))
-        .cornerRadius(8)
     }
 
     private var appleHealthCard: some View {
@@ -200,7 +508,7 @@ struct ProfileSettingsView: View {
                 }
             }
 
-            Text("Reads Resting HR, Body Composition & existing step windows to prevent double-counting. Writes routes, Pandolf active/basal calories, overlap-free steps & strictly HR-gated heart rate / VO2 Max.")
+            Text("Reads Resting HR, Body Composition & existing step windows to prevent double-counting. Writes routes, Pandolf active/basal calories, METs, overlap-free steps & strictly HR-gated heart rate / VO2 Max.")
                 .font(.caption2)
                 .foregroundStyle(palette.secondaryText)
 
@@ -332,6 +640,78 @@ struct ProfileSettingsView: View {
         .cornerRadius(14)
     }
 
+    private var backupAndExportCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("FULL BACKUP & DATA EXPORT", systemImage: "externaldrive.badge.icloud")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(palette.secondaryText)
+
+            Text("Cross-platform lossless JSON backups share the exact Android schema (`FullBackupExporterImporter`) so workouts, biometrics & settings transfer cleanly between Android and iOS.")
+                .font(.caption2)
+                .foregroundStyle(palette.secondaryText)
+
+            HStack(spacing: 8) {
+                Button {
+                    if let url = store.exportFullBackupFile() {
+                        shareFileItem = SettingsExportItem(url: url)
+                        backupStatusMessage = "Prepared full JSON backup (\(store.workouts.count) rucks)."
+                    } else {
+                        backupStatusMessage = "Failed to generate JSON backup."
+                    }
+                } label: {
+                    Label("Export JSON", systemImage: "square.and.arrow.up")
+                        .font(.caption.weight(.bold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 9)
+                        .background(palette.accent)
+                        .foregroundStyle(.white)
+                        .cornerRadius(10)
+                }
+
+                Button {
+                    isImportingBackup = true
+                } label: {
+                    Label("Import JSON", systemImage: "square.and.arrow.down")
+                        .font(.caption.weight(.bold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 9)
+                        .background(palette.background)
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(palette.cardBorder, lineWidth: 1))
+                        .foregroundStyle(palette.primaryText)
+                        .cornerRadius(10)
+                }
+            }
+
+            Button {
+                if let url = store.exportAllWorkoutsCsvFile() {
+                    shareFileItem = SettingsExportItem(url: url)
+                    backupStatusMessage = "Prepared CSV summary for \(store.workouts.count) rucks."
+                } else {
+                    backupStatusMessage = "Failed to generate CSV summary."
+                }
+            } label: {
+                Label("Export All Rucks Summary (CSV)", systemImage: "tablecells")
+                    .font(.caption.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 9)
+                    .background(palette.background)
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(palette.cardBorder, lineWidth: 1))
+                    .foregroundStyle(palette.primaryText)
+                    .cornerRadius(10)
+            }
+
+            if let backupStatusMessage {
+                Text(backupStatusMessage)
+                    .font(.caption)
+                    .foregroundStyle(palette.accent)
+            }
+        }
+        .padding(14)
+        .background(palette.cardBackground)
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(palette.cardBorder, lineWidth: 1))
+        .cornerRadius(14)
+    }
+
     private var diagnosticsCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("SENSORS & TEST DATA")
@@ -369,4 +749,9 @@ struct ProfileSettingsView: View {
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(palette.cardBorder, lineWidth: 1))
         .cornerRadius(14)
     }
+}
+
+private struct SettingsExportItem: Identifiable {
+    let url: URL
+    var id: String { url.absoluteString }
 }

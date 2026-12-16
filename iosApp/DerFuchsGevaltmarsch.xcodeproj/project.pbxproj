@@ -16,6 +16,8 @@
 		C1000000000000000000001A /* RuckMapView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000001A /* RuckMapView.swift */; };
 		C1000000000000000000001B /* PhoneHalfCompassHudView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000001B /* PhoneHalfCompassHudView.swift */; };
 		C1000000000000000000001C /* WorkoutDetailRouteMapView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000001C /* WorkoutDetailRouteMapView.swift */; };
+		C10000000000000000000044 /* WorkoutProfileChartsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000044 /* WorkoutProfileChartsView.swift */; };
+		C10000000000000000000045 /* ProgressionCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000045 /* ProgressionCardView.swift */; };
 		C1000000000000000000001D /* AppleSensorManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000001D /* AppleSensorManager.swift */; };
 		C1000000000000000000001E /* LocalWorkoutStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000041 /* LocalWorkoutStore.swift */; };
 		C1000000000000000000001F /* HealthKitManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000001E /* HealthKitManager.swift */; };
@@ -80,6 +82,8 @@
 		B1000000000000000000001A /* RuckMapView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RuckMapView.swift; sourceTree = "<group>"; };
 		B1000000000000000000001B /* PhoneHalfCompassHudView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneHalfCompassHudView.swift; sourceTree = "<group>"; };
 		B1000000000000000000001C /* WorkoutDetailRouteMapView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutDetailRouteMapView.swift; sourceTree = "<group>"; };
+		B10000000000000000000044 /* WorkoutProfileChartsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutProfileChartsView.swift; sourceTree = "<group>"; };
+		B10000000000000000000045 /* ProgressionCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProgressionCardView.swift; sourceTree = "<group>"; };
 		B1000000000000000000001D /* AppleSensorManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleSensorManager.swift; sourceTree = "<group>"; };
 		B1000000000000000000001E /* HealthKitManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthKitManager.swift; sourceTree = "<group>"; };
 		B1000000000000000000001F /* DerFuchsGevaltmarsch.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = DerFuchsGevaltmarsch.entitlements; sourceTree = "<group>"; };
@@ -166,6 +170,8 @@
 				B1000000000000000000001A /* RuckMapView.swift */,
 				B1000000000000000000001B /* PhoneHalfCompassHudView.swift */,
 				B1000000000000000000001C /* WorkoutDetailRouteMapView.swift */,
+				B10000000000000000000044 /* WorkoutProfileChartsView.swift */,
+				B10000000000000000000045 /* ProgressionCardView.swift */,
 				B1000000000000000000001D /* AppleSensorManager.swift */,
 				B1000000000000000000001E /* HealthKitManager.swift */,
 				B1000000000000000000001F /* DerFuchsGevaltmarsch.entitlements */,
@@ -371,6 +377,8 @@
 				C1000000000000000000001A /* RuckMapView.swift in Sources */,
 				C1000000000000000000001B /* PhoneHalfCompassHudView.swift in Sources */,
 				C1000000000000000000001C /* WorkoutDetailRouteMapView.swift in Sources */,
+				C10000000000000000000044 /* WorkoutProfileChartsView.swift in Sources */,
+				C10000000000000000000045 /* ProgressionCardView.swift in Sources */,
 				C1000000000000000000001D /* AppleSensorManager.swift in Sources */,
 				C1000000000000000000001E /* LocalWorkoutStore.swift in Sources */,
 				C1000000000000000000001F /* HealthKitManager.swift in Sources */,
@@ -467,6 +475,7 @@
 		F10000000000000000000011 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
 				CODE_SIGN_ENTITLEMENTS = DerFuchsGevaltmarsch/DerFuchsGevaltmarsch.entitlements;
 				CURRENT_PROJECT_VERSION = 1;
@@ -489,6 +498,7 @@
 		F10000000000000000000012 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
 				CODE_SIGN_ENTITLEMENTS = DerFuchsGevaltmarsch/DerFuchsGevaltmarsch.entitlements;
 				CURRENT_PROJECT_VERSION = 1;
@@ -511,6 +521,7 @@
 		F10000000000000000000021 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -533,6 +544,7 @@
 		F10000000000000000000022 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = NO;

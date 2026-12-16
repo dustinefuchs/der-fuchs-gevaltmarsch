@@ -39,6 +39,15 @@ struct HealthKitExportPayload {
     let packWeightKg: Double
     let terrain: TerrainType
     let isMergedUnion: Bool
+    let averageMet: Double
+    let averagePowerWatts: Double?
+    let maxPowerWatts: Double?
+    let averageCadenceSpm: Double
+    let averageStrideLengthMeters: Double
+    let sweatLossMl: Double
+    let recoveryTimeHours: Double
+    let gpsAvgFomMeters: Double?
+    let restingHeartRateBpm: Int32?
 }
 
 enum HealthKitExportError: LocalizedError {
@@ -264,6 +273,22 @@ final class HealthKitManager: ObservableObject {
             routeLocations.append(loc)
         }
 
+        let avgMet = PandolfCalculator.shared.calculateAverageMet(
+            totalCaloriesKcal: totalKcal,
+            bodyWeightKg: normalized.bodyWeightKg,
+            durationSeconds: durationSec,
+            metCalibration: metCalibration
+        )
+        let avgPowerWatts = normalized.extraMetric(key: MetricKeys.shared.AVG_POWER_WATTS)?.doubleValue
+        let maxPowerWatts = normalized.extraMetric(key: MetricKeys.shared.MAX_POWER_WATTS)?.doubleValue
+        let gpsAvgFom = normalized.extraMetric(key: MetricKeys.shared.GPS_AVG_FOM_METERS)?.doubleValue
+        let effectiveRhr: Int32? = {
+            if let r = normalized.extraMetric(key: MetricKeys.shared.RESTING_HR_BPM)?.doubleValue {
+                return Int32(r.rounded())
+            }
+            return restingHeartRateBpm
+        }()
+
         return HealthKitExportPayload(
             workoutId: normalized.id,
             externalUuid: "\(Self.externalUuidPrefix)\(normalized.id)",
@@ -280,7 +305,16 @@ final class HealthKitManager: ObservableObject {
             routeLocations: routeLocations,
             packWeightKg: max(0.0, normalized.packWeightKg),
             terrain: normalized.terrain,
-            isMergedUnion: isMergedUnion
+            isMergedUnion: isMergedUnion,
+            averageMet: max(0.0, avgMet),
+            averagePowerWatts: avgPowerWatts,
+            maxPowerWatts: maxPowerWatts,
+            averageCadenceSpm: max(0.0, normalized.effectiveAvgCadenceSpm()),
+            averageStrideLengthMeters: max(0.0, normalized.effectiveAvgStrideLengthMeters()),
+            sweatLossMl: max(0.0, normalized.sweatLossMl),
+            recoveryTimeHours: max(0.0, normalized.recoveryTimeHours),
+            gpsAvgFomMeters: gpsAvgFom,
+            restingHeartRateBpm: effectiveRhr
         )
     }
 
@@ -513,6 +547,35 @@ final class HealthKitManager: ObservableObject {
                     unit: .meter(),
                     doubleValue: payload.elevationGainMeters
                 )
+            }
+            if payload.averageMet > 0 {
+                let metUnit = HKUnit.kilocalorie()
+                    .unitDivided(by: HKUnit.gramUnit(with: .kilo).unitMultiplied(by: .hour()))
+                metadata[HKMetadataKeyAverageMETs] = HKQuantity(unit: metUnit, doubleValue: payload.averageMet)
+            }
+            if let avgPower = payload.averagePowerWatts, avgPower > 0 {
+                metadata["DFGAvgPowerWatts"] = avgPower
+            }
+            if let maxPower = payload.maxPowerWatts, maxPower > 0 {
+                metadata["DFGMaxPowerWatts"] = maxPower
+            }
+            if payload.averageCadenceSpm > 0 {
+                metadata["DFGAvgCadenceSpm"] = payload.averageCadenceSpm
+            }
+            if payload.averageStrideLengthMeters > 0 {
+                metadata["DFGAvgStrideMeters"] = payload.averageStrideLengthMeters
+            }
+            if payload.sweatLossMl > 0 {
+                metadata["DFGSweatLossMl"] = payload.sweatLossMl
+            }
+            if payload.recoveryTimeHours > 0 {
+                metadata["DFGRecoveryTimeHours"] = payload.recoveryTimeHours
+            }
+            if let fom = payload.gpsAvgFomMeters, fom > 0 {
+                metadata["DFGGpsAvgFomMeters"] = fom
+            }
+            if let rhr = payload.restingHeartRateBpm {
+                metadata["DFGRestingHeartRateBpm"] = Int(rhr)
             }
             try await builder.addMetadata(metadata)
             try await builder.endCollection(at: payload.endDate)

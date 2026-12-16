@@ -1,4 +1,5 @@
 import SwiftUI
+import WatchKit
 import RuckCore
 
 @main
@@ -29,80 +30,94 @@ struct DerFuchsWatchApp: App {
     }
 }
 
-/// Perimeter Compass HUD — keeps 'N' (largest cardinal letter) bright green (#00E676)
-/// in ALL themes, including Red Night Vision, for instant tactical orientation.
+/// Full-bleed enlarged Perimeter Compass HUD for Apple Watch:
+/// - Edge-to-edge `WatchPerimeterCompassView` (72 ticks, bold upright N/E/S/W, fixed 12 o'clock lubber)
+/// - Keeps 'N' (largest cardinal letter) and North arrow bright green (#00E676) in ALL themes
+/// - Tappable `TRUE | MAG` heading badge + full live metrics (Time, Dist, Pace, Power, MET, strictly HR-gated BPM)
 struct WatchCompassHudView: View {
     @EnvironmentObject private var store: WatchRuckStore
     @ObservedObject var watchBridge: AppleWatchConnectivityBridge
 
-    private let compassNorthGreen = Color(red: 0.0, green: 0.902, blue: 0.463)
+    private let compassNorthGreen = WatchCompassMath.northGreen
 
     var body: some View {
         let bg = store.isRedNightVision ? Color(red: 0.03, green: 0.0, blue: 0.0) : Color.black
         let primary = store.isRedNightVision ? Color(red: 1.0, green: 0.28, blue: 0.24) : Color.white
         let secondary = store.isRedNightVision ? Color(red: 0.78, green: 0.22, blue: 0.20) : Color.gray
         let accent = store.isRedNightVision ? Color(red: 0.95, green: 0.18, blue: 0.16) : Color.orange
-        let ringColor = compassNorthGreen.opacity(0.45)
 
         let distStr = UnitFormatter.shared.formatDistance(
             meters: store.distanceMeters,
             unit: store.units.distanceUnit
         )
+        let paceStr = store.currentPaceSecPerMile > 1.0
+            ? UnitFormatter.shared.formatPaceValue(secPerMile: store.currentPaceSecPerMile, unit: store.units.paceUnit)
+            : "--:--"
+        let headingStr = "\(WatchCompassMath.formatHeading(store.displayedCompassHeadingDegrees)) \(store.useTrueNorth ? "T" : "M")"
 
         ZStack {
             bg.ignoresSafeArea()
 
-            // Outer perimeter compass ring rotating opposite live heading
-            GeometryReader { geo in
-                let size = min(geo.size.width, geo.size.height)
-                let radius = (size / 2) - 10
-                ZStack {
-                    Circle()
-                        .stroke(ringColor, lineWidth: 2)
-                        .frame(width: size - 4, height: size - 4)
+            // Enlarged edge-to-edge Perimeter Compass (fills the entire watch bezel)
+            WatchPerimeterCompassView(
+                headingDegrees: store.displayedCompassHeadingDegrees,
+                isRedNightVision: store.isRedNightVision,
+                ringCoordinationTint: nil
+            )
 
-                    cardinalLabel("N", angleDeg: 0, radius: radius, color: compassNorthGreen, fontSize: 15, weight: .black)
-                    cardinalLabel("E", angleDeg: 90, radius: radius, color: secondary, fontSize: 11, weight: .bold)
-                    cardinalLabel("S", angleDeg: 180, radius: radius, color: secondary, fontSize: 11, weight: .bold)
-                    cardinalLabel("W", angleDeg: 270, radius: radius, color: secondary, fontSize: 11, weight: .bold)
-                }
-                .frame(width: geo.size.width, height: geo.size.height)
-                .rotationEffect(.degrees(-store.headingDegrees))
-            }
-
-            // Center tactical telemetry
+            // Center tactical telemetry inset cleanly inside the enlarged perimeter ring
             VStack(spacing: 2) {
-                HStack(spacing: 4) {
-                    Text("\(Int(store.headingDegrees.rounded()) % 360)°")
-                        .font(.system(size: 11, weight: .bold, design: .monospaced))
-                        .foregroundStyle(compassNorthGreen)
+                HStack(spacing: 3) {
+                    Button {
+                        store.useTrueNorth.toggle()
+                        WKInterfaceDevice.current().play(.click)
+                    } label: {
+                        Text(headingStr)
+                            .font(.system(size: 10.5, weight: .heavy, design: .monospaced))
+                            .foregroundStyle(compassNorthGreen)
+                    }
+                    .buttonStyle(.plain)
+
                     Text("•")
-                        .font(.system(size: 9))
+                        .font(.system(size: 8))
                         .foregroundStyle(secondary)
                     Text(store.gpsStatusLabel)
-                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                        .font(.system(size: 8.5, weight: .bold, design: .monospaced))
                         .foregroundStyle(store.hasGpsLock ? compassNorthGreen : accent)
                     if watchBridge.isReachable || watchBridge.isCounterpartAppInstalled {
                         Image(systemName: "iphone")
-                            .font(.system(size: 9, weight: .bold))
+                            .font(.system(size: 8.5, weight: .bold))
                             .foregroundStyle(watchBridge.isReachable ? compassNorthGreen : secondary)
                     }
                 }
 
                 Text(store.formatElapsed(store.elapsedSeconds))
-                    .font(.system(size: 21, weight: .heavy, design: .rounded))
+                    .font(.system(size: 22, weight: .heavy, design: .rounded).monospacedDigit())
                     .foregroundStyle(primary)
 
-                Text(distStr)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(secondary)
+                HStack(spacing: 6) {
+                    Text(distStr)
+                        .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(primary)
+                    Text("•")
+                        .font(.system(size: 9))
+                        .foregroundStyle(secondary)
+                    Text(paceStr)
+                        .font(.system(size: 11.5, weight: .bold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(secondary)
+                }
 
-                Text(store.formatPower(store.liveWatts))
-                    .font(.system(size: 12, weight: .bold, design: .rounded))
-                    .foregroundStyle(accent)
+                HStack(spacing: 6) {
+                    Text(store.formatPower(store.liveWatts))
+                        .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(accent)
+                    Text(String(format: "%.1f MET", store.currentMet))
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .foregroundStyle(secondary)
+                }
 
                 if store.isHeartRateSynced {
-                    Text("♥ \(store.liveHeartRateBpm)")
+                    Text("♥ \(store.liveHeartRateBpm) bpm")
                         .font(.system(size: 11, weight: .bold))
                         .foregroundStyle(Color.red)
                 }
@@ -132,6 +147,7 @@ struct WatchCompassHudView: View {
                 }
                 .padding(.top, 2)
             }
+            .padding(.horizontal, 22)
         }
         .focusable()
         .digitalCrownRotation(
@@ -165,24 +181,6 @@ struct WatchCompassHudView: View {
             )
             Text("Pack exceeds 1/3 body weight (\(limit)). Not recommended.")
         }
-    }
-
-    private func cardinalLabel(
-        _ letter: String,
-        angleDeg: Double,
-        radius: CGFloat,
-        color: Color,
-        fontSize: CGFloat,
-        weight: Font.Weight
-    ) -> some View {
-        let rad = (angleDeg - 90.0) * .pi / 180.0
-        let x = cos(rad) * radius
-        let y = sin(rad) * radius
-        return Text(letter)
-            .font(.system(size: fontSize, weight: weight, design: .rounded))
-            .foregroundStyle(color)
-            .rotationEffect(.degrees(store.headingDegrees))
-            .offset(x: x, y: y)
     }
 }
 

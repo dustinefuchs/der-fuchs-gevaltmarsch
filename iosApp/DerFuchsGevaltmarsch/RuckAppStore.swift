@@ -391,11 +391,76 @@ final class RuckAppStore: ObservableObject {
         return spd > 0.15 ? (1609.344 / spd) : 0.0
     }
 
+    var currentPaceSecPerKm: Double {
+        let spd = activeSpeedForDisplayMps
+        return spd > 0.15 ? (1000.0 / spd) : 0.0
+    }
+
     var averagePaceSecPerMile: Double {
         if distanceMeters > 15.0 && elapsedSeconds > 0 {
             return Double(elapsedSeconds) / (distanceMeters / 1609.344)
         }
         return currentPaceSecPerMile
+    }
+
+    var averagePaceSecPerKm: Double {
+        if distanceMeters > 15.0 && elapsedSeconds > 0 {
+            return Double(elapsedSeconds) / (distanceMeters / 1000.0)
+        }
+        return currentPaceSecPerKm
+    }
+
+    var currentMet: Double {
+        PandolfCalculator.shared.wattsToMet(
+            watts: currentSmoothedWatts,
+            bodyWeightKg: activeProfile.userBodyWeightKg,
+            metCalibration: metCalibration
+        )
+    }
+
+    var avgStrideLengthMeters: Double {
+        if totalSteps > 0 {
+            return distanceMeters / Double(totalSteps)
+        }
+        return stepCadenceTracker.averageStrideLengthMeters(totalDistanceMeters: distanceMeters)
+    }
+
+    /// Strictly HR-gated live VO2 Max estimate (0.0 unless real HR is actively synced).
+    var estimatedLiveVo2Max: Double {
+        guard isHeartRateSynced, hrCount > 0, elapsedSeconds >= 60, distanceMeters >= 50.0 else {
+            return 0.0
+        }
+        let nowMs = PlatformSupportKt.currentTimeMillis()
+        let avgHr = Int32(hrSum / Int64(hrCount))
+        let avgMet = PandolfCalculator.shared.calculateAverageMet(
+            totalCaloriesKcal: caloriesPandolfKcal,
+            bodyWeightKg: activeProfile.userBodyWeightKg,
+            durationSeconds: elapsedSeconds,
+            metCalibration: metCalibration
+        )
+        let ageYears = activeProfile.effectiveAgeYears(referenceEpochMillis: nowMs, defaultAge: Vo2MaxCalculator.shared.DEFAULT_AGE_YEARS)
+        let restingHr = activeProfile.restingHeartRateBpm?.int32Value ?? Vo2MaxCalculator.shared.DEFAULT_RESTING_HR
+        return Vo2MaxCalculator.shared.estimateVo2Max(
+            avgMet: avgMet,
+            avgHeartRate: avgHr,
+            ageYears: ageYears,
+            restingHeartRate: restingHr,
+            durationSeconds: elapsedSeconds,
+            distanceMeters: distanceMeters,
+            metCalibration: metCalibration
+        )
+    }
+
+    /// Strictly HR-gated Karvonen %HRR (or %HRmax fallback) live training zone label.
+    var currentHeartRateZoneLabel: String {
+        guard isHeartRateSynced, liveHeartRateBpm > 40 else { return "--" }
+        let nowMs = PlatformSupportKt.currentTimeMillis()
+        let ageYears = activeProfile.effectiveAgeYears(referenceEpochMillis: nowMs, defaultAge: Vo2MaxCalculator.shared.DEFAULT_AGE_YEARS)
+        return Vo2MaxCalculator.shared.heartRateZoneLabel(
+            avgHeartRate: liveHeartRateBpm,
+            ageYears: ageYears,
+            restingHeartRate: activeProfile.restingHeartRateBpm
+        )
     }
 
     var metCalibration: CorrectedMetCalibration {
@@ -570,7 +635,8 @@ final class RuckAppStore: ObservableObject {
             ? (distanceMeters / Double(finalSteps))
             : stepCadenceTracker.averageStrideLengthMeters(totalDistanceMeters: distanceMeters)
 
-        // Build extensible extraMetrics envelope (GPS FOM, Power, Energy breakdown)
+        // Build extensible extraMetrics envelope matching Android PhoneRuckTrackingService
+        // (RMR-split energy, power, resting HR snapshot, GPS average FOM)
         var extra: [String: KotlinDouble] = [:]
         if let avgFom = gpsFilter.averageAcceptedAccuracyMeters?.doubleValue, avgFom.isFinite {
             extra[MetricKeys.shared.GPS_AVG_FOM_METERS] = KotlinDouble(value: avgFom)
@@ -582,11 +648,18 @@ final class RuckAppStore: ObservableObject {
         if maxPowerWatts > 0 {
             extra[MetricKeys.shared.MAX_POWER_WATTS] = KotlinDouble(value: maxPowerWatts)
         }
+        if let rhr = activeProfile.restingHeartRateBpm?.int32Value {
+            extra[MetricKeys.shared.RESTING_HR_BPM] = KotlinDouble(value: Double(rhr))
+        }
         if caloriesPandolfKcal > 0 {
-            extra[MetricKeys.shared.TOTAL_CALORIES_KCAL] = KotlinDouble(value: caloriesPandolfKcal)
-            let rmrPerSec = metCalibration.bmrKcalPerDay / 86_400.0
-            let activeKcal = max(0.0, caloriesPandolfKcal - rmrPerSec * Double(durationSec))
-            extra[MetricKeys.shared.ACTIVE_CALORIES_KCAL] = KotlinDouble(value: activeKcal)
+            let energySplit = PandolfCalculator.shared.splitActiveAndTotalCalories(
+                totalCaloriesKcal: caloriesPandolfKcal,
+                bodyWeightKg: activeProfile.userBodyWeightKg,
+                durationSeconds: durationSec,
+                metCalibration: metCalibration
+            )
+            extra[MetricKeys.shared.TOTAL_CALORIES_KCAL] = KotlinDouble(value: energySplit.totalKcal)
+            extra[MetricKeys.shared.ACTIVE_CALORIES_KCAL] = KotlinDouble(value: energySplit.activeKcal)
         }
 
         var draft = Workout(
@@ -1366,6 +1439,115 @@ final class RuckAppStore: ObservableObject {
             )
         }
         pushProfileStateToWatch()
+    }
+
+    func updateProfileBiometrics(
+        bodyWeightKg: Double? = nil,
+        heightCm: Double? = nil,
+        updateBirthDate: Bool = false,
+        birthDateIso: String? = nil,
+        gender: ProfileGender? = nil,
+        useCorrectedMet: Bool? = nil,
+        updateBodyComposition: Bool = false,
+        bodyFatPercent: Double? = nil,
+        muscleMassPercent: Double? = nil,
+        updateRestingHeartRate: Bool = false,
+        restingHeartRateBpm: Int32? = nil
+    ) {
+        let p = activeProfile
+        let nowMs = PlatformSupportKt.currentTimeMillis()
+        profileState = profileStorage.updateProfileBiometrics(
+            profileId: p.id,
+            bodyWeightKg: KotlinDouble(value: bodyWeightKg ?? p.userBodyWeightKg),
+            heightCm: KotlinDouble(value: heightCm ?? p.userHeightCm),
+            updateBirthDate: updateBirthDate,
+            birthDateIso: updateBirthDate ? birthDateIso : p.birthDateIso,
+            gender: gender ?? p.gender,
+            useCorrectedMet: KotlinBoolean(bool: useCorrectedMet ?? p.useCorrectedMet),
+            updateBodyComposition: updateBodyComposition,
+            bodyFatPercent: updateBodyComposition ? bodyFatPercent.map { KotlinDouble(value: $0) } : p.bodyFatPercent,
+            muscleMassPercent: updateBodyComposition ? muscleMassPercent.map { KotlinDouble(value: $0) } : p.muscleMassPercent,
+            updateRestingHeartRate: updateRestingHeartRate,
+            restingHeartRateBpm: updateRestingHeartRate ? restingHeartRateBpm.map { KotlinInt(int: $0) } : p.restingHeartRateBpm,
+            restingHeartRateUpdatedAtEpochMillis: updateRestingHeartRate
+                ? (restingHeartRateBpm != nil ? KotlinLong(value: nowMs) : nil)
+                : p.restingHeartRateUpdatedAtEpochMillis
+        )
+        recomputePreviewPower()
+        pushProfileStateToWatch()
+    }
+
+    func updateUnitPreferences(_ transform: @escaping (UnitPreferences) -> UnitPreferences) {
+        profileState = profileStorage.updateProfileUnits(profileId: activeProfile.id, transform: transform)
+        pushProfileStateToWatch()
+    }
+
+    func exportFullBackupFile() -> URL? {
+        let nowMs = PlatformSupportKt.currentTimeMillis()
+        let json = FullBackupExporterImporter.shared.exportToJson(
+            workouts: workouts,
+            profileState: profileState,
+            userSettings: nil,
+            bodyCompositionSamples: [],
+            exportedAtEpochMillis: nowMs,
+            prettyPrint: true
+        )
+        let fileName = FullBackupExporterImporter.shared.defaultBackupFileName(epochMillis: nowMs)
+        return writeTemporaryExport(content: json, fileName: fileName)
+    }
+
+    func exportAllWorkoutsCsvFile() -> URL? {
+        let nowMs = PlatformSupportKt.currentTimeMillis()
+        let csv = CsvExporterImporter.shared.exportAllWorkoutsToCsv(workouts: workouts)
+        let fileName = CsvExporterImporter.shared.defaultAllWorkoutsCsvFileName(epochMillis: nowMs)
+        return writeTemporaryExport(content: csv, fileName: fileName)
+    }
+
+    func importFullBackup(from url: URL) throws -> String {
+        let access = url.startAccessingSecurityScopedResource()
+        defer { if access { url.stopAccessingSecurityScopedResource() } }
+        let json = try String(contentsOf: url, encoding: .utf8)
+        let archive = try FullBackupExporterImporter.shared.importFromJson(json: json)
+
+        if let importedProfileState = archive.profileState {
+            let stateJson = profileStorage.toJson(state: importedProfileState)
+            if let applied = profileStorage.applySyncedJson(json: stateJson) {
+                profileState = applied
+                if !isTracking {
+                    selectedPackWeightKg = applied.lastRuckDefaults.packWeightKg
+                    selectedTerrain = applied.lastRuckDefaults.terrain
+                }
+            }
+        }
+
+        var existingById = Dictionary(uniqueKeysWithValues: workouts.map { ($0.id, $0) })
+        var addedCount = 0
+        for w in archive.workouts {
+            let normalized = w.normalized()
+            if existingById[normalized.id] == nil {
+                addedCount += 1
+            }
+            existingById[normalized.id] = normalized
+            workoutStore.save(normalized)
+        }
+        workouts = Array(existingById.values).sorted { $0.startTimeEpochMillis > $1.startTimeEpochMillis }
+        recomputePreviewPower()
+        pushProfileStateToWatch()
+        return "Imported \(archive.workouts.count) rucks (\(addedCount) new) and profile settings."
+    }
+
+    private func writeTemporaryExport(content: String, fileName: String) -> URL? {
+        guard let data = content.data(using: .utf8) else { return nil }
+        let exportDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("DerFuchsExports", isDirectory: true)
+        try? FileManager.default.createDirectory(at: exportDir, withIntermediateDirectories: true)
+        let url = exportDir.appendingPathComponent(fileName)
+        do {
+            try data.write(to: url, options: .atomic)
+            return url
+        } catch {
+            return nil
+        }
     }
 
     func reloadSampleWorkouts() {

@@ -446,4 +446,224 @@ final class RuckCoreBridgeTests: XCTestCase {
         XCTAssertEqual(WatchConnectivityCodec.decodeWorkoutAckId(from: ackDict), sample.id)
         XCTAssertTrue(WatchConnectivityCodec.isSyncRequest(WatchConnectivityCodec.encodeSyncRequest(nowEpochMillis: nowMs)))
     }
+
+    func testWorkoutChartSmoothingContinuousSeriesAndMultiFormatExportFiles() throws {
+        // Centered triangular smoothing should dampen isolated single-tick spikes cleanly
+        let raw = [100.0, 100.0, 145.0, 100.0, 100.0]
+        let smoothed = WorkoutChartSeriesBuilder.triangularSmooth(raw, radius: 2)
+        XCTAssertEqual(smoothed.count, raw.count)
+        XCTAssertLessThan(smoothed[2], 125.0)
+        XCTAssertGreaterThan(smoothed[2], 105.0)
+
+        // Dropout interpolation should bridge zero ticks cleanly without dropping to 0
+        let withDropouts = [0.0, 120.0, 0.0, 0.0, 132.0, 0.0]
+        let continuous = WorkoutChartSeriesBuilder.continuousPositiveSeries(from: withDropouts)
+        XCTAssertEqual(continuous[0], 120.0, accuracy: 0.01)
+        XCTAssertEqual(continuous[2], 124.0, accuracy: 0.01)
+        XCTAssertEqual(continuous[3], 128.0, accuracy: 0.01)
+        XCTAssertEqual(continuous[5], 132.0, accuracy: 0.01)
+
+        // All 4 shareable export formats (GPX, KML, CSV, JSON) should produce non-empty files
+        let nowMs = PlatformSupportKt.currentTimeMillis()
+        let sample = try XCTUnwrap(
+            TestRuckDataGenerator.shared.generateSampleWorkouts(nowEpochMillis: nowMs).first
+        )
+        for format in WorkoutExportFormat.allCases {
+            let url = try XCTUnwrap(
+                WorkoutChartSeriesBuilder.writeExportFile(workout: sample, format: format),
+                "Failed to write \(format.rawValue) export file"
+            )
+            defer { try? FileManager.default.removeItem(at: url) }
+            XCTAssertEqual(url.pathExtension.lowercased(), format.fileExtension)
+            let contents = try String(contentsOf: url, encoding: .utf8)
+            XCTAssertFalse(contents.isEmpty)
+        }
+    }
+
+    func testProgressionSeriesBuilderNormalizesMetricsAndEnforcesStrictHrGating() throws {
+        let nowMs: Int64 = 1_750_000_000_000
+        let dayMs: Int64 = 86_400_000
+
+        let oldWorkout = Workout(
+            id: "prog-old-40d",
+            startTimeEpochMillis: nowMs - 40 * dayMs,
+            endTimeEpochMillis: nowMs - 40 * dayMs + 3_600_000,
+            durationSeconds: 3600,
+            distanceMeters: 6000.0,
+            totalElevationGainMeters: 120.0,
+            caloriesPandolf: 600.0,
+            caloriesHeartRate: 0.0,
+            packWeightKg: 18.0,
+            bodyWeightKg: 80.0,
+            avgPaceSecPerKm: 600.0,
+            avgPaceSecPerMile: 965.0,
+            avgHeartRate: 0,
+            maxHeartRate: 0,
+            sweatLossMl: 700.0,
+            recoveryTimeHours: 18.0,
+            estimatedVo2Max: 0.0,
+            terrain: .dirtRoad,
+            samples: [],
+            splits: [],
+            totalSteps: 6800,
+            avgCadenceSpm: 113.0,
+            avgStrideLengthMeters: 0.88,
+            extraMetrics: [:]
+        )
+
+        let recentNoHr = Workout(
+            id: "prog-recent-no-hr",
+            startTimeEpochMillis: nowMs - 5 * dayMs,
+            endTimeEpochMillis: nowMs - 5 * dayMs + 2_400_000,
+            durationSeconds: 2400,
+            distanceMeters: 4000.0,
+            totalElevationGainMeters: 80.0,
+            caloriesPandolf: 420.0,
+            caloriesHeartRate: 0.0,
+            packWeightKg: 15.0,
+            bodyWeightKg: 80.0,
+            avgPaceSecPerKm: 600.0,
+            avgPaceSecPerMile: 965.0,
+            avgHeartRate: 0,
+            maxHeartRate: 0,
+            sweatLossMl: 500.0,
+            recoveryTimeHours: 12.0,
+            estimatedVo2Max: 0.0,
+            terrain: .dirtRoad,
+            samples: [],
+            splits: [],
+            totalSteps: 4500,
+            avgCadenceSpm: 112.0,
+            avgStrideLengthMeters: 0.88,
+            extraMetrics: [:]
+        )
+
+        let recentWithHr = Workout(
+            id: "prog-recent-with-hr",
+            startTimeEpochMillis: nowMs - 1 * dayMs,
+            endTimeEpochMillis: nowMs - 1 * dayMs + 3_000_000,
+            durationSeconds: 3000,
+            distanceMeters: 5000.0,
+            totalElevationGainMeters: 150.0,
+            caloriesPandolf: 560.0,
+            caloriesHeartRate: 540.0,
+            packWeightKg: 20.0,
+            bodyWeightKg: 80.0,
+            avgPaceSecPerKm: 600.0,
+            avgPaceSecPerMile: 965.0,
+            avgHeartRate: 144,
+            maxHeartRate: 162,
+            sweatLossMl: 650.0,
+            recoveryTimeHours: 16.0,
+            estimatedVo2Max: 47.2,
+            terrain: .dirtRoad,
+            samples: [],
+            splits: [],
+            totalSteps: 5700,
+            avgCadenceSpm: 114.0,
+            avgStrideLengthMeters: 0.87,
+            extraMetrics: [:]
+        )
+
+        // Monthly (30d) filters out 40d-old workout
+        let monthly = ProgressionSeriesBuilder.buildChartData(
+            workouts: [oldWorkout, recentNoHr, recentWithHr],
+            timeframe: .monthly,
+            nowEpochMillis: nowMs
+        )
+        XCTAssertEqual(monthly.filteredWorkouts.count, 2)
+        XCTAssertEqual(monthly.totalDistanceMeters, 9000.0, accuracy: 0.01)
+        XCTAssertEqual(monthly.totalSteps, 10200)
+
+        // Strict HR gating: avgHr and vo2Max series only include workouts with real HR (> 0)
+        let hrSeries = try XCTUnwrap(monthly.series.first { $0.key == .avgHr })
+        XCTAssertEqual(hrSeries.points.count, 1)
+        XCTAssertEqual(hrSeries.points[0].rawValue, 144.0, accuracy: 0.01)
+
+        let vo2Series = try XCTUnwrap(monthly.series.first { $0.key == .vo2Max })
+        XCTAssertEqual(vo2Series.points.count, 1)
+        XCTAssertEqual(vo2Series.points[0].rawValue, 47.2, accuracy: 0.01)
+
+        // Normalized Y values stay strictly within 0..1 with peak at 1.0
+        for s in monthly.series {
+            for pt in s.points {
+                XCTAssertGreaterThanOrEqual(pt.normalizedY, 0.0)
+                XCTAssertLessThanOrEqual(pt.normalizedY, 1.0001)
+            }
+            if let maxY = s.points.map(\.normalizedY).max() {
+                XCTAssertEqual(maxY, 1.0, accuracy: 0.001)
+            }
+        }
+
+        // Strict HR gating when NO workouts have real HR: avgHr and vo2Max series are omitted
+        let noHrOnly = ProgressionSeriesBuilder.buildChartData(
+            workouts: [oldWorkout, recentNoHr],
+            timeframe: .all,
+            nowEpochMillis: nowMs
+        )
+        XCTAssertNil(noHrOnly.averageHeartRate)
+        XCTAssertNil(noHrOnly.averageVo2Max)
+        XCTAssertFalse(noHrOnly.series.contains { $0.key == .avgHr })
+        XCTAssertFalse(noHrOnly.series.contains { $0.key == .vo2Max })
+
+        // Anchor nearest lookup
+        let firstIdx = ProgressionSeriesBuilder.findNearestRuckIndex(
+            anchors: monthly.ruckAnchors,
+            touchXFraction: 0.05
+        )
+        let lastIdx = ProgressionSeriesBuilder.findNearestRuckIndex(
+            anchors: monthly.ruckAnchors,
+            touchXFraction: 0.95
+        )
+        XCTAssertEqual(firstIdx, 0)
+        XCTAssertEqual(lastIdx, 1)
+    }
+
+    func testHealthKitPayloadExposesFullParityMetricsAndFullBackupRoundTrip() throws {
+        let nowMs = PlatformSupportKt.currentTimeMillis()
+        let workouts = TestRuckDataGenerator.shared.generateSampleWorkouts(nowEpochMillis: nowMs)
+        let base = try XCTUnwrap(workouts.first)
+        let enriched = base
+            .withExtraMetric(key: MetricKeys.shared.AVG_POWER_WATTS, value: 485.0)
+            .withExtraMetric(key: MetricKeys.shared.MAX_POWER_WATTS, value: 640.0)
+            .withExtraMetric(key: MetricKeys.shared.GPS_AVG_FOM_METERS, value: 4.2)
+            .withExtraMetric(key: MetricKeys.shared.RESTING_HR_BPM, value: 54.0)
+
+        let payload = HealthKitManager.buildExportPayload(
+            workout: enriched,
+            occupiedStepIntervals: []
+        )
+        XCTAssertGreaterThan(payload.averageMet, 1.0)
+        XCTAssertEqual(payload.averagePowerWatts ?? 0.0, 485.0, accuracy: 0.01)
+        XCTAssertEqual(payload.maxPowerWatts ?? 0.0, 640.0, accuracy: 0.01)
+        XCTAssertEqual(payload.gpsAvgFomMeters ?? 0.0, 4.2, accuracy: 0.01)
+        XCTAssertEqual(payload.restingHeartRateBpm, 54)
+        XCTAssertGreaterThan(payload.sweatLossMl, 0.0)
+        XCTAssertGreaterThan(payload.recoveryTimeHours, 0.0)
+
+        // Full cross-platform JSON backup & all-workouts CSV round-trip
+        let suiteName = "com.example.derfuchsgevaltmarsch.backup.\(UUID().uuidString)"
+        defer { UserDefaults.standard.removePersistentDomain(forName: suiteName) }
+        let profileState = AppleSettingsProfileStorage(suiteName: suiteName).loadInitialState()
+        let backupJson = FullBackupExporterImporter.shared.exportToJson(
+            workouts: [enriched],
+            profileState: profileState,
+            userSettings: nil,
+            bodyCompositionSamples: [],
+            exportedAtEpochMillis: nowMs,
+            prettyPrint: true
+        )
+        let restored = try FullBackupExporterImporter.shared.importFromJson(json: backupJson)
+        XCTAssertEqual(restored.workouts.count, 1)
+        XCTAssertEqual(restored.workouts.first?.id, enriched.id)
+        XCTAssertEqual(
+            restored.workouts.first?.extraMetric(key: MetricKeys.shared.RESTING_HR_BPM)?.doubleValue ?? 0.0,
+            54.0,
+            accuracy: 0.01
+        )
+
+        let allCsv = CsvExporterImporter.shared.exportAllWorkoutsToCsv(workouts: [enriched])
+        XCTAssertTrue(allCsv.contains("workout_id"))
+        XCTAssertTrue(allCsv.contains(enriched.id))
+    }
 }

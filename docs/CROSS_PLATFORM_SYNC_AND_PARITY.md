@@ -60,14 +60,16 @@ Legend: **Shared** = identical KMP `:core` engine | **Done** = implemented in pl
 | Heavy Pack Safety Warning (> 1/3 Body Weight) | Shared | Done | Done | Done | Done |
 | Red Night Vision Theme + Bright-Green Compass `N` | Shared | Done | Done | Done | Done |
 | Profiles, Units, Biometrics Persistence | Shared | Done (`SharedPreferences`) | Done (`DataLayer`) | Done (`NSUserDefaults`) | Done (`NSUserDefaults`) |
-| Animated 5-Zone Pandolf Power Gauge (`hp` / `W`) | Shared | Done | Done | Done | Done (numeric) |
+| Animated 5-Zone Pandolf Power Gauge (`hp` / `W`) | Shared | Done | Done | Done (5-Zone Speedometer Needle) | Done (numeric) |
 | Floating Bottom Actions + 1.5s Hold Pocket Lock | — | Done | Done | Done | — |
 | Strict HR Gating (No Fabricated HR) | Shared | Done | Done | Done | Done |
 | Stacked Merged History Cards (`⊕ N Merged`) | Shared | Done | — | Done | — |
-| GPX / KML / CSV / Full JSON Backup Export | Shared | Done | — | GPX verified / Share Sheet Next | — |
+| Progression Card (Weekly/Monthly/Yearly/All + 3×4 Metric Matrix) | Shared Formulas | Done | — | Done | — |
+| Matching Fox App Icon, Map Location Marker & Fox+Gear Settings Header | — | Done | Done | Done | Done |
+| GPX / KML / CSV / Full JSON Backup Export & Import | Shared | Done | — | Done (Share Sheet: GPX/KML/CSV + All-CSV & Full JSON Backup Export/Import) | — |
 | Native Background GPS + Barometer + Pedometer | Filters Shared | Done (`ForegroundService`) | Done (`WearService`) | Done (`CoreLocation` + `CLHeading` + `CMAltimeter` + `CMPedometer`) | Done (`CoreLocation` + `CMAltimeter` + `CMPedometer` + `HKWorkoutSession`) |
-| Live Map + Fox Marker + Double-Tap Lock + Half-Compass HUD | Projection Shared | Done (`MapLibre`) | Done (`MapLibre`) | Done (`MapKit` + Half-Compass Dome) | Done (`MapKit` + Fox Marker + `N` Badge) |
-| Workout Details Route Map + Dual-Scale Sliding Time Scrubber | Math Shared | Done | — | Done (Route Map + Dual-Scale Scrubber; `Swift Charts` Next) | — |
+| Live Map + Fox Marker + Double-Tap Lock + Half-Compass HUD | Projection Shared | Done (`MapLibre`) | Done (`MapLibre`) | Done (`MapKit` + Half-Compass Dome + Merged Scale/Heatmap Bar) | Done (`MapKit` + Enlarged Perimeter Compass + `SAT\|TOPO` + `TRUE\|MAG` + Crown Zoom + Bottom HUD) |
+| Workout Details Route Map + Dual-Scale Sliding Time Scrubber | Math Shared | Done | — | Done (Route Map + Compact Elevation/Cadence/HR Swift Charts + Dual-Scale Scrubber) | — |
 | OS Health Sync (Overlap-Free + Union Merge) | Merger Shared | Done (Health Connect) | Syncs via Phone | Done (`HealthKit` Read/Write + Overlap-Free Steps + Union Merge) | Live HR Done (`HKLiveWorkoutBuilder`) / Syncs via Phone |
 | Phone ↔ Watch Live Sync | GZIP Codec Shared | Done (Wear Data Layer) | Done (Wear Data Layer) | Done (`WatchConnectivity` Live HR + Settings + GZIP Workouts) | Done (`WatchConnectivity` Live HR + Settings + GZIP Workouts) |
 | Local Workout Database | Models Shared | Done (`Room`) | Done (`Room`/files) | Done (`LocalWorkoutStore` atomic JSON) | Done (`LocalWorkoutStore` atomic JSON) |
