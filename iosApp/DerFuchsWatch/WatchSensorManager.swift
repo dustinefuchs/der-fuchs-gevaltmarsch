@@ -17,6 +17,8 @@ final class WatchSensorManager: NSObject, ObservableObject {
     private var workoutSession: HKWorkoutSession?
     private var workoutBuilder: HKLiveWorkoutBuilder?
     private var isTrackingActive = false
+    private var hasReceivedLocationSinceStart = false
+    private var locationRecoveryTimer: Timer?
     private var hasPromptedMotionThisLaunch = false
     private var isMotionPromptInFlight = false
     private var hasPromptedHealthKitThisLaunch = false
@@ -156,7 +158,8 @@ final class WatchSensorManager: NSObject, ObservableObject {
         }
     }
 
-    private func startPassiveWarmUp() {
+    private func restartLocationStream() {
+        locationManager.stopUpdatingLocation()
         locationManager.desiredAccuracy = kCLLocationAccuracyBest
         locationManager.startUpdatingLocation()
         if CLLocationManager.headingAvailable() {
@@ -164,16 +167,51 @@ final class WatchSensorManager: NSObject, ObservableObject {
         }
     }
 
+    private func scheduleLocationRecoveryIfNeeded() {
+        guard hasLocationPermission, !hasReceivedLocationSinceStart else {
+            locationRecoveryTimer?.invalidate()
+            locationRecoveryTimer = nil
+            return
+        }
+        guard locationRecoveryTimer == nil else { return }
+        // On watchOS Simulator, if the Watch app launches before "Features -> Location -> City Run"
+        // is started, locationd emits CLError.locationUnknown and can stall until startUpdatingLocation
+        // is bounced. Retry gently every 4s until the first valid fix arrives.
+        locationRecoveryTimer = Timer.scheduledTimer(withTimeInterval: 4.0, repeats: true) { [weak self] timer in
+            guard let self else {
+                timer.invalidate()
+                return
+            }
+            if self.hasReceivedLocationSinceStart || !self.hasLocationPermission {
+                timer.invalidate()
+                self.locationRecoveryTimer = nil
+                return
+            }
+            self.restartLocationStream()
+        }
+    }
+
+    private func startPassiveWarmUp() {
+        if !hasReceivedLocationSinceStart {
+            restartLocationStream()
+            scheduleLocationRecoveryIfNeeded()
+        } else {
+            locationManager.desiredAccuracy = kCLLocationAccuracyBest
+            locationManager.startUpdatingLocation()
+            if CLLocationManager.headingAvailable() {
+                locationManager.startUpdatingHeading()
+            }
+        }
+    }
+
     private func startLocationTrackingOnly() {
+        hasReceivedLocationSinceStart = false
         locationManager.desiredAccuracy = kCLLocationAccuracyBest
         if hasBackgroundLocationCapability && hasLocationPermission {
             locationManager.allowsBackgroundLocationUpdates = true
         }
-        locationManager.startUpdatingLocation()
-
-        if CLLocationManager.headingAvailable() {
-            locationManager.startUpdatingHeading()
-        }
+        restartLocationStream()
+        scheduleLocationRecoveryIfNeeded()
     }
 
     func startTrackingSensors() {
@@ -363,6 +401,9 @@ extension WatchSensorManager: CLLocationManagerDelegate {
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard !locations.isEmpty else { return }
         DispatchQueue.main.async {
+            self.hasReceivedLocationSinceStart = true
+            self.locationRecoveryTimer?.invalidate()
+            self.locationRecoveryTimer = nil
             self.lastLocationError = nil
             for location in locations {
                 self.onLocationUpdate?(location)
@@ -372,6 +413,10 @@ extension WatchSensorManager: CLLocationManagerDelegate {
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         if let clErr = error as? CLError, clErr.code == .locationUnknown {
+            DispatchQueue.main.async {
+                self.hasReceivedLocationSinceStart = false
+                self.scheduleLocationRecoveryIfNeeded()
+            }
             return
         }
         DispatchQueue.main.async {

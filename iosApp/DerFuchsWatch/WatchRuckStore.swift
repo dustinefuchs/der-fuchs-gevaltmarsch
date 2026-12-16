@@ -8,7 +8,10 @@ final class WatchRuckStore: ObservableObject {
 
     private let profileStorage = AppleSettingsProfileStorage(suiteName: nil)
     private let workoutStore = LocalWorkoutStore(directoryName: "DerFuchsWatchWorkouts")
+    private let userDefaults = UserDefaults.standard
+    private static let pendingAckWorkoutIdsKey = "dfg_watch_pending_ack_workout_ids"
     let sensorManager = WatchSensorManager()
+    let watchBridge = AppleWatchConnectivityBridge()
 
     // Shared KMP :core telemetry pipeline
     private let gpsFilter = GpsLocationFilter(
@@ -45,6 +48,7 @@ final class WatchRuckStore: ObservableObject {
     private let powerSmoother = LivePowerSmoother(tauSeconds: LivePowerSmoother.companion.DEFAULT_TAU_SECONDS)
     private var timerCancellable: AnyCancellable?
     private var sensorChangeCancellable: AnyCancellable?
+    private var watchChangeCancellable: AnyCancellable?
     private static let defaultOrigin = CLLocationCoordinate2D(latitude: 38.9182, longitude: -104.8442)
 
     @Published var profileState: ProfileStoreState
@@ -79,6 +83,7 @@ final class WatchRuckStore: ObservableObject {
     @Published var currentCoordinate: CLLocationCoordinate2D = defaultOrigin
     @Published var routeCoordinates: [CLLocationCoordinate2D] = []
     @Published var savedWatchWorkoutCount: Int = 0
+    @Published var pendingSyncWorkoutCount: Int = 0
 
     @Published var pendingHeavyPackAssessment: PackWeightSafetyAssessment? = nil
 
@@ -88,6 +93,7 @@ final class WatchRuckStore: ObservableObject {
     private var hrSum: Int64 = 0
     private var hrCount: Int = 0
     private var maxHrRecorded: Int32 = 0
+    private var pendingAckWorkoutIds: Set<String> = []
 
     init() {
         let loaded = profileStorage.loadInitialState()
@@ -95,10 +101,19 @@ final class WatchRuckStore: ObservableObject {
         self.packWeightKg = loaded.lastRuckDefaults.packWeightKg
         self.terrain = loaded.lastRuckDefaults.terrain
         self.savedWatchWorkoutCount = workoutStore.loadAll().count
+        let savedPending = userDefaults.stringArray(forKey: Self.pendingAckWorkoutIdsKey) ?? []
+        self.pendingAckWorkoutIds = Set(savedPending)
+        self.pendingSyncWorkoutCount = self.pendingAckWorkoutIds.count
+
         wireSensorCallbacks()
+        wireWatchConnectivityCallbacks()
         sensorChangeCancellable = sensorManager.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
         }
+        watchChangeCancellable = watchBridge.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
+        watchBridge.activate()
         recomputePower()
     }
 
@@ -106,6 +121,109 @@ final class WatchRuckStore: ObservableObject {
     /// prompts are displayed reliably in sequence before the user starts a ruck.
     func onSceneActive() {
         sensorManager.requestPermissionsAndWarmUp()
+        watchBridge.refreshStatus()
+        syncWithPhoneNow()
+    }
+
+    private func wireWatchConnectivityCallbacks() {
+        watchBridge.onSessionActivated = { [weak self] in
+            Task { @MainActor in
+                self?.syncWithPhoneNow()
+            }
+        }
+        watchBridge.onReachabilityBecameAvailable = { [weak self] in
+            Task { @MainActor in
+                self?.syncWithPhoneNow()
+            }
+        }
+        watchBridge.onProfileStateJsonReceived = { [weak self] json in
+            Task { @MainActor in
+                self?.applyIncomingProfileJsonFromPhone(json)
+            }
+        }
+        watchBridge.onWorkoutAckReceived = { [weak self] workoutId in
+            Task { @MainActor in
+                self?.markWorkoutAcknowledgedByPhone(workoutId: workoutId)
+            }
+        }
+        watchBridge.onSyncRequested = { [weak self] in
+            Task { @MainActor in
+                self?.syncWithPhoneNow()
+            }
+        }
+    }
+
+    func pushProfileStateToPhone() {
+        let json = profileStorage.toJson(state: profileState)
+        watchBridge.pushProfileStateJson(json, updatedAtEpochMillis: profileState.updatedAtEpochMillis)
+    }
+
+    func syncWithPhoneNow() {
+        watchBridge.refreshStatus()
+        pushProfileStateToPhone()
+        flushPendingWorkoutsToPhone()
+    }
+
+    func persistDefaultsAndSync() {
+        profileState = profileStorage.updateLastRuckDefaults(
+            packWeightKg: packWeightKg,
+            targetPaceSecPerMile: profileState.lastRuckDefaults.targetPaceSecPerMile,
+            terrain: terrain
+        )
+        pushProfileStateToPhone()
+    }
+
+    private func applyIncomingProfileJsonFromPhone(_ json: String) {
+        guard let merged = profileStorage.applySyncedJson(json: json) else { return }
+        profileState = merged
+        if !isTracking {
+            packWeightKg = merged.lastRuckDefaults.packWeightKg
+            terrain = merged.lastRuckDefaults.terrain
+        }
+        recomputePower()
+    }
+
+    private func markWorkoutAcknowledgedByPhone(workoutId: String) {
+        watchBridge.cancelPendingWorkoutTransfer(workoutId: workoutId)
+        pendingAckWorkoutIds.remove(workoutId)
+        userDefaults.set(Array(pendingAckWorkoutIds), forKey: Self.pendingAckWorkoutIdsKey)
+        pendingSyncWorkoutCount = pendingAckWorkoutIds.count
+    }
+
+    private func flushPendingWorkoutsToPhone() {
+        guard !pendingAckWorkoutIds.isEmpty else { return }
+        let localWorkouts = workoutStore.loadAll()
+        let byId = Dictionary(uniqueKeysWithValues: localWorkouts.map { ($0.id, $0) })
+        let sortedIds = pendingAckWorkoutIds.sorted { lhs, rhs in
+            (byId[lhs]?.startTimeEpochMillis ?? 0) > (byId[rhs]?.startTimeEpochMillis ?? 0)
+        }
+        var remaining = pendingAckWorkoutIds
+        for id in sortedIds {
+            if let w = byId[id] {
+                _ = watchBridge.transferWorkout(w)
+            } else {
+                remaining.remove(id)
+            }
+        }
+        if remaining != pendingAckWorkoutIds {
+            pendingAckWorkoutIds = remaining
+            userDefaults.set(Array(pendingAckWorkoutIds), forKey: Self.pendingAckWorkoutIdsKey)
+            pendingSyncWorkoutCount = pendingAckWorkoutIds.count
+        }
+    }
+
+    private func pushLiveTelemetryToPhone(nowMs: Int64) {
+        let activeHr: Int32 = (isHeartRateSynced && liveHeartRateBpm > 40) ? liveHeartRateBpm : 0
+        let packet = WatchLiveTelemetryPacket(
+            heartRateBpm: activeHr,
+            isHeartRateSynced: activeHr > 0,
+            isWatchTracking: isTracking,
+            isWatchPaused: isPaused,
+            elapsedSeconds: elapsedSeconds,
+            distanceMeters: distanceMeters,
+            timestampEpochMillis: nowMs
+        )
+        watchBridge.sendLiveTelemetry(packet)
     }
 
     var gpsStatusLabel: String {
@@ -159,6 +277,7 @@ final class WatchRuckStore: ObservableObject {
                 guard let self, bpm > 40 else { return }
                 self.liveHeartRateBpm = bpm
                 self.isHeartRateSynced = true
+                self.pushLiveTelemetryToPhone(nowMs: PlatformSupportKt.currentTimeMillis())
             }
         }
     }
@@ -201,10 +320,12 @@ final class WatchRuckStore: ObservableObject {
     func toggleRedNightVision() {
         let next: NightModePreference = isRedNightVision ? .dark : .redNightVision
         profileState = profileStorage.updateNightMode(nightMode: next)
+        pushProfileStateToPhone()
     }
 
     func toggleMapType() {
         profileState = profileStorage.updateMapType(mapType: mapType.next())
+        pushProfileStateToPhone()
     }
 
     func requestStart() {
@@ -310,6 +431,19 @@ final class WatchRuckStore: ObservableObject {
         isPaused = false
         isAutoPaused = false
         isManuallyPaused = false
+
+        // Notify iPhone immediately that the Watch session ended so remote Watch HR clears cleanly
+        watchBridge.sendLiveTelemetry(
+            WatchLiveTelemetryPacket(
+                heartRateBpm: 0,
+                isHeartRateSynced: false,
+                isWatchTracking: false,
+                isWatchPaused: false,
+                elapsedSeconds: 0,
+                distanceMeters: 0.0,
+                timestampEpochMillis: PlatformSupportKt.currentTimeMillis()
+            )
+        )
     }
 
     private func handleRealLocation(_ location: CLLocation) {
@@ -480,6 +614,9 @@ final class WatchRuckStore: ObservableObject {
                 )
             )
         }
+
+        // Stream live HR & tracking heartbeat to iPhone when reachable
+        pushLiveTelemetryToPhone(nowMs: nowMs)
     }
 
     private func persistCompletedWatchWorkout() {
@@ -539,6 +676,12 @@ final class WatchRuckStore: ObservableObject {
         )
         workoutStore.save(workout)
         savedWatchWorkoutCount = workoutStore.loadAll().count
+
+        // Queue completed Watch ruck for guaranteed GZIP transfer to iPhone (retried until ACK'd)
+        pendingAckWorkoutIds.insert(workout.id)
+        userDefaults.set(Array(pendingAckWorkoutIds), forKey: Self.pendingAckWorkoutIdsKey)
+        pendingSyncWorkoutCount = pendingAckWorkoutIds.count
+        _ = watchBridge.transferWorkout(workout)
     }
 
     func formatElapsed(_ seconds: Int64) -> String {

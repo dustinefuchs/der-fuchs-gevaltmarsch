@@ -68,8 +68,8 @@ Legend: **Shared** = identical KMP `:core` engine | **Done** = implemented in pl
 | Native Background GPS + Barometer + Pedometer | Filters Shared | Done (`ForegroundService`) | Done (`WearService`) | Done (`CoreLocation` + `CLHeading` + `CMAltimeter` + `CMPedometer`) | Done (`CoreLocation` + `CMAltimeter` + `CMPedometer` + `HKWorkoutSession`) |
 | Live Map + Fox Marker + Double-Tap Lock + Half-Compass HUD | Projection Shared | Done (`MapLibre`) | Done (`MapLibre`) | Done (`MapKit` + Half-Compass Dome) | Done (`MapKit` + Fox Marker + `N` Badge) |
 | Workout Details Route Map + Dual-Scale Sliding Time Scrubber | Math Shared | Done | — | Done (Route Map + Dual-Scale Scrubber; `Swift Charts` Next) | — |
-| OS Health Sync (Overlap-Free + Union Merge) | Merger Shared | Done (Health Connect) | Syncs via Phone | Done (`HealthKit` Read/Write + Overlap-Free Steps + Union Merge) | Live HR Done (`HKLiveWorkoutBuilder`) / Sync via Phone Next |
-| Phone ↔ Watch Live Sync | GZIP Codec Shared | Done (Wear Data Layer) | Done (Wear Data Layer) | Next (`WatchConnectivity` + App Group) | Next (`WatchConnectivity` + App Group) |
+| OS Health Sync (Overlap-Free + Union Merge) | Merger Shared | Done (Health Connect) | Syncs via Phone | Done (`HealthKit` Read/Write + Overlap-Free Steps + Union Merge) | Live HR Done (`HKLiveWorkoutBuilder`) / Syncs via Phone |
+| Phone ↔ Watch Live Sync | GZIP Codec Shared | Done (Wear Data Layer) | Done (Wear Data Layer) | Done (`WatchConnectivity` Live HR + Settings + GZIP Workouts) | Done (`WatchConnectivity` Live HR + Settings + GZIP Workouts) |
 | Local Workout Database | Models Shared | Done (`Room`) | Done (`Room`/files) | Done (`LocalWorkoutStore` atomic JSON) | Done (`LocalWorkoutStore` atomic JSON) |
 
 ---

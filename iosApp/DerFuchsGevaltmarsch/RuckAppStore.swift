@@ -11,6 +11,7 @@ final class RuckAppStore: ObservableObject {
     private let userDefaults: UserDefaults
     let sensorManager: AppleSensorManager
     let healthKitManager: HealthKitManager
+    let watchBridge: AppleWatchConnectivityBridge
 
     private static let autoSyncHealthKitKey = "dfg_auto_sync_healthkit"
 
@@ -49,6 +50,8 @@ final class RuckAppStore: ObservableObject {
     private let powerSmoother = LivePowerSmoother(tauSeconds: LivePowerSmoother.companion.DEFAULT_TAU_SECONDS)
     private var timerCancellable: AnyCancellable?
     private var sensorChangeCancellable: AnyCancellable?
+    private var watchChangeCancellable: AnyCancellable?
+    private var lastWatchHeartRateReceivedMs: Int64 = 0
 
     // Fallback trail anchor before first real GPS lock (Colorado Springs / Ute Valley Park)
     private static let defaultOrigin = CLLocationCoordinate2D(latitude: 38.9182, longitude: -104.8442)
@@ -124,6 +127,11 @@ final class RuckAppStore: ObservableObject {
     @Published var pendingConflictCluster: OverlapCluster? = nil
     @Published var pendingShortCluster: OverlapCluster? = nil
 
+    // Apple Watch live sync (WatchConnectivity) state
+    @Published var isWatchHeartRateActive: Bool = false
+    @Published var isWatchTrackingRemotely: Bool = false
+    @Published var watchSyncStatusMessage: String? = nil
+
     // Persisted workout history (backed by LocalWorkoutStore on disk)
     @Published var workouts: [Workout] = []
 
@@ -132,6 +140,7 @@ final class RuckAppStore: ObservableObject {
         workoutStore: LocalWorkoutStore = LocalWorkoutStore(),
         sensorManager: AppleSensorManager = AppleSensorManager(),
         healthKitManager: HealthKitManager = HealthKitManager(),
+        watchBridge: AppleWatchConnectivityBridge = AppleWatchConnectivityBridge(),
         startSensorsOnInit: Bool = true
     ) {
         let defaults = suiteName.flatMap(UserDefaults.init(suiteName:)) ?? .standard
@@ -142,6 +151,7 @@ final class RuckAppStore: ObservableObject {
         self.workoutStore = workoutStore
         self.sensorManager = sensorManager
         self.healthKitManager = healthKitManager
+        self.watchBridge = watchBridge
 
         let loaded = storage.loadInitialState()
         self.profileState = loaded
@@ -160,9 +170,14 @@ final class RuckAppStore: ObservableObject {
         }
 
         wireSensorCallbacks()
+        wireWatchConnectivityCallbacks()
         sensorChangeCancellable = sensorManager.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
         }
+        watchChangeCancellable = watchBridge.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
+        watchBridge.activate()
         recomputePreviewPower()
     }
 
@@ -170,6 +185,126 @@ final class RuckAppStore: ObservableObject {
     /// are always presented on an active scene instead of being dropped or delayed during init.
     func onSceneActive() {
         sensorManager.requestPermissionsAndWarmUp()
+        watchBridge.refreshStatus()
+        pushProfileStateToWatch()
+        if watchBridge.isReachable {
+            watchBridge.requestPeerSync()
+        }
+    }
+
+    private func wireWatchConnectivityCallbacks() {
+        watchBridge.onSessionActivated = { [weak self] in
+            Task { @MainActor in
+                self?.pushProfileStateToWatch()
+                if self?.watchBridge.isReachable == true {
+                    self?.watchBridge.requestPeerSync()
+                }
+            }
+        }
+        watchBridge.onReachabilityBecameAvailable = { [weak self] in
+            Task { @MainActor in
+                self?.pushProfileStateToWatch()
+                self?.watchBridge.requestPeerSync()
+            }
+        }
+        watchBridge.onProfileStateJsonReceived = { [weak self] json in
+            Task { @MainActor in
+                self?.applyIncomingProfileJsonFromWatch(json)
+            }
+        }
+        watchBridge.onLiveTelemetryReceived = { [weak self] packet in
+            Task { @MainActor in
+                self?.handleIncomingWatchTelemetry(packet)
+            }
+        }
+        watchBridge.onWorkoutReceived = { [weak self] workout in
+            Task { @MainActor in
+                self?.handleIncomingWatchWorkout(workout)
+            }
+        }
+        watchBridge.onSyncRequested = { [weak self] in
+            Task { @MainActor in
+                self?.pushProfileStateToWatch()
+            }
+        }
+    }
+
+    /// Pushes the active KMP `ProfileStoreState` JSON (profiles, units, biometrics, night mode,
+    /// map type, pack weight & terrain defaults) to the paired Apple Watch.
+    func pushProfileStateToWatch() {
+        let json = profileStorage.toJson(state: profileState)
+        watchBridge.pushProfileStateJson(json, updatedAtEpochMillis: profileState.updatedAtEpochMillis)
+    }
+
+    /// Manually triggers a bidirectional sync with Apple Watch (pushes latest iPhone profile
+    /// & requests any un-acknowledged Watch workouts).
+    func requestWatchSync() {
+        watchBridge.refreshStatus()
+        pushProfileStateToWatch()
+        watchBridge.requestPeerSync()
+        if watchBridge.isReachable {
+            watchSyncStatusMessage = "Synced profile & requested pending Watch rucks."
+        } else if watchBridge.isCompanionPairedAndInstalled {
+            watchSyncStatusMessage = "Queued profile sync for Apple Watch when reachable."
+        } else if watchBridge.isPaired {
+            watchSyncStatusMessage = "Apple Watch is paired, but Der Fuchs Watch app is not installed."
+        } else {
+            watchSyncStatusMessage = "No paired Apple Watch detected."
+        }
+    }
+
+    /// Applies an incoming `ProfileStoreState` JSON from Apple Watch using `:core`'s timestamp-based
+    /// `applySyncedJson` conflict resolution.
+    func applyIncomingProfileJsonFromWatch(_ json: String) {
+        guard let merged = profileStorage.applySyncedJson(json: json) else { return }
+        profileState = merged
+        if !isTracking {
+            selectedPackWeightKg = merged.lastRuckDefaults.packWeightKg
+            selectedTerrain = merged.lastRuckDefaults.terrain
+        }
+        recomputePreviewPower()
+        watchSyncStatusMessage = "Updated settings from Apple Watch."
+    }
+
+    /// Handles live telemetry / genuine optical HR streamed from Apple Watch.
+    /// Strictly HR-gated: never fabricates or preserves stale HR when Watch stops reporting.
+    func handleIncomingWatchTelemetry(_ packet: WatchLiveTelemetryPacket) {
+        let nowMs = PlatformSupportKt.currentTimeMillis()
+        isWatchTrackingRemotely = packet.isWatchTracking
+        if packet.hasFreshRealHeartRate(nowEpochMillis: nowMs) {
+            liveHeartRateBpm = packet.heartRateBpm
+            isHeartRateSynced = true
+            isWatchHeartRateActive = true
+            lastWatchHeartRateReceivedMs = nowMs
+        } else if isWatchHeartRateActive {
+            // Watch explicitly stopped HR or session ended -> clear Watch-driven HR
+            isWatchHeartRateActive = false
+            isHeartRateSynced = false
+        }
+    }
+
+    /// Saves a completed Apple Watch ruck locally, acknowledges delivery to Watch, and auto-runs
+    /// overlap-free HealthKit union sync if authorized.
+    func handleIncomingWatchWorkout(_ workout: Workout) {
+        let normalized = workout.normalized()
+        workoutStore.save(normalized)
+        if let idx = workouts.firstIndex(where: { $0.id == normalized.id }) {
+            workouts[idx] = normalized
+        } else {
+            workouts.insert(normalized, at: 0)
+            workouts.sort { $0.startTimeEpochMillis > $1.startTimeEpochMillis }
+        }
+        watchBridge.sendWorkoutAck(workoutId: normalized.id)
+
+        let distStr = UnitFormatter.shared.formatDistance(meters: normalized.distanceMeters, unit: units.distanceUnit)
+        watchSyncStatusMessage = "Synced Apple Watch ruck (\(distStr))."
+
+        if autoSyncToHealthKit && healthKitManager.workoutWriteAuthorizationStatus == .sharingAuthorized {
+            let receivedId = normalized.id
+            Task { @MainActor [weak self] in
+                await self?.syncWorkoutToAppleHealth(workoutId: receivedId, isAutomatic: true)
+            }
+        }
     }
 
     private func wireSensorCallbacks() {
@@ -306,6 +441,7 @@ final class RuckAppStore: ObservableObject {
 
     func setMapType(_ type: MapTypePreference) {
         profileState = profileStorage.updateMapType(mapType: type)
+        pushProfileStateToWatch()
     }
 
     func requestStartRuck() {
@@ -604,6 +740,7 @@ final class RuckAppStore: ObservableObject {
                 restingHeartRateUpdatedAtEpochMillis: updatedRhrTs
             )
             recomputePreviewPower()
+            pushProfileStateToWatch()
 
             var parts: [String] = []
             if let w = snap.bodyWeightKg {
@@ -981,6 +1118,12 @@ final class RuckAppStore: ObservableObject {
         guard isTracking else { return }
         let nowMs = PlatformSupportKt.currentTimeMillis()
 
+        // Drop Watch-streamed HR if no fresh heartbeat arrived within 15 seconds
+        if isWatchHeartRateActive && (nowMs - lastWatchHeartRateReceivedMs) > 15_000 {
+            isWatchHeartRateActive = false
+            isHeartRateSynced = false
+        }
+
         if useSimulatedGps {
             onSimulatedTick(nowMs: nowMs)
             return
@@ -1141,15 +1284,18 @@ final class RuckAppStore: ObservableObject {
             targetPaceSecPerMile: profileState.lastRuckDefaults.targetPaceSecPerMile,
             terrain: selectedTerrain
         )
+        pushProfileStateToWatch()
     }
 
     func setNightMode(_ mode: NightModePreference) {
         profileState = profileStorage.updateNightMode(nightMode: mode)
+        pushProfileStateToWatch()
     }
 
     func selectProfile(id: String) {
         profileState = profileStorage.selectProfile(profileId: id)
         recomputePreviewPower()
+        pushProfileStateToWatch()
     }
 
     func updateBodyWeightKg(_ weightKg: Double) {
@@ -1170,6 +1316,7 @@ final class RuckAppStore: ObservableObject {
             restingHeartRateUpdatedAtEpochMillis: p.restingHeartRateUpdatedAtEpochMillis
         )
         recomputePreviewPower()
+        pushProfileStateToWatch()
     }
 
     func toggleCorrectedMet(_ enabled: Bool) {
@@ -1190,6 +1337,7 @@ final class RuckAppStore: ObservableObject {
             restingHeartRateUpdatedAtEpochMillis: p.restingHeartRateUpdatedAtEpochMillis
         )
         recomputePreviewPower()
+        pushProfileStateToWatch()
     }
 
     func setImperialPreset() {
@@ -1203,6 +1351,7 @@ final class RuckAppStore: ObservableObject {
                 fluidUnit: .fluidOunces
             )
         }
+        pushProfileStateToWatch()
     }
 
     func setMetricPreset() {
@@ -1216,6 +1365,7 @@ final class RuckAppStore: ObservableObject {
                 fluidUnit: .milliliters
             )
         }
+        pushProfileStateToWatch()
     }
 
     func reloadSampleWorkouts() {

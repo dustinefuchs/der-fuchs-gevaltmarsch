@@ -17,6 +17,10 @@ struct HistoryView: View {
 
                 ScrollView {
                     LazyVStack(spacing: 12) {
+                        if let watchStatus = store.watchSyncStatusMessage {
+                            watchSyncStatusBanner(watchStatus)
+                        }
+
                         if let status = store.healthKitStatusMessage {
                             healthKitStatusBanner(status)
                         }
@@ -36,7 +40,17 @@ struct HistoryView: View {
             }
             .navigationTitle("History")
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if store.watchBridge.isCompanionPairedAndInstalled {
+                        Button {
+                            store.requestWatchSync()
+                        } label: {
+                            Image(systemName: "applewatch.radiowaves.left.and.right")
+                                .foregroundStyle(store.watchBridge.isReachable ? palette.compassNorthGreen : palette.secondaryText)
+                        }
+                        .accessibilityLabel("Sync with Apple Watch")
+                    }
+
                     Button {
                         Task { await store.syncAllUnsentWorkoutsToAppleHealth() }
                     } label: {
@@ -116,6 +130,28 @@ struct HistoryView: View {
                 Text("Permanently remove this \(dist) ruck from local storage?")
             }
         }
+    }
+
+    private func watchSyncStatusBanner(_ message: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "applewatch.radiowaves.left.and.right")
+                .foregroundStyle(palette.compassNorthGreen)
+            Text(message)
+                .font(.caption)
+                .foregroundStyle(palette.primaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            Button {
+                store.watchSyncStatusMessage = nil
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .foregroundStyle(palette.secondaryText)
+            }
+        }
+        .padding(10)
+        .background(palette.cardBackground)
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.compassNorthGreen.opacity(0.45), lineWidth: 1))
+        .cornerRadius(12)
     }
 
     private func healthKitStatusBanner(_ message: String) -> some View {

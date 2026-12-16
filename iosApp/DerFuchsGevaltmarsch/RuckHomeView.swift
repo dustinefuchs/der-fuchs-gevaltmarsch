@@ -115,6 +115,15 @@ struct RuckHomeView: View {
                             .font(.caption2.weight(.heavy))
                             .foregroundStyle(.orange)
                     }
+                    if store.isWatchHeartRateActive {
+                        Text("• ⌚ ♥ \(store.liveHeartRateBpm)")
+                            .font(.caption2.weight(.heavy))
+                            .foregroundStyle(palette.danger)
+                    } else if store.watchBridge.isReachable {
+                        Text("• ⌚ LINKED")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(palette.compassNorthGreen)
+                    }
                 }
                 Text(store.activeProfile.name)
                     .font(.headline)

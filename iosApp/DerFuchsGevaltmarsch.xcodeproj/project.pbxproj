@@ -19,7 +19,10 @@
 		C1000000000000000000001D /* AppleSensorManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000001D /* AppleSensorManager.swift */; };
 		C1000000000000000000001E /* LocalWorkoutStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000041 /* LocalWorkoutStore.swift */; };
 		C1000000000000000000001F /* HealthKitManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000001E /* HealthKitManager.swift */; };
+		C10000000000000000000042 /* AppleWatchConnectivityBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000042 /* AppleWatchConnectivityBridge.swift */; };
+		C10000000000000000000043 /* AppleWatchConnectivityBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000042 /* AppleWatchConnectivityBridge.swift */; };
 		C10000000000000000000017 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000017 /* Assets.xcassets */; };
+		C10000000000000000000018 /* DerFuchsWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = B10000000000000000000002 /* DerFuchsWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		C10000000000000000000019 /* RuckCore.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = B10000000000000000000004 /* RuckCore.xcframework */; };
 		C10000000000000000000021 /* DerFuchsWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000021 /* DerFuchsWatchApp.swift */; };
 		C10000000000000000000022 /* WatchRuckStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000022 /* WatchRuckStore.swift */; };
@@ -40,7 +43,28 @@
 			remoteGlobalIDString = D10000000000000000000001;
 			remoteInfo = DerFuchsGevaltmarsch;
 		};
+		G10000000000000000000003 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A10000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = D10000000000000000000002;
+			remoteInfo = DerFuchsWatch;
+		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		E10000000000000000000014 /* Embed Watch Content */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(CONTENTS_FOLDER_PATH)/Watch";
+			dstSubfolderSpec = 16;
+			files = (
+				C10000000000000000000018 /* DerFuchsWatch.app in Embed Watch Content */,
+			);
+			name = "Embed Watch Content";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		B10000000000000000000001 /* DerFuchsGevaltmarsch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = DerFuchsGevaltmarsch.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -66,6 +90,7 @@
 		B10000000000000000000025 /* WatchMapView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchMapView.swift; sourceTree = "<group>"; };
 		B10000000000000000000026 /* WatchSensorManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchSensorManager.swift; sourceTree = "<group>"; };
 		B10000000000000000000041 /* LocalWorkoutStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalWorkoutStore.swift; sourceTree = "<group>"; };
+		B10000000000000000000042 /* AppleWatchConnectivityBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleWatchConnectivityBridge.swift; sourceTree = "<group>"; };
 		B10000000000000000000023 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		B10000000000000000000024 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		B10000000000000000000031 /* RuckCoreBridgeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RuckCoreBridgeTests.swift; sourceTree = "<group>"; };
@@ -167,6 +192,7 @@
 			isa = PBXGroup;
 			children = (
 				B10000000000000000000041 /* LocalWorkoutStore.swift */,
+				B10000000000000000000042 /* AppleWatchConnectivityBridge.swift */,
 			);
 			path = Shared;
 			sourceTree = "<group>";
@@ -190,10 +216,12 @@
 				E10000000000000000000011 /* Sources */,
 				E10000000000000000000012 /* Frameworks */,
 				E10000000000000000000013 /* Resources */,
+				E10000000000000000000014 /* Embed Watch Content */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				G10000000000000000000004 /* PBXTargetDependency */,
 			);
 			name = DerFuchsGevaltmarsch;
 			productName = DerFuchsGevaltmarsch;
@@ -346,6 +374,7 @@
 				C1000000000000000000001D /* AppleSensorManager.swift in Sources */,
 				C1000000000000000000001E /* LocalWorkoutStore.swift in Sources */,
 				C1000000000000000000001F /* HealthKitManager.swift in Sources */,
+				C10000000000000000000042 /* AppleWatchConnectivityBridge.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -358,6 +387,7 @@
 				C10000000000000000000025 /* WatchMapView.swift in Sources */,
 				C10000000000000000000026 /* WatchSensorManager.swift in Sources */,
 				C10000000000000000000027 /* LocalWorkoutStore.swift in Sources */,
+				C10000000000000000000043 /* AppleWatchConnectivityBridge.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -376,6 +406,11 @@
 			isa = PBXTargetDependency;
 			target = D10000000000000000000001 /* DerFuchsGevaltmarsch */;
 			targetProxy = G10000000000000000000001 /* PBXContainerItemProxy */;
+		};
+		G10000000000000000000004 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = D10000000000000000000002 /* DerFuchsWatch */;
+			targetProxy = G10000000000000000000003 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -488,7 +523,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.example.derfuchsgevaltmarsch.ios.watchkitapp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = watchos;
-				SKIP_INSTALL = NO;
+				SKIP_INSTALL = YES;
 				SUPPORTED_PLATFORMS = "watchos watchsimulator";
 				TARGETED_DEVICE_FAMILY = 4;
 				WATCHOS_DEPLOYMENT_TARGET = 10.0;
@@ -510,7 +545,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.example.derfuchsgevaltmarsch.ios.watchkitapp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = watchos;
-				SKIP_INSTALL = NO;
+				SKIP_INSTALL = YES;
 				SUPPORTED_PLATFORMS = "watchos watchsimulator";
 				TARGETED_DEVICE_FAMILY = 4;
 				WATCHOS_DEPLOYMENT_TARGET = 10.0;

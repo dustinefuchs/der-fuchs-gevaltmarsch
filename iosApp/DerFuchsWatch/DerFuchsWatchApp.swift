@@ -9,11 +9,11 @@ struct DerFuchsWatchApp: App {
     var body: some Scene {
         WindowGroup {
             TabView {
-                WatchCompassHudView()
+                WatchCompassHudView(watchBridge: store.watchBridge)
                     .environmentObject(store)
                 WatchMapView()
                     .environmentObject(store)
-                WatchRuckSetupView()
+                WatchRuckSetupView(watchBridge: store.watchBridge, sensorManager: store.sensorManager)
                     .environmentObject(store)
             }
             .tabViewStyle(.page)
@@ -33,6 +33,7 @@ struct DerFuchsWatchApp: App {
 /// in ALL themes, including Red Night Vision, for instant tactical orientation.
 struct WatchCompassHudView: View {
     @EnvironmentObject private var store: WatchRuckStore
+    @ObservedObject var watchBridge: AppleWatchConnectivityBridge
 
     private let compassNorthGreen = Color(red: 0.0, green: 0.902, blue: 0.463)
 
@@ -81,6 +82,11 @@ struct WatchCompassHudView: View {
                     Text(store.gpsStatusLabel)
                         .font(.system(size: 9, weight: .bold, design: .monospaced))
                         .foregroundStyle(store.hasGpsLock ? compassNorthGreen : accent)
+                    if watchBridge.isReachable || watchBridge.isCounterpartAppInstalled {
+                        Image(systemName: "iphone")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(watchBridge.isReachable ? compassNorthGreen : secondary)
+                    }
                 }
 
                 Text(store.formatElapsed(store.elapsedSeconds))
@@ -182,6 +188,8 @@ struct WatchCompassHudView: View {
 
 struct WatchRuckSetupView: View {
     @EnvironmentObject private var store: WatchRuckStore
+    @ObservedObject var watchBridge: AppleWatchConnectivityBridge
+    @ObservedObject var sensorManager: WatchSensorManager
 
     var body: some View {
         let packText = UnitFormatter.shared.formatWeight(
@@ -200,6 +208,7 @@ struct WatchRuckSetupView: View {
                     Button("-") {
                         store.packWeightKg = max(0.0, store.packWeightKg - 2.0)
                         store.recomputePower()
+                        store.persistDefaultsAndSync()
                     }
                     .buttonStyle(.bordered)
 
@@ -211,6 +220,7 @@ struct WatchRuckSetupView: View {
                     Button("+") {
                         store.packWeightKg = min(45.0, store.packWeightKg + 2.0)
                         store.recomputePower()
+                        store.persistDefaultsAndSync()
                     }
                     .buttonStyle(.bordered)
                 }
@@ -227,6 +237,7 @@ struct WatchRuckSetupView: View {
                         if let match = TerrainType.entries.first(where: { $0.name == newName }) {
                             store.terrain = match
                             store.recomputePower()
+                            store.persistDefaultsAndSync()
                         }
                     }
                 )) {
@@ -257,19 +268,47 @@ struct WatchRuckSetupView: View {
                 ))
                 .font(.caption)
 
-                HStack(spacing: 6) {
-                    Text(store.sensorManager.hasLocationPermission ? "GPS ✓" : "GPS ?")
-                        .foregroundStyle(store.sensorManager.hasLocationPermission ? .green : .orange)
-                    Text(store.sensorManager.hasMotionPermission ? "Motion ✓" : "Motion ?")
-                        .foregroundStyle(store.sensorManager.hasMotionPermission ? .green : .secondary)
-                    if store.sensorManager.isWorkoutSessionRunning {
-                        Text("HK ✓")
-                            .foregroundStyle(.green)
-                    }
+                HStack(spacing: 10) {
+                    Text(sensorManager.hasLocationPermission ? "GPS ✓" : "GPS ?")
+                        .foregroundStyle(sensorManager.hasLocationPermission ? .green : .orange)
+                    Text(sensorManager.hasMotionPermission ? "Motion ✓" : "Motion ?")
+                        .foregroundStyle(sensorManager.hasMotionPermission ? .green : .secondary)
                 }
                 .font(.caption2.weight(.semibold))
 
-                if store.savedWatchWorkoutCount > 0 {
+                HStack(spacing: 5) {
+                    Image(systemName: watchBridge.isReachable ? "iphone" : "iphone.slash")
+                    Text(
+                        watchBridge.isReachable
+                            ? "iPhone Connected"
+                            : (watchBridge.isCounterpartAppInstalled ? "iPhone Standby" : "iPhone Waiting")
+                    )
+                }
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(
+                    watchBridge.isReachable
+                        ? .green
+                        : (watchBridge.isCounterpartAppInstalled ? .orange : .secondary)
+                )
+
+                if let syncSummary = watchBridge.lastSyncEventSummary {
+                    Text(syncSummary)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+
+                Button("Sync with iPhone") {
+                    store.syncWithPhoneNow()
+                }
+                .buttonStyle(.bordered)
+                .font(.caption2)
+
+                if store.pendingSyncWorkoutCount > 0 {
+                    Text("Pending iPhone Sync: \(store.pendingSyncWorkoutCount)")
+                        .font(.caption2)
+                        .foregroundStyle(.orange)
+                } else if store.savedWatchWorkoutCount > 0 {
                     Text("Saved on Watch: \(store.savedWatchWorkoutCount)")
                         .font(.caption2)
                         .foregroundStyle(.secondary)

@@ -373,4 +373,77 @@ final class RuckCoreBridgeTests: XCTestCase {
         let loaded = try XCTUnwrap(store.loadAll().first)
         XCTAssertEqual(WorkoutUnionMerger.shared.resolveSyncBadgeState(workout: loaded), .sentMerged)
     }
+
+    func testWatchConnectivityLiveTelemetryCodecAndStrictHrGating() throws {
+        let nowMs: Int64 = 1_700_005_000_000
+        let livePacket = WatchLiveTelemetryPacket(
+            heartRateBpm: 146,
+            isHeartRateSynced: true,
+            isWatchTracking: true,
+            isWatchPaused: false,
+            elapsedSeconds: 420,
+            distanceMeters: 640.5,
+            timestampEpochMillis: nowMs
+        )
+        let encoded = WatchConnectivityCodec.encodeLiveTelemetry(livePacket)
+        let decoded = try XCTUnwrap(WatchConnectivityCodec.decodeLiveTelemetry(encoded))
+        XCTAssertEqual(decoded, livePacket)
+        XCTAssertTrue(decoded.hasFreshRealHeartRate(nowEpochMillis: nowMs + 5_000))
+        // Stale heartbeat (> 15 s old) must never be treated as active HR
+        XCTAssertFalse(decoded.hasFreshRealHeartRate(nowEpochMillis: nowMs + 20_000))
+
+        // Strict HR gating: unsynced or invalid HR (<= 40) decodes cleanly as 0 / false
+        let invalidHrPacket = WatchLiveTelemetryPacket(
+            heartRateBpm: 25,
+            isHeartRateSynced: true,
+            isWatchTracking: true,
+            isWatchPaused: false,
+            elapsedSeconds: 10,
+            distanceMeters: 15.0,
+            timestampEpochMillis: nowMs
+        )
+        let decodedInvalid = try XCTUnwrap(
+            WatchConnectivityCodec.decodeLiveTelemetry(WatchConnectivityCodec.encodeLiveTelemetry(invalidHrPacket))
+        )
+        XCTAssertFalse(decodedInvalid.isHeartRateSynced)
+        XCTAssertEqual(decodedInvalid.heartRateBpm, 0)
+    }
+
+    func testWatchConnectivityProfileContextAndGzipWorkoutTransferCodec() throws {
+        let suiteA = "com.example.derfuchsgevaltmarsch.syncA.\(UUID().uuidString)"
+        let suiteB = "com.example.derfuchsgevaltmarsch.syncB.\(UUID().uuidString)"
+        defer {
+            UserDefaults.standard.removePersistentDomain(forName: suiteA)
+            UserDefaults.standard.removePersistentDomain(forName: suiteB)
+        }
+
+        let phoneStorage = AppleSettingsProfileStorage(suiteName: suiteA)
+        let watchStorage = AppleSettingsProfileStorage(suiteName: suiteB)
+        _ = watchStorage.loadInitialState()
+
+        let updatedPhone = phoneStorage.updateNightMode(nightMode: .redNightVision)
+        let phoneJson = phoneStorage.toJson(state: updatedPhone)
+        let contextDict = WatchConnectivityCodec.encodeProfileContext(
+            json: phoneJson,
+            updatedAtEpochMillis: updatedPhone.updatedAtEpochMillis
+        )
+        let decodedJson = try XCTUnwrap(WatchConnectivityCodec.decodeProfileJson(from: contextDict))
+        let appliedOnWatch = try XCTUnwrap(watchStorage.applySyncedJson(json: decodedJson))
+        XCTAssertEqual(appliedOnWatch.nightMode, .redNightVision)
+
+        // Verify GZIP workout userInfo transfer & ACK codec round-trip
+        let nowMs = PlatformSupportKt.currentTimeMillis()
+        let sample = try XCTUnwrap(
+            TestRuckDataGenerator.shared.generateSampleWorkouts(nowEpochMillis: nowMs).first
+        )
+        let transfer = WatchConnectivityCodec.encodeWorkoutUserInfo(workout: sample, nowEpochMillis: nowMs)
+        XCTAssertGreaterThan(transfer.gzipData.count, 0)
+        let restored = try XCTUnwrap(WatchConnectivityCodec.decodeWorkoutFromUserInfo(transfer.dictionary))
+        XCTAssertEqual(restored.id, sample.id)
+        XCTAssertEqual(restored.samples.count, sample.samples.count)
+
+        let ackDict = WatchConnectivityCodec.encodeWorkoutAck(workoutId: sample.id, nowEpochMillis: nowMs)
+        XCTAssertEqual(WatchConnectivityCodec.decodeWorkoutAckId(from: ackDict), sample.id)
+        XCTAssertTrue(WatchConnectivityCodec.isSyncRequest(WatchConnectivityCodec.encodeSyncRequest(nowEpochMillis: nowMs)))
+    }
 }

@@ -13,6 +13,7 @@ struct ProfileSettingsView: View {
                     unitsCard
                     biometricsCard
                     appleHealthCard
+                    appleWatchSyncCard
                     diagnosticsCard
                 }
                 .padding(16)
@@ -246,6 +247,81 @@ struct ProfileSettingsView: View {
 
             if let status = store.healthKitStatusMessage {
                 Text(status)
+                    .font(.caption)
+                    .foregroundStyle(palette.accent)
+            }
+        }
+        .padding(14)
+        .background(palette.cardBackground)
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(palette.cardBorder, lineWidth: 1))
+        .cornerRadius(14)
+    }
+
+    private var appleWatchSyncCard: some View {
+        let statusLabel: String = {
+            if store.watchBridge.isReachable {
+                return "Connected"
+            } else if store.watchBridge.isCompanionPairedAndInstalled {
+                return "Paired (Standby)"
+            } else if store.watchBridge.isPaired {
+                return "Watch App Not Installed"
+            } else if store.watchBridge.isSupported {
+                return "Waiting for Watch"
+            } else {
+                return "Unavailable"
+            }
+        }()
+        let statusTint: Color = {
+            if store.watchBridge.isReachable {
+                return palette.compassNorthGreen
+            } else if store.watchBridge.isCompanionPairedAndInstalled {
+                return palette.accent
+            } else {
+                return palette.secondaryText
+            }
+        }()
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("APPLE WATCH LIVE SYNC", systemImage: "applewatch")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(palette.secondaryText)
+                Spacer()
+                Text(statusLabel)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(statusTint)
+            }
+
+            Text("Streams live optical Watch Heart Rate to iPhone, keeps profiles, units, pack weight & night mode in sync, and transfers completed Watch rucks automatically for overlap-free Apple Health merging.")
+                .font(.caption2)
+                .foregroundStyle(palette.secondaryText)
+
+            if store.isWatchHeartRateActive {
+                HStack(spacing: 6) {
+                    Image(systemName: "heart.fill")
+                        .foregroundStyle(palette.danger)
+                    Text("Live Watch HR: \(store.liveHeartRateBpm) bpm")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(palette.primaryText)
+                }
+            }
+
+            Button {
+                store.requestWatchSync()
+            } label: {
+                Label("Sync with Apple Watch", systemImage: "arrow.triangle.2.circlepath")
+                    .font(.caption.weight(.bold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(palette.background)
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(palette.cardBorder, lineWidth: 1))
+                    .foregroundStyle(palette.primaryText)
+                    .cornerRadius(10)
+            }
+            .disabled(!store.watchBridge.isSupported)
+
+            if let msg = store.watchSyncStatusMessage ?? store.watchBridge.lastSyncEventSummary {
+                Text(msg)
                     .font(.caption)
                     .foregroundStyle(palette.accent)
             }
