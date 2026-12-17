@@ -37,164 +37,141 @@ enum WatchCompassMath {
         let rounded = Int(normalizeDegrees(azimuthDeg).rounded()) % 360
         return String(format: "%03d° %@", rounded, cardinalDirection(Double(rounded)))
     }
+    /// Computes the exact point along a rounded-rectangle perimeter centered at `(cx, cy)`
+    /// along the ray at clockwise angle `bezelDeg` (0° = 12 o'clock, 90° = 3 o'clock).
+    static func roundedRectPerimeterPoint(
+        cx: CGFloat,
+        cy: CGFloat,
+        halfW: CGFloat,
+        halfH: CGFloat,
+        cornerR: CGFloat,
+        bezelDeg: Double
+    ) -> (point: CGPoint, outwardAngleRadians: Double) {
+        let rad = bezelDeg * .pi / 180.0
+        let dx = CGFloat(sin(rad))
+        let dy = CGFloat(-cos(rad))
+
+        let tx = abs(dx) > 1e-5 ? halfW / abs(dx) : CGFloat.greatestFiniteMagnitude
+        let ty = abs(dy) > 1e-5 ? halfH / abs(dy) : CGFloat.greatestFiniteMagnitude
+        var t = min(tx, ty)
+        var px = dx * t
+        var py = dy * t
+
+        let innerX = max(0, halfW - cornerR)
+        let innerY = max(0, halfH - cornerR)
+
+        if abs(px) > innerX && abs(py) > innerY && cornerR > 1.0 {
+            let ccx: CGFloat = (px >= 0 ? 1.0 : -1.0) * innerX
+            let ccy: CGFloat = (py >= 0 ? 1.0 : -1.0) * innerY
+            let b = -(dx * ccx + dy * ccy)
+            let c = ccx * ccx + ccy * ccy - cornerR * cornerR
+            let disc = max(0, b * b - c)
+            t = -b + sqrt(disc)
+            px = dx * t
+            py = dy * t
+        }
+
+        // Outward angle in radians where 0 = up (12 o'clock), clockwise positive
+        let outRad = atan2(Double(px), Double(-py))
+        return (CGPoint(x: cx + px, y: cy + py), outRad)
+    }
 }
 
-/// Full-bleed enlarged Perimeter Compass overlay for Apple Watch (mirrors Android Wear OS's
-/// `WearPerimeterCompassOverlay`):
-/// - Fills edge-to-edge (`outerRadius = min(w, h)/2 - 1.5`) for maximum readability on wrist
-/// - 72 degree ticks every 5°, bold upright N/E/S/W + subtle intercardinals, fixed 12 o'clock lubber
-/// - Always keeps 'N' (largest cardinal) and the North arrow bright green (#00E676) in ALL themes
-/// - Optional `ringCoordinationTint`: `true` = slight green (locked/compass-synced),
-///   `false` = slight red (unlocked/map-synced), `nil` = neutral bezel on data page.
-struct WatchPerimeterCompassView: View {
+/// Compact bright-green North dart + upright `N` that smoothly orbits around the Apple Watch's
+/// rounded-rectangle perimeter (replacing the circular full compass ring so every Android Wear
+/// data field and the live map have maximum breathing room):
+/// - Always bright green (`#00E676`) in ALL themes, including Red Night Vision
+/// - Optional `edgeCoordinationTint` draws a crisp thin rounded-rectangle edge hairline on the
+///   Map page (`true` = green locked/compass-synced, `false` = red unlocked/map-synced, `nil` = none)
+struct WatchPerimeterNorthArrowView: View {
     let headingDegrees: Double
     let isRedNightVision: Bool
-    let ringCoordinationTint: Bool?
+    let edgeCoordinationTint: Bool?
 
     var body: some View {
-        let isMapOverlay = (ringCoordinationTint != nil)
-        let northColor = WatchCompassMath.northGreen
-        let cardinalColor: Color = isRedNightVision
-            ? Color(red: 1.0, green: 0.34, blue: 0.30).opacity(0.95)
-            : Color.white.opacity(0.95)
-        let majorTickColor: Color = isRedNightVision
-            ? Color(red: 0.90, green: 0.25, blue: 0.22).opacity(0.84)
-            : Color.white.opacity(isMapOverlay ? 0.85 : 0.78)
-        let minorTickColor: Color = isRedNightVision
-            ? Color(red: 0.70, green: 0.18, blue: 0.16).opacity(0.58)
-            : Color.white.opacity(isMapOverlay ? 0.50 : 0.42)
-
-        let ringStrokeColor: Color = {
-            switch ringCoordinationTint {
-            case true: return WatchCompassMath.northGreen.opacity(0.70)
-            case false: return WatchCompassMath.unlockedRed.opacity(0.75)
-            case nil: return (isRedNightVision ? Color(red: 0.85, green: 0.20, blue: 0.18) : WatchCompassMath.northGreen).opacity(0.55)
+        let northGreen = WatchCompassMath.northGreen
+        let edgeColor: Color? = {
+            switch edgeCoordinationTint {
+            case true: return WatchCompassMath.northGreen.opacity(0.62)
+            case false: return WatchCompassMath.unlockedRed.opacity(0.68)
+            case nil: return nil
             }
         }()
-        let ringGlowColor: Color = {
-            switch ringCoordinationTint {
-            case true: return WatchCompassMath.northGreen.opacity(0.24)
-            case false: return WatchCompassMath.unlockedRed.opacity(0.26)
-            case nil: return .clear
-            }
-        }()
-        let lubberColor: Color = {
-            switch ringCoordinationTint {
-            case true: return WatchCompassMath.northGreen
-            case false: return WatchCompassMath.unlockedRed
-            case nil: return isRedNightVision ? Color(red: 1.0, green: 0.25, blue: 0.20) : .orange
-            }
-        }()
-        let scrimBandColor: Color = isMapOverlay
-            ? (isRedNightVision ? Color(red: 0.08, green: 0.0, blue: 0.0) : Color.black).opacity(0.46)
-            : .clear
+        let backdropColor: Color = (isRedNightVision ? Color(red: 0.06, green: 0.0, blue: 0.0) : Color.black)
+            .opacity(edgeCoordinationTint != nil ? 0.78 : 0.65)
 
         Canvas { ctx, size in
-            let cx = size.width / 2.0
-            let cy = size.height / 2.0
-            let outerRadius = min(cx, cy) - 1.5
-            guard outerRadius > 20.0 else { return }
-            let center = CGPoint(x: cx, y: cy)
+            let w = size.width
+            let h = size.height
+            let cx = w / 2.0
+            let cy = h / 2.0
+            guard w > 40.0 && h > 40.0 else { return }
 
-            // 1. Soft dark readability bezel band & green/red coordination glow when over map tiles
-            if isMapOverlay {
-                let bandWidth: CGFloat = 21.0
-                let bandR = outerRadius - bandWidth / 2.0 + 1.5
-                let bandRect = CGRect(x: cx - bandR, y: cy - bandR, width: bandR * 2, height: bandR * 2)
-                ctx.stroke(Path(ellipseIn: bandRect), with: .color(scrimBandColor), style: StrokeStyle(lineWidth: bandWidth))
+            // Matches Apple Watch screen corner radius proportionally across 40/41/44/45/46/49mm cases
+            let cornerR = min(w, h) * 0.22
 
-                let glowR = outerRadius - 0.5
-                let glowRect = CGRect(x: cx - glowR, y: cy - glowR, width: glowR * 2, height: glowR * 2)
-                ctx.stroke(Path(ellipseIn: glowRect), with: .color(ringGlowColor), style: StrokeStyle(lineWidth: 5.0))
+            // 1. Optional ultra-thin rounded-rectangle lock-state edge hairline on the Map page
+            if let edge = edgeColor {
+                let inset: CGFloat = 1.6
+                let edgeRect = CGRect(x: inset, y: inset, width: w - inset * 2.0, height: h - inset * 2.0)
+                let rounded = Path(roundedRect: edgeRect, cornerRadius: max(10.0, cornerR - inset))
+                ctx.stroke(rounded, with: .color(edge), style: StrokeStyle(lineWidth: 1.8))
             }
 
-            // 2. Outer bezel ring
-            let ringRect = CGRect(x: cx - outerRadius, y: cy - outerRadius, width: outerRadius * 2, height: outerRadius * 2)
-            ctx.stroke(
-                Path(ellipseIn: ringRect),
-                with: .color(ringStrokeColor),
-                style: StrokeStyle(lineWidth: isMapOverlay ? 2.0 : 1.5)
+            // 2. Compute North position along the rounded-rectangle perimeter
+            let northBezelDeg = WatchCompassMath.normalizeDegrees(0.0 - headingDegrees)
+            let arrowInset: CGFloat = 6.5
+            let result = WatchCompassMath.roundedRectPerimeterPoint(
+                cx: cx,
+                cy: cy,
+                halfW: (w / 2.0) - arrowInset,
+                halfH: (h / 2.0) - arrowInset,
+                cornerR: max(8.0, cornerR - arrowInset),
+                bezelDeg: northBezelDeg
             )
+            let pt = result.point
+            let outRad = result.outwardAngleRadians
+            let ux = CGFloat(sin(outRad))
+            let uy = CGFloat(-cos(outRad))
 
-            // 3. 72 perimeter degree ticks every 5° rotating relative to current heading
-            for worldDeg in stride(from: 0, to: 360, by: 5) {
-                let bezelDeg = WatchCompassMath.normalizeDegrees(Double(worldDeg) - headingDegrees)
-                let rad = (bezelDeg - 90.0) * .pi / 180.0
-                let cosA = cos(rad)
-                let sinA = sin(rad)
+            // Position the upright 'N' neatly just inward beside the dart so it never clips off-screen
+            let nPoint = CGPoint(x: pt.x - ux * 11.5, y: pt.y - uy * 11.5)
 
-                let isNorth = (worldDeg == 0)
-                let isCardinal = (worldDeg % 90 == 0)
-                let isIntercardinal = (worldDeg % 45 == 0) && !isCardinal
-                let isMedium = (worldDeg % 15 == 0) && !isCardinal && !isIntercardinal
+            // 3. Soft dark backing circles so the green dart + 'N' pop over bright map tiles or dark edges
+            let dartHalo = CGRect(x: pt.x - 7.0, y: pt.y - 7.0, width: 14.0, height: 14.0)
+            ctx.fill(Path(ellipseIn: dartHalo), with: .color(backdropColor))
 
-                if isNorth {
-                    // Always-green triangular North arrow pointing outward on the rotating ring
-                    let tipR = outerRadius + 0.5
-                    let baseR = outerRadius - 7.5
-                    let halfBaseRad = 3.5 * .pi / 180.0
-                    var arrow = Path()
-                    arrow.move(to: CGPoint(x: cx + tipR * cosA, y: cy + tipR * sinA))
-                    arrow.addLine(to: CGPoint(x: cx + baseR * cos(rad - halfBaseRad), y: cy + baseR * sin(rad - halfBaseRad)))
-                    arrow.addLine(to: CGPoint(x: cx + baseR * cos(rad + halfBaseRad), y: cy + baseR * sin(rad + halfBaseRad)))
-                    arrow.closeSubpath()
-                    ctx.fill(arrow, with: .color(northColor))
-                } else {
-                    let tickLen: CGFloat = isCardinal ? 7.0 : (isIntercardinal ? 5.5 : (isMedium ? 4.0 : 2.5))
-                    let strokeW: CGFloat = isCardinal ? 1.8 : (isIntercardinal ? 1.4 : (isMedium ? 1.0 : 0.75))
-                    let color = isCardinal ? cardinalColor : (isIntercardinal ? majorTickColor : minorTickColor)
+            let nHalo = CGRect(x: nPoint.x - 5.5, y: nPoint.y - 5.5, width: 11.0, height: 11.0)
+            ctx.fill(Path(ellipseIn: nHalo), with: .color(backdropColor.opacity(0.85)))
 
-                    var tick = Path()
-                    tick.move(to: CGPoint(x: cx + outerRadius * cosA, y: cy + outerRadius * sinA))
-                    tick.addLine(to: CGPoint(x: cx + (outerRadius - tickLen) * cosA, y: cy + (outerRadius - tickLen) * sinA))
-                    ctx.stroke(tick, with: .color(color), style: StrokeStyle(lineWidth: strokeW, lineCap: .round))
-                }
+            // 4. Sleek outward-pointing bright-green North dart (#00E676 in ALL themes)
+            let tipLen: CGFloat = 6.0
+            let tailLen: CGFloat = 4.2
+            let wingHalfW: CGFloat = 4.4
+            let notchY: CGFloat = 1.4
+
+            // Local dart vertices rotated by outRad around pt (0 rad = pointing up)
+            let cosR = CGFloat(cos(outRad))
+            let sinR = CGFloat(sin(outRad))
+            func rot(_ lx: CGFloat, _ ly: CGFloat) -> CGPoint {
+                CGPoint(
+                    x: pt.x + lx * cosR - ly * sinR,
+                    y: pt.y + lx * sinR + ly * cosR
+                )
             }
+            var dart = Path()
+            dart.move(to: rot(0, -tipLen))
+            dart.addLine(to: rot(wingHalfW, tailLen))
+            dart.addLine(to: rot(0, notchY))
+            dart.addLine(to: rot(-wingHalfW, tailLen))
+            dart.closeSubpath()
+            ctx.fill(dart, with: .color(northGreen))
 
-            // 4. Enlarged upright cardinal (N largest & always bright green) + subtle intercardinal labels
-            let northLabelR = outerRadius - 15.5
-            let cardinalLabelR = outerRadius - 14.0
-            let intercardinalLabelR = outerRadius - 13.0
-
-            let directions: [(Double, String, Bool, Bool)] = [
-                (0, "N", true, true),
-                (45, "NE", false, false),
-                (90, "E", true, false),
-                (135, "SE", false, false),
-                (180, "S", true, false),
-                (225, "SW", false, false),
-                (270, "W", true, false),
-                (315, "NW", false, false)
-            ]
-
-            for (worldDeg, label, isCard, isNorth) in directions {
-                let bezelDeg = WatchCompassMath.normalizeDegrees(worldDeg - headingDegrees)
-                let rad = (bezelDeg - 90.0) * .pi / 180.0
-                let r = isNorth ? northLabelR : (isCard ? cardinalLabelR : intercardinalLabelR)
-                let pt = CGPoint(x: cx + r * cos(rad), y: cy + r * sin(rad))
-                if isCard {
-                    let text = Text(label)
-                        .font(.system(size: isNorth ? 17 : 12.5, weight: isNorth ? .black : .bold, design: .rounded))
-                        .foregroundColor(isNorth ? northColor : cardinalColor)
-                    ctx.draw(text, at: pt)
-                } else {
-                    let text = Text(label)
-                        .font(.system(size: 8.5, weight: .bold, design: .rounded))
-                        .foregroundColor(majorTickColor.opacity(0.72))
-                    ctx.draw(text, at: pt)
-                }
-            }
-
-            // 5. Fixed 12 o'clock lubber pointer (top-center current heading reference)
-            let lubberTipY = cy - outerRadius + 6.0
-            let lubberBaseY = cy - outerRadius - 0.5
-            let lubberHalfW: CGFloat = 4.2
-            var lubber = Path()
-            lubber.move(to: CGPoint(x: cx, y: lubberTipY))
-            lubber.addLine(to: CGPoint(x: cx - lubberHalfW, y: lubberBaseY))
-            lubber.addLine(to: CGPoint(x: cx + lubberHalfW, y: lubberBaseY))
-            lubber.closeSubpath()
-            ctx.fill(lubber, with: .color(lubberColor))
+            // 5. Crisp bold upright bright-green 'N' directly beside the dart
+            let nText = Text("N")
+                .font(.system(size: 9.5, weight: .black, design: .rounded))
+                .foregroundColor(northGreen)
+            ctx.draw(nText, at: nPoint)
         }
         .ignoresSafeArea()
         .allowsHitTesting(false)
@@ -202,8 +179,8 @@ struct WatchPerimeterCompassView: View {
 }
 
 /// Apple Watch Tactical Map page matching Android Wear OS `LiveMapPane.kt`:
-/// - Full-bleed enlarged `WatchPerimeterCompassView` synchronized with map bearing
-///   (Green ring = Locked/Compass-coordinated; Red ring = Unlocked/Map-coordinated)
+/// - Compact bright-green Perimeter North Arrow (`WatchPerimeterNorthArrowView`) synced with map bearing
+///   plus thin rounded-rect edge hairline (Green = Locked/Compass; Red = Unlocked/Map)
 /// - Top segmented `SAT | TOPO` switch + one-tap `TRUE | MAG` North toggle + live heading badge
 /// - Double-tap anywhere toggles Camera Follow Lock (Green Fox halo) vs. Free Exploration (Red halo)
 /// - Digital Crown zoom works smoothly even while Locked centered on the Fox
@@ -386,7 +363,7 @@ struct WatchMapView: View {
                         .foregroundStyle(statusSuffix != nil ? accentColor : syncAccentColor)
                         .shadow(color: .black, radius: 2)
                 }
-                .padding(.top, 22)
+                .padding(.top, 14)
                 .frame(maxWidth: .infinity)
                 .background(
                     LinearGradient(
@@ -451,10 +428,10 @@ struct WatchMapView: View {
                         }
                         .frame(maxWidth: .infinity)
                     }
-                    .padding(.horizontal, 26)
+                    .padding(.horizontal, 14)
                 }
-                .padding(.top, 8)
-                .padding(.bottom, 22)
+                .padding(.top, 6)
+                .padding(.bottom, 16)
                 .frame(maxWidth: .infinity)
                 .background(
                     LinearGradient(
@@ -467,11 +444,11 @@ struct WatchMapView: View {
             }
             .ignoresSafeArea()
 
-            // 4. Full-bleed enlarged Perimeter Compass synchronized with map bearing
-            WatchPerimeterCompassView(
+            // 4. Compact bright-green North dart + 'N' orbiting the rounded-rectangle perimeter
+            WatchPerimeterNorthArrowView(
                 headingDegrees: displayedCompassHeadingDegrees,
                 isRedNightVision: store.isRedNightVision,
-                ringCoordinationTint: isCameraLocked
+                edgeCoordinationTint: isCameraLocked
             )
         }
         .focusable()

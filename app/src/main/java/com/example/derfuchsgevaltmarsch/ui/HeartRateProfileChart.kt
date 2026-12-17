@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -49,10 +48,8 @@ import kotlin.math.roundToInt
 @Composable
 fun HeartRateProfileChart(
     samples: List<RuckSample>,
+    modifier: Modifier = Modifier,
     selectedSampleIndex: Int = 0,
-    modifier: Modifier = Modifier
-        .fillMaxWidth()
-        .height(112.dp),
     minSpeedMpsOverride: Double? = null,
     maxSpeedMpsOverride: Double? = null,
 ) {

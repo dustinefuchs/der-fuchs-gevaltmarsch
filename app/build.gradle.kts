@@ -34,6 +34,16 @@ android {
     buildFeatures {
         compose = true
     }
+    lint {
+        disable += setOf(
+            "GradleDependency",
+            "NewerVersionAvailable",
+            "AndroidGradlePluginVersion",
+            "OldTargetApi",
+            "LogNotTimber",
+            "ObsoleteLintCustomCheck",
+        )
+    }
 }
 
 dependencies {
@@ -48,6 +58,7 @@ dependencies {
     implementation(libs.androidx.navigation.compose)
 
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.fragment)
     implementation(libs.androidx.lifecycle.runtime.ktx)
 
     // Room

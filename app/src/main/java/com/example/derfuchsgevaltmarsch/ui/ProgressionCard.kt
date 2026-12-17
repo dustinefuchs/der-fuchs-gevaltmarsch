@@ -28,6 +28,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -917,7 +918,7 @@ private fun ProgressionMultiMetricChart(
     val labelColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
     val surfaceBg = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
     val highlightLineColor = MaterialTheme.colorScheme.primary
-    var canvasWidthPx by remember { mutableStateOf(1f) }
+    var canvasWidthPx by remember { mutableFloatStateOf(1f) }
     val padXPx = 10f
 
     fun xToNearestIndex(xPx: Float): Int? {

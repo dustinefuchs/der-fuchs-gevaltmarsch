@@ -653,7 +653,7 @@ final class RuckCoreBridgeTests: XCTestCase {
             exportedAtEpochMillis: nowMs,
             prettyPrint: true
         )
-        let restored = try FullBackupExporterImporter.shared.importFromJson(json: backupJson)
+        let restored = FullBackupExporterImporter.shared.importFromJson(json: backupJson)
         XCTAssertEqual(restored.workouts.count, 1)
         XCTAssertEqual(restored.workouts.first?.id, enriched.id)
         XCTAssertEqual(

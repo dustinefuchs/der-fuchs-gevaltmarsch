@@ -1507,7 +1507,7 @@ final class RuckAppStore: ObservableObject {
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
         let json = try String(contentsOf: url, encoding: .utf8)
-        let archive = try FullBackupExporterImporter.shared.importFromJson(json: json)
+        let archive = FullBackupExporterImporter.shared.importFromJson(json: json)
 
         if let importedProfileState = archive.profileState {
             let stateJson = profileStorage.toJson(state: importedProfileState)

@@ -3,6 +3,7 @@ package com.example.derfuchsgevaltmarsch.core.platform
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.number
 import kotlinx.datetime.toLocalDateTime
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
 import kotlin.math.PI
 import kotlin.math.abs
@@ -25,6 +26,7 @@ object CoreJson {
         isLenient = true
     }
 
+    @OptIn(ExperimentalSerializationApi::class)
     val pretty: Json = Json(compact) {
         prettyPrint = true
         prettyPrintIndent = "  "

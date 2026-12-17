@@ -29,7 +29,7 @@ This file captures the developer's standing UX, architecture, and workflow prefe
 
 ## 3. Low-Light, Red Night Vision & Display Rules
 - **Red Night Vision everywhere:** Every new screen, overlay, chart, or HUD must check `LocalNightMode.current == NightModePreference.RED_NIGHT_VISION` and adapt backgrounds, borders, text, and accents appropriately.
-- **Compass North exception:** On the Wear OS perimeter compass and watch map North badge, keep **`N` (largest of the 4 cardinal letters)** and the **North arrow** bright green (`#00E676`) in **all** themes — including Red Night Vision — for instant tactical orientation.
+- **Compass North exception:** On the Wear OS perimeter compass, Apple Watch perimeter North arrow, and watch map North indicators, keep **`N`** (largest of the 4 cardinal letters on Wear OS; paired next to the rotating North dart on Apple Watch) and the **North arrow** bright green (`#00E676`) in **all** themes — including Red Night Vision — for instant tactical orientation. On Apple Watch's rounded-rectangle screen, omit the full circular compass ring and instead orbit a compact bright-green North dart + `N` around the rectangular perimeter so all Android Wear OS live data fields plus live Power fit comfortably with larger Start/Pause/Stop buttons.
 - **Pocket Lock brightness:** Pocket Lock starts at high manual brightness (`95%`), explicitly disables ambient auto-brightness (so the unlock bar stays visible moving from a dark pocket into bright sunlight), and lets the user adjust brightness (`5%–100%`) only after holding the brightness lock button for 1.5 seconds.
 
 ## 4. Telemetry, Physics & Data Integrity

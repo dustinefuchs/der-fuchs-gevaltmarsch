@@ -53,6 +53,7 @@ final class WatchRuckStore: ObservableObject {
 
     @Published var profileState: ProfileStoreState
     @Published var packWeightKg: Double
+    @Published var targetPaceSecPerMile: Double
     @Published var terrain: TerrainType
     @Published var headingDegrees: Double = 24.0
     @Published var liveMagneticHeadingDegrees: Double = 16.0
@@ -90,6 +91,7 @@ final class WatchRuckStore: ObservableObject {
     @Published var routeSpeedsMps: [Double] = []
     @Published var savedWatchWorkoutCount: Int = 0
     @Published var pendingSyncWorkoutCount: Int = 0
+    @Published var lastCompletedWorkout: Workout? = nil
 
     @Published var pendingHeavyPackAssessment: PackWeightSafetyAssessment? = nil
 
@@ -108,6 +110,7 @@ final class WatchRuckStore: ObservableObject {
         let loaded = profileStorage.loadInitialState()
         self.profileState = loaded
         self.packWeightKg = loaded.lastRuckDefaults.packWeightKg
+        self.targetPaceSecPerMile = loaded.lastRuckDefaults.targetPaceSecPerMile
         self.terrain = loaded.lastRuckDefaults.terrain
         self.savedWatchWorkoutCount = workoutStore.loadAll().count
         let savedPending = userDefaults.stringArray(forKey: Self.pendingAckWorkoutIdsKey) ?? []
@@ -176,7 +179,7 @@ final class WatchRuckStore: ObservableObject {
     func persistDefaultsAndSync() {
         profileState = profileStorage.updateLastRuckDefaults(
             packWeightKg: packWeightKg,
-            targetPaceSecPerMile: profileState.lastRuckDefaults.targetPaceSecPerMile,
+            targetPaceSecPerMile: targetPaceSecPerMile,
             terrain: terrain
         )
         pushProfileStateToPhone()
@@ -187,6 +190,7 @@ final class WatchRuckStore: ObservableObject {
         profileState = merged
         if !isTracking {
             packWeightKg = merged.lastRuckDefaults.packWeightKg
+            targetPaceSecPerMile = merged.lastRuckDefaults.targetPaceSecPerMile
             terrain = merged.lastRuckDefaults.terrain
         }
         recomputePower()
@@ -344,6 +348,50 @@ final class WatchRuckStore: ObservableObject {
         )
     }
 
+    /// True when tracking actively and current pace drifts > 45s/mi off target pace (matches Android Wear).
+    var isPaceOffTarget: Bool {
+        guard isTracking, !isPaused, currentPaceSecPerMile > 1.0, targetPaceSecPerMile > 60.0 else {
+            return false
+        }
+        return abs(currentPaceSecPerMile - targetPaceSecPerMile) > 45.0
+    }
+
+    /// Strictly HR-gated live VO2 Max estimate (returns 0.0 whenever real Watch HR is not active).
+    var estimatedLiveVo2Max: Double {
+        guard isHeartRateSynced, liveHeartRateBpm > 40 else { return 0.0 }
+        let effectiveHr: Int32 = hrCount > 0 ? Int32(hrSum / Int64(hrCount)) : liveHeartRateBpm
+        let avgMet: Double = {
+            if elapsedSeconds >= 60 && caloriesPandolfKcal > 1.0 {
+                return PandolfCalculator.shared.calculateAverageMet(
+                    totalCaloriesKcal: caloriesPandolfKcal,
+                    bodyWeightKg: activeProfile.userBodyWeightKg,
+                    durationSeconds: elapsedSeconds,
+                    metCalibration: metCalibration
+                )
+            }
+            return currentMet
+        }()
+        let nowMs = PlatformSupportKt.currentTimeMillis()
+        let ageYears = activeProfile.effectiveAgeYears(
+            referenceEpochMillis: nowMs,
+            defaultAge: Vo2MaxCalculator.shared.DEFAULT_AGE_YEARS
+        )
+        let restingHr = activeProfile.restingHeartRateBpm?.int32Value ?? Vo2MaxCalculator.shared.DEFAULT_RESTING_HR
+        return Vo2MaxCalculator.shared.estimateVo2Max(
+            avgMet: avgMet,
+            avgHeartRate: effectiveHr,
+            ageYears: ageYears,
+            restingHeartRate: restingHr,
+            durationSeconds: max(60, elapsedSeconds),
+            distanceMeters: max(60.0, distanceMeters),
+            metCalibration: metCalibration
+        )
+    }
+
+    func dismissSummary() {
+        lastCompletedWorkout = nil
+    }
+
     func setMapType(_ type: MapTypePreference) {
         profileState = profileStorage.updateMapType(mapType: type)
         pushProfileStateToPhone()
@@ -407,9 +455,10 @@ final class WatchRuckStore: ObservableObject {
 
     func startConfirmed() {
         pendingHeavyPackAssessment = nil
+        lastCompletedWorkout = nil
         profileState = profileStorage.updateLastRuckDefaults(
             packWeightKg: packWeightKg,
-            targetPaceSecPerMile: profileState.lastRuckDefaults.targetPaceSecPerMile,
+            targetPaceSecPerMile: targetPaceSecPerMile,
             terrain: terrain
         )
 
@@ -819,6 +868,7 @@ final class WatchRuckStore: ObservableObject {
         }
         workoutStore.save(workout)
         savedWatchWorkoutCount = workoutStore.loadAll().count
+        lastCompletedWorkout = workout
 
         // Queue completed Watch ruck for guaranteed GZIP transfer to iPhone (retried until ACK'd)
         pendingAckWorkoutIds.insert(workout.id)
@@ -828,8 +878,12 @@ final class WatchRuckStore: ObservableObject {
     }
 
     func formatElapsed(_ seconds: Int64) -> String {
-        let mins = seconds / 60
+        let hours = seconds / 3600
+        let mins = (seconds % 3600) / 60
         let secs = seconds % 60
+        if hours > 0 {
+            return String(format: "%d:%02d:%02d", hours, mins, secs)
+        }
         return String(format: "%02d:%02d", mins, secs)
     }
 
@@ -838,5 +892,12 @@ final class WatchRuckStore: ObservableObject {
             return String(format: "%.2f hp", max(0.0, watts) / 745.7)
         }
         return String(format: "%.0f W", max(0.0, watts))
+    }
+
+    func formatCompactPower(_ watts: Double) -> String {
+        if isImperial {
+            return String(format: "%.2fhp", max(0.0, watts) / 745.7)
+        }
+        return String(format: "%.0fW", max(0.0, watts))
     }
 }
