@@ -37,6 +37,11 @@ enum WatchCompassMath {
         let rounded = Int(normalizeDegrees(azimuthDeg).rounded()) % 360
         return String(format: "%03d° %@", rounded, cardinalDirection(Double(rounded)))
     }
+
+    static func shortestAngularDistance(_ a: Double, _ b: Double) -> Double {
+        let diff = abs(normalizeDegrees(a) - normalizeDegrees(b))
+        return min(diff, 360.0 - diff)
+    }
     /// Computes the exact point along a rounded-rectangle perimeter centered at `(cx, cy)`
     /// along the ray at clockwise angle `bezelDeg` (0° = 12 o'clock, 90° = 3 o'clock).
     static func roundedRectPerimeterPoint(
@@ -188,11 +193,21 @@ struct WatchPerimeterNorthArrowView: View {
 /// - Bottom telemetry HUD scrim displaying `CUR` pace, `AVG` pace, and `DIST`
 struct WatchMapView: View {
     @EnvironmentObject private var store: WatchRuckStore
+    var isActiveTab: Bool = true
 
+    @State private var hasVisitedMap: Bool = false
     @State private var isCameraLocked: Bool = true
     @State private var cameraPosition: MapCameraPosition = .automatic
-    @State private var cameraDistanceMeters: Double = 420.0
+    /// Digital Crown zoom target when locked. NEVER mutated from `onMapCameraChange` so a
+    /// MapKit camera callback can never feed back into `cameraPosition`.
+    @State private var crownZoomMeters: Double = 420.0
+    /// Passive readout of MapKit's last settled camera distance (no `.onChange` observer).
+    @State private var observedMapDistanceMeters: Double = 420.0
     @State private var mapTrueBearingDegrees: Double = 0.0
+    @State private var lastSnappedHeadingDeg: Double = -999.0
+    @State private var lastSnappedZoomMeters: Double = -999.0
+    @State private var lastSnappedCoordinate: CLLocationCoordinate2D? = nil
+    @State private var lastHeadingSnapTime: Date = .distantPast
 
     private var mapStyle: MapStyle {
         store.mapType == .satellite
@@ -263,54 +278,71 @@ struct WatchMapView: View {
         let statusSuffix: String? = store.isPaused ? "PAUSED" : nil
 
         ZStack {
-            // 1. Live MapKit Map (Locked: zoom only; Unlocked: full pan/zoom/rotate)
-            Map(
-                position: $cameraPosition,
-                interactionModes: isCameraLocked ? [.zoom] : [.all]
-            ) {
-                ForEach(Array(routeSegments.enumerated()), id: \.offset) { _, seg in
-                    MapPolyline(coordinates: seg.coords)
-                        .stroke(seg.color, style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
-                }
-
-                Annotation("", coordinate: store.currentCoordinate, anchor: .center) {
-                    ZStack {
-                        Circle()
-                            .fill(syncAccentColor.opacity(0.30))
-                            .frame(width: 32, height: 32)
-                        Circle()
-                            .stroke(syncAccentColor, lineWidth: 2.2)
-                            .frame(width: 25, height: 25)
-                        Image("FoxMarker")
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: 21, height: 21)
-                            .clipShape(Circle())
+            // 1. Live MapKit Map (lazily mounted once Map tab is visited;
+            //    Locked: interactionModes [] + Crown zoom centered on Fox; Unlocked: full pan/zoom/rotate)
+            if hasVisitedMap || isActiveTab {
+                Map(
+                    position: $cameraPosition,
+                    interactionModes: isCameraLocked ? [] : [.all]
+                ) {
+                    ForEach(Array(routeSegments.enumerated()), id: \.offset) { _, seg in
+                        MapPolyline(coordinates: seg.coords)
+                            .stroke(seg.color, style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
                     }
-                }
-            }
-            .mapStyle(mapStyle)
-            .mapControls {}
-            .onMapCameraChange(frequency: .continuous) { ctx in
-                mapTrueBearingDegrees = WatchCompassMath.normalizeDegrees(ctx.camera.heading)
-                cameraDistanceMeters = min(6000.0, max(100.0, ctx.camera.distance))
-            }
-            .simultaneousGesture(
-                TapGesture(count: 2)
-                    .onEnded {
-                        isCameraLocked.toggle()
-                        WKInterfaceDevice.current().play(isCameraLocked ? .click : .directionUp)
-                        if isCameraLocked {
-                            snapToFox()
+
+                    Annotation("", coordinate: store.currentCoordinate, anchor: .center) {
+                        ZStack {
+                            Circle()
+                                .fill(syncAccentColor.opacity(0.30))
+                                .frame(width: 32, height: 32)
+                            Circle()
+                                .stroke(syncAccentColor, lineWidth: 2.2)
+                                .frame(width: 25, height: 25)
+                            Image("FoxMarker")
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: 21, height: 21)
+                                .clipShape(Circle())
                         }
                     }
-            )
-            .overlay(
-                store.isRedNightVision
-                    ? Color(red: 0.35, green: 0.0, blue: 0.0).opacity(0.42).allowsHitTesting(false)
-                    : Color.clear.allowsHitTesting(false)
-            )
-            .ignoresSafeArea()
+                }
+                .mapStyle(mapStyle)
+                .mapControls {}
+                .onMapCameraChange(frequency: .onEnd) { ctx in
+                    let dist = min(5000.0, max(100.0, ctx.camera.distance))
+                    if dist.isFinite {
+                        observedMapDistanceMeters = dist
+                    }
+                    if !isCameraLocked {
+                        let newBearing = WatchCompassMath.normalizeDegrees(ctx.camera.heading)
+                        if WatchCompassMath.shortestAngularDistance(newBearing, mapTrueBearingDegrees) >= 1.0 {
+                            mapTrueBearingDegrees = newBearing
+                        }
+                    }
+                }
+                .simultaneousGesture(
+                    TapGesture(count: 2)
+                        .onEnded {
+                            isCameraLocked.toggle()
+                            WKInterfaceDevice.current().play(isCameraLocked ? .click : .directionUp)
+                            if isCameraLocked {
+                                let clamped = min(5000.0, max(100.0, observedMapDistanceMeters))
+                                crownZoomMeters = clamped
+                                snapToFox(animated: true, force: true)
+                            } else {
+                                mapTrueBearingDegrees = WatchCompassMath.normalizeDegrees(store.headingDegrees)
+                            }
+                        }
+                )
+                .overlay(
+                    store.isRedNightVision
+                        ? Color(red: 0.35, green: 0.0, blue: 0.0).opacity(0.42).allowsHitTesting(false)
+                        : Color.clear.allowsHitTesting(false)
+                )
+                .ignoresSafeArea()
+            } else {
+                scrimBase.ignoresSafeArea()
+            }
 
             // 2. Top Controls (SAT | TOPO segmented switch + TRUE | MAG toggle + live heading badge)
             VStack(spacing: 0) {
@@ -451,9 +483,9 @@ struct WatchMapView: View {
                 edgeCoordinationTint: isCameraLocked
             )
         }
-        .focusable()
+        .focusable(isActiveTab && isCameraLocked)
         .digitalCrownRotation(
-            $cameraDistanceMeters,
+            $crownZoomMeters,
             from: 100.0,
             through: 5000.0,
             by: 55.0,
@@ -462,28 +494,74 @@ struct WatchMapView: View {
             isHapticFeedbackEnabled: true
         )
         .onAppear {
-            snapToFox()
+            if isActiveTab {
+                activateMapIfNeeded()
+            }
+        }
+        .onChange(of: isActiveTab) { _, nowActive in
+            if nowActive {
+                activateMapIfNeeded()
+            }
         }
         .onChange(of: store.locationUpdateSequence) { _, _ in
-            if isCameraLocked { snapToFox() }
+            guard isActiveTab && isCameraLocked else { return }
+            snapToFox(animated: true, force: false)
         }
-        .onChange(of: store.headingDegrees) { _, _ in
-            if isCameraLocked { snapToFox() }
+        .onChange(of: store.headingDegrees) { _, newHeading in
+            guard isActiveTab && isCameraLocked else { return }
+            let now = Date()
+            guard now.timeIntervalSince(lastHeadingSnapTime) >= 0.18 else { return }
+            guard WatchCompassMath.shortestAngularDistance(newHeading, lastSnappedHeadingDeg) >= 2.0 else { return }
+            lastHeadingSnapTime = now
+            snapToFox(animated: false, force: false)
         }
-        .onChange(of: cameraDistanceMeters) { _, _ in
-            if isCameraLocked { snapToFox(animated: false) }
+        .onChange(of: crownZoomMeters) { _, newZoom in
+            guard isActiveTab && isCameraLocked else { return }
+            guard abs(newZoom - lastSnappedZoomMeters) >= 8.0 else { return }
+            snapToFox(animated: false, force: true)
         }
     }
 
-    private func snapToFox(animated: Bool = true) {
+    private func activateMapIfNeeded() {
+        let firstVisit = !hasVisitedMap
+        hasVisitedMap = true
+        if isCameraLocked {
+            snapToFox(animated: !firstVisit, force: true)
+        }
+    }
+
+    private func snapToFox(animated: Bool, force: Bool) {
+        let targetCoord = store.currentCoordinate
+        let targetZoom = min(5000.0, max(100.0, crownZoomMeters))
+        let targetHeading = WatchCompassMath.normalizeDegrees(store.headingDegrees)
+
+        let movedMeters: Double = {
+            guard let prev = lastSnappedCoordinate else { return .greatestFiniteMagnitude }
+            let a = CLLocation(latitude: prev.latitude, longitude: prev.longitude)
+            let b = CLLocation(latitude: targetCoord.latitude, longitude: targetCoord.longitude)
+            return a.distance(from: b)
+        }()
+
+        if !force
+            && movedMeters < 1.5
+            && abs(targetZoom - lastSnappedZoomMeters) < 5.0
+            && WatchCompassMath.shortestAngularDistance(targetHeading, lastSnappedHeadingDeg) < 1.5
+        {
+            return
+        }
+
+        lastSnappedCoordinate = targetCoord
+        lastSnappedZoomMeters = targetZoom
+        lastSnappedHeadingDeg = targetHeading
+
         let cam = MapCamera(
-            centerCoordinate: store.currentCoordinate,
-            distance: min(5000.0, max(100.0, cameraDistanceMeters)),
-            heading: WatchCompassMath.normalizeDegrees(store.headingDegrees),
+            centerCoordinate: targetCoord,
+            distance: targetZoom,
+            heading: targetHeading,
             pitch: 0
         )
         if animated {
-            withAnimation(.easeInOut(duration: 0.28)) {
+            withAnimation(.easeInOut(duration: 0.25)) {
                 cameraPosition = .camera(cam)
             }
         } else {

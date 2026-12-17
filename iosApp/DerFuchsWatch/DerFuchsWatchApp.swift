@@ -6,16 +6,20 @@ import RuckCore
 struct DerFuchsWatchApp: App {
     @StateObject private var store = WatchRuckStore()
     @Environment(\.scenePhase) private var scenePhase
+    @State private var selectedTab: Int = 0
 
     var body: some Scene {
         WindowGroup {
-            TabView {
-                WatchStatsHudView(watchBridge: store.watchBridge)
+            TabView(selection: $selectedTab) {
+                WatchStatsHudView(watchBridge: store.watchBridge, isActiveTab: selectedTab == 0)
                     .environmentObject(store)
-                WatchMapView()
+                    .tag(0)
+                WatchMapView(isActiveTab: selectedTab == 1)
                     .environmentObject(store)
+                    .tag(1)
                 WatchRuckSetupView(watchBridge: store.watchBridge, sensorManager: store.sensorManager)
                     .environmentObject(store)
+                    .tag(2)
             }
             .tabViewStyle(.page)
             .onAppear {
@@ -39,6 +43,7 @@ struct DerFuchsWatchApp: App {
 struct WatchStatsHudView: View {
     @EnvironmentObject private var store: WatchRuckStore
     @ObservedObject var watchBridge: AppleWatchConnectivityBridge
+    var isActiveTab: Bool = true
 
     private let northGreen = WatchCompassMath.northGreen
 
@@ -271,7 +276,7 @@ struct WatchStatsHudView: View {
                 edgeCoordinationTint: nil
             )
         }
-        .focusable()
+        .focusable(isActiveTab)
         .digitalCrownRotation(
             $store.headingDegrees,
             from: 0,
