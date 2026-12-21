@@ -1,13 +1,10 @@
-<?xml version="1.0" encoding="utf-8"?><!--
-   Sample backup rules file; uncomment and customize as necessary.
-   See https://developer.android.com/guide/topics/data/autobackup
-   for details.
-   Note: This file is ignored for devices older than API 31
-   See https://developer.android.com/about/versions/12/backup-restore
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Android 11 and below Auto Backup rules (strict allow-list).
+    Only lightweight profile preferences are backed up; sensitive GPS route & health
+    Room SQLite databases are omitted from cloud backup. Users control portable
+    backups via Settings -> Export / Restore Full JSON Backup.
 -->
 <full-backup-content>
-    <!--
-   <include domain="sharedpref" path="."/>
-   <exclude domain="sharedpref" path="device.xml"/>
--->
+    <include domain="sharedpref" path="ruck_settings_profiles_prefs.xml" />
 </full-backup-content>

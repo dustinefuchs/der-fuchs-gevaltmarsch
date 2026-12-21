@@ -1420,7 +1420,8 @@ fun SettingsScreen(
                                             val json = withContext(Dispatchers.Default) { onBuildFullBackupJson() }
                                             val fileName = FullBackupExporterImporter.defaultBackupFileName()
                                             val file = withContext(Dispatchers.IO) {
-                                                File(context.cacheDir, fileName).apply { writeText(json) }
+                                                val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+                                                File(exportDir, fileName).apply { writeText(json) }
                                             }
                                             val uri = FileProvider.getUriForFile(
                                                 context,

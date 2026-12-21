@@ -984,7 +984,7 @@ private fun LockScreenPowerSaverCard(
 
             HorizontalDivider()
 
-            // Row 2: Location "Allow all the time" status + 1-tap button
+            // Row 2: Foreground GPS Location status + 1-tap button
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -997,28 +997,28 @@ private fun LockScreenPowerSaverCard(
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        text = when {
-                            status.hasBackgroundLocation -> "Allow all the time ✓"
-                            status.hasForegroundLocation -> "While using app only"
-                            else -> "Not granted"
+                        text = if (status.hasForegroundLocation) {
+                            "Precise GPS granted ✓"
+                        } else {
+                            "Not granted"
                         },
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
-                        color = if (status.hasBackgroundLocation) readyAccent else warnAccent,
+                        color = if (status.hasForegroundLocation) readyAccent else warnAccent,
                     )
                 }
-                if (!status.hasBackgroundLocation) {
+                if (!status.hasForegroundLocation) {
                     FilledTonalButton(
                         onClick = onRequestBackgroundLocation,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     ) {
-                        Text("Allow All Time", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text("Grant GPS", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
 
             Text(
-                text = "GPS is only requested while actively recording a ruck—never in the background when idle or paused.",
+                text = "Active rucks run in a foreground location service so GPS continues with the screen off—never in the background when idle or paused.",
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

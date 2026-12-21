@@ -144,13 +144,12 @@ object LocationPowerSaveClassifier {
 data class BackgroundTrackingStatus(
     val isBatteryUnrestricted: Boolean = false,
     val hasForegroundLocation: Boolean = false,
-    val hasBackgroundLocation: Boolean = false,
     val isPowerSaveMode: Boolean = false,
     val isOsBlockingScreenOffGps: Boolean = false,
     val locationPowerSaveWarning: String? = null,
 ) {
     val isFullyConfigured: Boolean
-        get() = isBatteryUnrestricted && hasBackgroundLocation
+        get() = isBatteryUnrestricted && hasForegroundLocation
 }
 
 enum class PaceDriftStatus {

@@ -13,11 +13,11 @@ Complete these items before archiving for TestFlight / App Store submission:
   - iPhone: e.g., `com.<yourdomain>.derfuchsgevaltmarsch`
   - Apple Watch: `com.<yourdomain>.derfuchsgevaltmarsch.watchkitapp`
   - Update `WKCompanionAppBundleIdentifier` in `iosApp/DerFuchsWatch/Info.plist` to match the new iPhone Bundle ID!
-- [ ] **Add `PrivacyInfo.xcprivacy` to BOTH `DerFuchsGevaltmarsch` and `DerFuchsWatch`** (copy-paste template in Section 2 below) and add both files to their respective Xcode targets' *Copy Bundle Resources* phase.
-- [ ] **Add HealthKit Entitlement to `DerFuchsWatch`:** Create `iosApp/DerFuchsWatch/DerFuchsWatch.entitlements` (template in Section 3 below) and set `CODE_SIGN_ENTITLEMENTS` on the `DerFuchsWatch` target in Xcode (and enable the **HealthKit** capability for the Watch App ID in Apple Developer Portal).
-- [ ] **Set `TARGETED_DEVICE_FAMILY`:** Change `TARGETED_DEVICE_FAMILY = "1"` (iPhone-only + Apple Watch) for v1.0, **or** add `UISupportedInterfaceOrientations~ipad` (all 4 orientations) + iPad layouts & iPad screenshots if supporting iPad.
-- [ ] **Add Export Compliance Key:** Add `<key>ITSAppUsesNonExemptEncryption</key><false/>` to both `iosApp/DerFuchsGevaltmarsch/Info.plist` and `iosApp/DerFuchsWatch/Info.plist`.
-- [ ] **Hide Debug GPS Simulator in Release:** Wrap the `Simulated Trail GPS (Demo Mode)` toggle in `ProfileSettingsView.swift` inside `#if DEBUG` before submission (keep *Reload Sample Rucks* optional if desired, or also gate for clean review).
+- [x] **Add `PrivacyInfo.xcprivacy` to BOTH `DerFuchsGevaltmarsch` and `DerFuchsWatch`:** Added and registered in both targets' *Copy Bundle Resources* phases.
+- [x] **Add HealthKit Entitlement to `DerFuchsWatch`:** Created `iosApp/DerFuchsWatch/DerFuchsWatch.entitlements` (`com.apple.developer.healthkit = true`) and linked `CODE_SIGN_ENTITLEMENTS` in Debug & Release build settings (still enable the **HealthKit** capability for the Watch App ID in Apple Developer Portal when provisioning).
+- [x] **Set `TARGETED_DEVICE_FAMILY`:** Set `TARGETED_DEVICE_FAMILY = 1` (iPhone-only + Apple Watch for v1.0) in both Debug & Release build configurations.
+- [x] **Add Export Compliance Key:** Added `<key>ITSAppUsesNonExemptEncryption</key><false/>` to both `iosApp/DerFuchsGevaltmarsch/Info.plist` and `iosApp/DerFuchsWatch/Info.plist`.
+- [x] **Hide Debug GPS Simulator in Release:** Wrapped the `Simulated Trail GPS (Debug Only)` toggle in `ProfileSettingsView.swift` inside `#if DEBUG`.
 - [ ] **Build Release `RuckCore.xcframework`:** Ensure Xcode Release archive builds the Release slice of `:core` (`assembleRuckCoreReleaseXCFramework` or verify `build_ruckcore_if_needed.sh` supports `CONFIGURATION=Release` so debug symbols/assertions aren't shipped in production).
 - [ ] **Host Public Legal URLs:** Publish `docs/legal/PRIVACY_POLICY.md`, `docs/legal/TERMS_OF_USE.md`, and `docs/legal/SAFETY_DISCLAIMER.md` on a public HTTPS URL (required by App Store Connect for Privacy Policy URL and Support URL).
 

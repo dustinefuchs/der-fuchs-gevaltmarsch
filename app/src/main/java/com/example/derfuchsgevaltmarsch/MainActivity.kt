@@ -1,7 +1,6 @@
 package com.example.derfuchsgevaltmarsch
 
 import android.Manifest
-import android.annotation.SuppressLint
 import android.content.ComponentName
 import android.content.Intent
 import android.content.ServiceConnection
@@ -35,7 +34,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
-import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -169,38 +167,20 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private val foregroundLocationForBackgroundLauncher = registerForActivityResult(
+    private val foregroundLocationCardLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { grants ->
         refreshBackgroundTrackingStatus()
         val hasLocation = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
             grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
-        if (hasLocation && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            backgroundLocationPermissionLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
-        } else if (!hasLocation) {
+        if (hasLocation) {
             Toast.makeText(
                 this,
-                "Grant location permission first before selecting 'Allow all the time'.",
-                Toast.LENGTH_LONG,
-            ).show()
-        }
-    }
-
-    private val backgroundLocationPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        refreshBackgroundTrackingStatus()
-        if (granted) {
-            Toast.makeText(
-                this,
-                "Location set to 'Allow all the time' for active ruck recording.",
+                "Precise location granted for active foreground ruck recording.",
                 Toast.LENGTH_SHORT,
             ).show()
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-            !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
-        ) {
-            // Android suppresses repeated prompts; take user straight to App Settings
-            openAppDetailsSettings("Select Permissions → Location → Allow all the time")
+        } else if (!shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION)) {
+            openAppDetailsSettings("Select Permissions → Location → Allow while using the app")
         }
     }
 
@@ -412,53 +392,30 @@ class MainActivity : ComponentActivity() {
         val powerManager = getSystemService(POWER_SERVICE) as PowerManager
         val isBatteryUnrestricted = powerManager.isIgnoringBatteryOptimizations(packageName)
         val hasForeground = hasLocationPermission()
-        val hasBackground = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ContextCompat.checkSelfPermission(
-                this,
-                Manifest.permission.ACCESS_BACKGROUND_LOCATION,
-            ) == PackageManager.PERMISSION_GRANTED
-        } else {
-            hasForeground
-        }
         val powerSaveAssessment = LocationPowerSaveClassifier.inspectSystem(powerManager)
         backgroundTrackingStatus = BackgroundTrackingStatus(
             isBatteryUnrestricted = isBatteryUnrestricted,
             hasForegroundLocation = hasForeground,
-            hasBackgroundLocation = hasBackground,
             isPowerSaveMode = powerManager.isPowerSaveMode,
             isOsBlockingScreenOffGps = powerSaveAssessment.blocksScreenOffGps,
             locationPowerSaveWarning = powerSaveAssessment.warningMessage,
         )
     }
 
-    @SuppressLint("BatteryLife")
     private fun requestUnrestrictedBattery() {
-        val directIntent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-            data = "package:$packageName".toUri()
-        }
-        runCatching {
-            startActivity(directIntent)
-        }.onFailure {
-            runCatching {
-                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-            }.onFailure {
-                openAppDetailsSettings("Select Battery → Unrestricted")
-            }
-        }
+        // Play-compliant: guide the user to App Info -> Battery -> Unrestricted without
+        // declaring the restricted REQUEST_IGNORE_BATTERY_OPTIMIZATIONS permission.
+        openAppDetailsSettings("Select Battery → Unrestricted")
     }
 
-    private fun requestBackgroundLocationPermission() {
+    private fun requestForegroundLocationPermission() {
         if (!hasLocationPermission()) {
-            foregroundLocationForBackgroundLauncher.launch(
+            foregroundLocationCardLauncher.launch(
                 arrayOf(
                     Manifest.permission.ACCESS_FINE_LOCATION,
                     Manifest.permission.ACCESS_COARSE_LOCATION,
                 ),
             )
-            return
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            backgroundLocationPermissionLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
         } else {
             refreshBackgroundTrackingStatus()
         }
@@ -1198,7 +1155,7 @@ class MainActivity : ComponentActivity() {
                     },
                     onOpenPowerSaverSettings = { openPowerSaverSettings() },
                     onRequestUnrestrictedBattery = { requestUnrestrictedBattery() },
-                    onRequestBackgroundLocation = { requestBackgroundLocationPermission() },
+                    onRequestBackgroundLocation = { requestForegroundLocationPermission() },
                     onMapTypeChange = { mapType ->
                         val next = profileStorage.updateMapType(mapType)
                         onProfileStateChanged(next)

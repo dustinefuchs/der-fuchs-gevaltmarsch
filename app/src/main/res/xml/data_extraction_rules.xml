@@ -1,19 +1,15 @@
-<?xml version="1.0" encoding="utf-8"?><!--
-   Sample data extraction rules file; uncomment and customize as necessary.
-   See https://developer.android.com/about/versions/12/backup-restore#xml-changes
-   for details.
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Android 12+ data extraction rules (strict allow-list).
+    Cloud backup preserves only lightweight profile preferences (excluding GPS/health
+    Room SQLite databases); local device-to-device transfer preserves full workout history.
 -->
 <data-extraction-rules>
     <cloud-backup>
-        <!-- TODO: Use <include> and <exclude> to control what is backed up.
-        <include .../>
-        <exclude .../>
-        -->
+        <include domain="sharedpref" path="ruck_settings_profiles_prefs.xml" />
     </cloud-backup>
-    <!--
     <device-transfer>
-        <include .../>
-        <exclude .../>
+        <include domain="sharedpref" path="ruck_settings_profiles_prefs.xml" />
+        <include domain="database" path="ruck_workout_database" />
     </device-transfer>
-    -->
 </data-extraction-rules>

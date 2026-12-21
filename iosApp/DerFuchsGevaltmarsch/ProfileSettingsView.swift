@@ -824,13 +824,14 @@ struct ProfileSettingsView: View {
 
     private var diagnosticsCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("SENSORS & TEST DATA")
+            Text("SAMPLE & TEST DATA")
                 .font(.caption.weight(.bold))
                 .foregroundStyle(palette.secondaryText)
 
+            #if DEBUG
             Toggle(isOn: $store.useSimulatedGps) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Simulated Trail GPS (Demo Mode)")
+                    Text("Simulated Trail GPS (Debug Only)")
                         .font(.subheadline)
                         .foregroundStyle(palette.primaryText)
                     Text("OFF uses real CoreLocation GPS, CLHeading, Barometer & Pedometer")
@@ -840,11 +841,12 @@ struct ProfileSettingsView: View {
             }
             .tint(palette.accent)
             .disabled(store.isTracking)
+            #endif
 
             Button {
                 store.reloadSampleWorkouts()
             } label: {
-                Label("Reload KMP Sample Rucks (\(TestRuckDataGenerator.shared.SAMPLE_COUNT))", systemImage: "arrow.clockwise")
+                Label("Reload Sample Rucks (\(TestRuckDataGenerator.shared.SAMPLE_COUNT))", systemImage: "arrow.clockwise")
                     .font(.subheadline.weight(.semibold))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 10)
