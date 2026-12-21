@@ -266,6 +266,66 @@ object SpeedHeatmapPalette {
         return ContinuousHeatmapTrack(points = points, gradientStops = stops)
     }
 
+    data class SegmentedHeatmapChunk(
+        val hexColor: String,
+        val points: List<Pair<Double, Double>>,
+    )
+
+    /**
+     * Builds disjoint color-bucketed polylines for multi-segment (paused) routes so MapLibre GL
+     * renders smooth speed-heatmap colors on every active leg without EVER drawing a straight
+     * bridge line across a pause gap.
+     */
+    fun buildSegmentedHeatmapChunks(
+        segments: List<List<RuckSample>>,
+        minSpeedMps: Double,
+        maxSpeedMps: Double,
+        colorBuckets: Int = 24,
+    ): List<SegmentedHeatmapChunk> {
+        val chunks = mutableListOf<SegmentedHeatmapChunk>()
+        val buckets = colorBuckets.coerceAtLeast(4)
+        for (segment in segments) {
+            if (segment.size < 2) continue
+            val track = buildContinuousHeatmapTrack(
+                samples = segment,
+                minSpeedMps = minSpeedMps,
+                maxSpeedMps = maxSpeedMps,
+            )
+            val pts = track.points
+            if (pts.size < 2) continue
+
+            var currentHex: String? = null
+            var currentCoords = mutableListOf<Pair<Double, Double>>()
+
+            for (i in 0 until pts.lastIndex) {
+                val p0 = pts[i]
+                val p1 = pts[i + 1]
+                val avgSpeed = (p0.smoothedSpeedMps + p1.smoothedSpeedMps) * 0.5
+                val norm = normalizeSpeed(avgSpeed, minSpeedMps, maxSpeedMps)
+                val quantized = (norm * (buckets - 1)).roundToInt().toFloat() / (buckets - 1).toFloat()
+                val (r, g, b) = interpolateRgb(quantized)
+                val hex = String.format(Locale.US, "#%02X%02X%02X", r, g, b)
+
+                if (hex == currentHex && currentCoords.isNotEmpty()) {
+                    currentCoords.add(p1.latitude to p1.longitude)
+                } else {
+                    if (currentHex != null && currentCoords.size >= 2) {
+                        chunks.add(SegmentedHeatmapChunk(currentHex, currentCoords))
+                    }
+                    currentHex = hex
+                    currentCoords = mutableListOf(
+                        p0.latitude to p0.longitude,
+                        p1.latitude to p1.longitude,
+                    )
+                }
+            }
+            if (currentHex != null && currentCoords.size >= 2) {
+                chunks.add(SegmentedHeatmapChunk(currentHex, currentCoords))
+            }
+        }
+        return chunks
+    }
+
     /**
      * Builds strictly monotonically increasing Compose gradient stops in [0f, 1f] for seamless
      * single-path curve/fill rendering in Elevation and Heart Rate profile charts.

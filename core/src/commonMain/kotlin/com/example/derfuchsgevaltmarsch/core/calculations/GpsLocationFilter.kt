@@ -1,5 +1,6 @@
 package com.example.derfuchsgevaltmarsch.core.calculations
 
+import com.example.derfuchsgevaltmarsch.core.models.MetricKeys
 import com.example.derfuchsgevaltmarsch.core.models.RuckSample
 import kotlin.math.PI
 import kotlin.math.abs
@@ -36,6 +37,7 @@ data class FilteredGpsUpdate(
     val accuracyMeters: Float,
     val isInitialFix: Boolean = false,
     val rejectReason: String? = null,
+    val fastSpeedMps: Double = smoothedSpeedMps,
 )
 
 /**
@@ -68,6 +70,7 @@ class GpsLocationFilter(
     private var lastAccuracyMeters: Float = Float.MAX_VALUE
     private var lastDirectGnssTimeMillis: Long = Long.MIN_VALUE
     private var smoothedSpeedMps: Double = 0.0
+    private var fastSpeedMps: Double = 0.0
     private var acceptedFomSumMeters: Double = 0.0
     private var acceptedFomCount: Int = 0
 
@@ -85,6 +88,7 @@ class GpsLocationFilter(
             else -> Float.MAX_VALUE
         }
     val currentSmoothedSpeedMps: Double get() = smoothedSpeedMps
+    val currentFastSpeedMps: Double get() = fastSpeedMps
 
     fun reset(nowMillis: Long? = null) {
         startedAtMillis = nowMillis
@@ -97,6 +101,7 @@ class GpsLocationFilter(
         lastAccuracyMeters = Float.MAX_VALUE
         lastDirectGnssTimeMillis = Long.MIN_VALUE
         smoothedSpeedMps = 0.0
+        fastSpeedMps = 0.0
         acceptedFomSumMeters = 0.0
         acceptedFomCount = 0
     }
@@ -108,6 +113,150 @@ class GpsLocationFilter(
     fun resetSessionFom() {
         acceptedFomSumMeters = 0.0
         acceptedFomCount = 0
+    }
+
+    /**
+     * Resets the GPS position and speed anchor across a pause/resume boundary WITHOUT clearing
+     * session-level GPS FOM statistics.
+     *
+     * Guarantees that resuming at a different location never computes a straight-line teleport
+     * distance from the pre-pause coordinate, and rejects stale cached OS locations timestamped
+     * before [nowMillis].
+     */
+    fun markPauseBoundary(nowMillis: Long? = null) {
+        startedAtMillis = nowMillis
+        hasFix = false
+        pendingInitialFix = null
+        consecutiveConsistentInitialFixes = 0
+        lastLat = 0.0
+        lastLon = 0.0
+        lastTimeMillis = 0L
+        lastAccuracyMeters = Float.MAX_VALUE
+        lastDirectGnssTimeMillis = Long.MIN_VALUE
+        smoothedSpeedMps = 0.0
+        fastSpeedMps = 0.0
+    }
+
+    /**
+     * Processes an incoming GPS fix while in **auto-pause** strictly to track live position and
+     * movement speed for [AutoPauseDetector] auto-resume evaluation.
+     *
+     * Never returns `addedDistanceMeters > 0.0`, never pollutes session FOM, and cleanly
+     * re-anchors across large position jumps during a GPS dropout so auto-resume remains reliable
+     * without adding straight-line distance.
+     */
+    fun processPausedFix(fix: RawGpsFix): FilteredGpsUpdate {
+        if (!isValidCoordinate(fix.latitude, fix.longitude)) {
+            return rejected("invalid_coordinates")
+        }
+        if (!fix.accuracyMeters.isFinite() || fix.accuracyMeters <= 0f || fix.accuracyMeters > maxAccuracyMeters) {
+            return rejected("poor_accuracy")
+        }
+        if (!fix.isDirectGnss &&
+            lastDirectGnssTimeMillis != Long.MIN_VALUE &&
+            (fix.timestampMillis - lastDirectGnssTimeMillis) <= DIRECT_GNSS_PRIORITY_WINDOW_MILLIS
+        ) {
+            return rejected("direct_gnss_active")
+        }
+        if (hasFix && fix.timestampMillis < lastTimeMillis - 250L) {
+            return rejected("stale_timestamp")
+        }
+
+        if (fix.isDirectGnss) {
+            lastDirectGnssTimeMillis = fix.timestampMillis
+        }
+
+        val reportedSpeed = fix.reportedSpeedMps?.takeIf { it.isFinite() && it in 0.0..maxSpeedMps }
+        if (!hasFix) {
+            hasFix = true
+            pendingInitialFix = null
+            lastLat = fix.latitude
+            lastLon = fix.longitude
+            lastTimeMillis = fix.timestampMillis
+            lastAccuracyMeters = fix.accuracyMeters
+            smoothedSpeedMps = if (reportedSpeed != null && reportedSpeed >= 0.45) reportedSpeed else 0.0
+            return FilteredGpsUpdate(
+                accepted = true,
+                latitude = lastLat,
+                longitude = lastLon,
+                addedDistanceMeters = 0.0,
+                smoothedSpeedMps = smoothedSpeedMps,
+                accuracyMeters = lastAccuracyMeters,
+                isInitialFix = true,
+            )
+        }
+
+        val dtSec = ((fix.timestampMillis - lastTimeMillis).coerceAtLeast(500L)) / 1000.0
+        val rawDist = haversineDistanceMeters(lastLat, lastLon, fix.latitude, fix.longitude)
+        val maxAllowedDist = max(12.0, (maxSpeedMps * dtSec) + (fix.accuracyMeters * 0.5))
+
+        // If the user moved far during a signal dropout while auto-paused, re-anchor silently
+        // with zero distance and reset speed so the next consistent movement ticks trigger resume.
+        if (rawDist > maxAllowedDist || (rawDist > 60.0 && dtSec < 5.0)) {
+            lastLat = fix.latitude
+            lastLon = fix.longitude
+            lastTimeMillis = max(lastTimeMillis, fix.timestampMillis)
+            lastAccuracyMeters = fix.accuracyMeters
+            smoothedSpeedMps = 0.0
+            return FilteredGpsUpdate(
+                accepted = true,
+                latitude = lastLat,
+                longitude = lastLon,
+                addedDistanceMeters = 0.0,
+                smoothedSpeedMps = 0.0,
+                accuracyMeters = lastAccuracyMeters,
+                isInitialFix = true,
+            )
+        }
+
+        val minMoveMeters = max(1.5, min(fix.accuracyMeters * 0.35, 4.5))
+        val isLikelyMoving = rawDist >= minMoveMeters ||
+            (reportedSpeed != null && reportedSpeed >= 0.45 && rawDist >= 1.0)
+
+        if (!isLikelyMoving) {
+            lastTimeMillis = max(lastTimeMillis, fix.timestampMillis)
+            lastAccuracyMeters = min(lastAccuracyMeters, fix.accuracyMeters)
+            smoothedSpeedMps = if (smoothedSpeedMps < 0.2) 0.0 else smoothedSpeedMps * 0.5
+            fastSpeedMps = if (fastSpeedMps < 0.2) 0.0 else fastSpeedMps * 0.4
+        } else {
+            val acc = fix.accuracyMeters.toDouble().coerceAtLeast(2.0)
+            val alpha = (36.0 / (36.0 + (acc * acc * 0.45))).coerceIn(0.32, 0.85)
+            val filteredLat = lastLat + alpha * (fix.latitude - lastLat)
+            val filteredLon = lastLon + alpha * (fix.longitude - lastLon)
+            val stepDist = haversineDistanceMeters(lastLat, lastLon, filteredLat, filteredLon)
+            val derivedSpeed = (stepDist / dtSec).coerceIn(0.0, maxSpeedMps)
+            val instantSpeed = if (reportedSpeed != null && reportedSpeed > 0.2) {
+                (0.6 * reportedSpeed) + (0.4 * derivedSpeed)
+            } else {
+                derivedSpeed
+            }
+            val speedAlpha = (1.0 - exp(-dtSec / SPEED_EMA_TAU_SECONDS)).coerceIn(0.14, 0.55)
+            smoothedSpeedMps = if (smoothedSpeedMps <= 0.05) {
+                instantSpeed
+            } else {
+                (speedAlpha * instantSpeed) + ((1.0 - speedAlpha) * smoothedSpeedMps)
+            }
+            val fastAlpha = (1.0 - exp(-dtSec / FAST_SPEED_EMA_TAU_SECONDS)).coerceIn(0.35, 0.85)
+            fastSpeedMps = if (fastSpeedMps <= 0.05) {
+                instantSpeed
+            } else {
+                (fastAlpha * instantSpeed) + ((1.0 - fastAlpha) * fastSpeedMps)
+            }
+            lastLat = filteredLat
+            lastLon = filteredLon
+            lastTimeMillis = max(lastTimeMillis, fix.timestampMillis)
+            lastAccuracyMeters = fix.accuracyMeters
+        }
+
+        return FilteredGpsUpdate(
+            accepted = true,
+            latitude = lastLat,
+            longitude = lastLon,
+            addedDistanceMeters = 0.0,
+            smoothedSpeedMps = smoothedSpeedMps,
+            accuracyMeters = lastAccuracyMeters,
+            fastSpeedMps = fastSpeedMps,
+        )
     }
 
     fun processFix(fix: RawGpsFix): FilteredGpsUpdate {
@@ -226,6 +375,7 @@ class GpsLocationFilter(
             }
             val initSpeed = fix.reportedSpeedMps?.takeIf { it.isFinite() && it in 0.0..maxSpeedMps } ?: 0.0
             smoothedSpeedMps = if (initSpeed >= 0.45) initSpeed else 0.0
+            fastSpeedMps = smoothedSpeedMps
 
             return FilteredGpsUpdate(
                 accepted = true,
@@ -235,6 +385,7 @@ class GpsLocationFilter(
                 smoothedSpeedMps = smoothedSpeedMps,
                 accuracyMeters = lastAccuracyMeters,
                 isInitialFix = true,
+                fastSpeedMps = fastSpeedMps,
             )
         }
 
@@ -277,6 +428,7 @@ class GpsLocationFilter(
                 lastAccuracyMeters = fix.accuracyMeters
             }
             smoothedSpeedMps = if (smoothedSpeedMps < 0.2) 0.0 else smoothedSpeedMps * 0.5
+            fastSpeedMps = if (fastSpeedMps < 0.2) 0.0 else fastSpeedMps * 0.4
             return FilteredGpsUpdate(
                 accepted = true,
                 latitude = lastLat,
@@ -284,6 +436,7 @@ class GpsLocationFilter(
                 addedDistanceMeters = 0.0,
                 smoothedSpeedMps = smoothedSpeedMps,
                 accuracyMeters = lastAccuracyMeters,
+                fastSpeedMps = fastSpeedMps,
             )
         }
 
@@ -301,12 +454,18 @@ class GpsLocationFilter(
             derivedSpeed
         }
         // Gentle time-constant EMA (tau = 3.5 s, ~0.25 alpha at 1 Hz) damps GPS speed jitter
-        // while remaining responsive to real pace transitions.
+        // for calm pace display, while fastSpeedMps (tau = 1.2 s) drives responsive live power.
         val speedAlpha = (1.0 - exp(-dtSec / SPEED_EMA_TAU_SECONDS)).coerceIn(0.14, 0.55)
         smoothedSpeedMps = if (smoothedSpeedMps <= 0.05) {
             instantSpeed
         } else {
             (speedAlpha * instantSpeed) + ((1.0 - speedAlpha) * smoothedSpeedMps)
+        }
+        val fastAlpha = (1.0 - exp(-dtSec / FAST_SPEED_EMA_TAU_SECONDS)).coerceIn(0.35, 0.85)
+        fastSpeedMps = if (fastSpeedMps <= 0.05) {
+            instantSpeed
+        } else {
+            (fastAlpha * instantSpeed) + ((1.0 - fastAlpha) * fastSpeedMps)
         }
 
         lastLat = filteredLat
@@ -322,6 +481,7 @@ class GpsLocationFilter(
             addedDistanceMeters = addedDist,
             smoothedSpeedMps = smoothedSpeedMps,
             accuracyMeters = lastAccuracyMeters,
+            fastSpeedMps = fastSpeedMps,
         )
     }
 
@@ -358,6 +518,7 @@ class GpsLocationFilter(
         const val DEFAULT_MAX_SPEED_MPS = 8.5
         const val DIRECT_GNSS_PRIORITY_WINDOW_MILLIS = 3_500L
         const val SPEED_EMA_TAU_SECONDS = 3.5
+        const val FAST_SPEED_EMA_TAU_SECONDS = 1.2
         private const val EARTH_RADIUS_METERS = 6_371_000.0
 
         /**
@@ -373,6 +534,70 @@ class GpsLocationFilter(
 
         fun filterValidSamples(samples: List<RuckSample>): List<RuckSample> =
             samples.filter { isValidCoordinate(it.latitude, it.longitude) }
+
+        /**
+         * Returns `true` when [current] starts a brand-new discontinuous track segment after [prev]
+         * due to:
+         * 1. An explicit pause/resume boundary ([MetricKeys.SEGMENT_BREAK]),
+         * 2. A legacy stationary/paused gap exceeding [HealthConnectOverlapResolver.PAUSE_GAP_THRESHOLD_MS]
+         *    with virtually zero recorded distance (< 0.25 m/s average across the gap), preserving
+         *    regular thinned tracks (e.g. 25s sample data or 30–60s thinned CSV imports), or
+         * 3. A legacy moved-during-pause teleport jump (> 120 m at > 10 m/s or without proportional
+         *    recorded distance accumulating during the gap).
+         */
+        fun isSegmentBreakBetween(prev: RuckSample, current: RuckSample): Boolean {
+            val explicitBreak = current.extraMetric(MetricKeys.SEGMENT_BREAK)?.let { it >= 0.5 } == true
+            if (explicitBreak) return true
+            val dtMs = current.timestampEpochMillis - prev.timestampEpochMillis
+            if (dtMs <= 0L) return false
+            val dtSec = dtMs / 1000.0
+            val deltaRecordedDist = (current.distanceSoFarMeters - prev.distanceSoFarMeters).coerceAtLeast(0.0)
+            if (dtMs > HealthConnectOverlapResolver.PAUSE_GAP_THRESHOLD_MS &&
+                (deltaRecordedDist / dtSec) < 0.25
+            ) {
+                return true
+            }
+            if (isValidCoordinate(prev.latitude, prev.longitude) &&
+                isValidCoordinate(current.latitude, current.longitude)
+            ) {
+                val dist = haversineDistanceMeters(
+                    prev.latitude,
+                    prev.longitude,
+                    current.latitude,
+                    current.longitude,
+                )
+                if (dist > 120.0 && ((dist / dtSec) > 10.0 || deltaRecordedDist < dist * 0.4)) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        /**
+         * Splits [samples] into contiguous valid-GPS track segments so maps and GPX/KML exporters
+         * terminate the track cleanly on pause and start a new segment on resume with zero
+         * straight-line bridges across pauses.
+         */
+        fun splitIntoTrackSegments(samples: List<RuckSample>): List<List<RuckSample>> {
+            val valid = filterValidSamples(samples)
+            if (valid.isEmpty()) return emptyList()
+
+            val segments = mutableListOf<MutableList<RuckSample>>()
+            var currentSegment = mutableListOf(valid.first())
+            segments.add(currentSegment)
+
+            for (i in 1 until valid.size) {
+                val prev = valid[i - 1]
+                val cur = valid[i]
+                if (isSegmentBreakBetween(prev, cur)) {
+                    currentSegment = mutableListOf(cur)
+                    segments.add(currentSegment)
+                } else {
+                    currentSegment.add(cur)
+                }
+            }
+            return segments
+        }
 
         /**
          * Resolves the best valid GPS [RuckSample] corresponding to [selectedIndex] in the full

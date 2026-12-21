@@ -58,9 +58,12 @@ Legend: **Shared** = identical KMP `:core` engine | **Done** = implemented in pl
 |---|:---:|:---:|:---:|:---:|:---:|
 | Pandolf Power & Calories, Corrected MET, VO2 Max | Shared | Done | Done | Done | Done |
 | Heavy Pack Safety Warning (> 1/3 Body Weight) | Shared | Done | Done | Done | Done |
+| Legal Software Agreement (EULA), Privacy Policy & Safety Disclaimer Gate/Viewer | Shared (`LegalDocuments` + `ProfileStoreState`) | Done (First-launch gate + Settings/About + Health Connect Rationale) | Synced via Phone | Done (First-launch gate + Profile Settings viewer) | Synced via Phone |
 | Red Night Vision Theme + Bright-Green Compass `N` | Shared | Done | Done | Done | Done |
 | Profiles, Units, Biometrics Persistence | Shared | Done (`SharedPreferences`) | Done (`DataLayer`) | Done (`NSUserDefaults`) | Done (`NSUserDefaults`) |
-| Animated 5-Zone Pandolf Power Gauge (`hp` / `W`) | Shared | Done | Done | Done (5-Zone Speedometer Needle) | Done (numeric) |
+| Animated 5-Zone Pandolf Power Gauge (`hp` / `W`) + DTED/DEM Fast Slope | Shared (`TerrainDemSlopeEngine` + `TerrainSlopeFusion`) | Done (Terrarium DEM cache + `DEM`/`BARO`/`GPS` badge + Settings toggle ON by default) | Done (Screen 1 Top-Arc 5-Zone Power Meter + Barometer/GPS fallback) | Done (Terrarium DEM cache + `DEM`/`BARO`/`GPS` badge + Settings toggle ON by default) | Done (Screen 1 Top Half-Rounded-Rectangle 5-Zone Power Arch + Barometer/GPS fallback) |
+| Watch Screen 1 Glanceable Power HUD, Single-Screen Pause/STOP & Double-Tap 10s Local Clock | Shared (`LivePowerSmoother`) | — | Done (Page 0 Glanceable Power HUD, Pause/STOP only on Page 0, 2× tap Ruck Time → 10s Local Time on Pages 0 & 1) | — | Done (Tab 0 Glanceable Power HUD, Pause/STOP only on Tab 0, 2× tap Ruck Time → 10s Local Time on Tabs 0 & 1) |
+| Clean Pause Track Termination & Disjoint Multi-Segment Maps/Exports | Shared (`MetricKeys.SEGMENT_BREAK`) | Done (0 m bridge, segmented MapLibre + Samsung Health HC sync) | Done (0 m bridge, segmented Canvas) | Done (0 m bridge, segmented MapKit) | Done (0 m bridge, segmented MapKit) |
 | Floating Bottom Actions + 1.5s Hold Pocket Lock | — | Done | Done | Done | — |
 | Strict HR Gating (No Fabricated HR) | Shared | Done | Done | Done | Done |
 | Stacked Merged History Cards (`⊕ N Merged`) | Shared | Done | — | Done | — |

@@ -60,6 +60,11 @@ object MetricKeys {
     const val MERGED_GROUP_KEY = "merged_group_key"
     const val IS_MERGED_UNION = "is_merged_union"
 
+    // Per-sample Track Segment Break flag (1.0 on the first valid sample recorded after resuming
+    // from a manual or auto-pause so maps, GPX/KML, splits, and Health Connect never bridge a
+    // straight line or active interval across a pause gap)
+    const val SEGMENT_BREAK = "segment_break"
+
     /**
      * Returns a defensive, non-null map containing only blank-free keys and finite values.
      * Safe to call on legacy Gson-deserialized maps that may arrive as `null`.

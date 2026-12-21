@@ -286,6 +286,16 @@ open class ProfileStoreRepository(
         )
     }
 
+    fun updateDemTerrainSlopeEnabled(enabled: Boolean): ProfileStoreState {
+        val current = loadState()
+        return saveState(
+            current.copy(
+                disableDemTerrainSlope = !enabled,
+                updatedAtEpochMillis = currentTimeMillis(),
+            ),
+        )
+    }
+
     fun updateLastRuckDefaults(
         packWeightKg: Double,
         targetPaceSecPerMile: Double,
@@ -305,6 +315,26 @@ open class ProfileStoreRepository(
         )
     }
 
+    fun acceptLegalAgreement(
+        version: Int = LegalDocuments.CURRENT_AGREEMENT_VERSION,
+    ): ProfileStoreState {
+        val current = loadState()
+        val now = currentTimeMillis()
+        val nextVersion = maxOf(current.legalAgreementAcceptedVersion, version.coerceAtLeast(1))
+        val acceptedAt = if (nextVersion > current.legalAgreementAcceptedVersion || current.legalAgreementAcceptedAtEpochMillis <= 0L) {
+            now
+        } else {
+            current.legalAgreementAcceptedAtEpochMillis
+        }
+        return saveState(
+            current.copy(
+                legalAgreementAcceptedVersion = nextVersion,
+                legalAgreementAcceptedAtEpochMillis = acceptedAt,
+                updatedAtEpochMillis = now,
+            ),
+        )
+    }
+
     fun toJson(state: ProfileStoreState): String =
         CoreJson.compact.encodeToString(ProfileStoreState.serializer(), state.normalized())
 
@@ -314,8 +344,34 @@ open class ProfileStoreRepository(
                 .decodeFromString(ProfileStoreState.serializer(), json)
                 .normalized()
             val local = loadState()
+            val mergedLegalVersion = maxOf(
+                local.legalAgreementAcceptedVersion,
+                incoming.legalAgreementAcceptedVersion,
+            )
+            val mergedLegalAcceptedAt = when {
+                incoming.legalAgreementAcceptedVersion > local.legalAgreementAcceptedVersion ->
+                    incoming.legalAgreementAcceptedAtEpochMillis
+                local.legalAgreementAcceptedVersion > incoming.legalAgreementAcceptedVersion ->
+                    local.legalAgreementAcceptedAtEpochMillis
+                else -> maxOf(
+                    local.legalAgreementAcceptedAtEpochMillis,
+                    incoming.legalAgreementAcceptedAtEpochMillis,
+                )
+            }
             if (incoming.updatedAtEpochMillis >= local.updatedAtEpochMillis) {
-                saveState(incoming)
+                saveState(
+                    incoming.copy(
+                        legalAgreementAcceptedVersion = mergedLegalVersion,
+                        legalAgreementAcceptedAtEpochMillis = mergedLegalAcceptedAt,
+                    ),
+                )
+            } else if (mergedLegalVersion > local.legalAgreementAcceptedVersion) {
+                saveState(
+                    local.copy(
+                        legalAgreementAcceptedVersion = mergedLegalVersion,
+                        legalAgreementAcceptedAtEpochMillis = mergedLegalAcceptedAt,
+                    ),
+                )
             } else {
                 local
             }

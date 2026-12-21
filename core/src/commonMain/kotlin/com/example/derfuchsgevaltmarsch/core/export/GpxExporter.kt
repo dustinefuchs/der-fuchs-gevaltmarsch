@@ -20,24 +20,26 @@ object GpxExporter {
         sb.append("  </metadata>\n")
         sb.append("  <trk>\n")
         sb.append("    <name>Ruck Session (${formatFixed(workout.packWeightKg, 2)} kg load)</name>\n")
-        sb.append("    <trkseg>\n")
-
-        for (sample in GpsLocationFilter.filterValidSamples(workout.samples)) {
-            val timeStr = formatUtcIso8601(sample.timestampEpochMillis)
-            sb.append("      <trkpt lat=\"${sample.latitude}\" lon=\"${sample.longitude}\">\n")
-            sb.append("        <ele>${sample.elevationMeters}</ele>\n")
-            sb.append("        <time>$timeStr</time>\n")
-            if (sample.heartRate > 0) {
-                sb.append("        <extensions>\n")
-                sb.append("          <gpxtpx:TrackPointExtension>\n")
-                sb.append("            <gpxtpx:hr>${sample.heartRate}</gpxtpx:hr>\n")
-                sb.append("          </gpxtpx:TrackPointExtension>\n")
-                sb.append("        </extensions>\n")
+        val segments = GpsLocationFilter.splitIntoTrackSegments(workout.samples)
+        for (segment in segments) {
+            sb.append("    <trkseg>\n")
+            for (sample in segment) {
+                val timeStr = formatUtcIso8601(sample.timestampEpochMillis)
+                sb.append("      <trkpt lat=\"${sample.latitude}\" lon=\"${sample.longitude}\">\n")
+                sb.append("        <ele>${sample.elevationMeters}</ele>\n")
+                sb.append("        <time>$timeStr</time>\n")
+                if (sample.heartRate > 0) {
+                    sb.append("        <extensions>\n")
+                    sb.append("          <gpxtpx:TrackPointExtension>\n")
+                    sb.append("            <gpxtpx:hr>${sample.heartRate}</gpxtpx:hr>\n")
+                    sb.append("          </gpxtpx:TrackPointExtension>\n")
+                    sb.append("        </extensions>\n")
+                }
+                sb.append("      </trkpt>\n")
             }
-            sb.append("      </trkpt>\n")
+            sb.append("    </trkseg>\n")
         }
 
-        sb.append("    </trkseg>\n")
         sb.append("  </trk>\n")
         sb.append("</gpx>\n")
 

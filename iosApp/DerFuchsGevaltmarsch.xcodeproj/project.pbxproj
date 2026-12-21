@@ -18,6 +18,7 @@
 		C1000000000000000000001C /* WorkoutDetailRouteMapView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000001C /* WorkoutDetailRouteMapView.swift */; };
 		C10000000000000000000044 /* WorkoutProfileChartsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000044 /* WorkoutProfileChartsView.swift */; };
 		C10000000000000000000045 /* ProgressionCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000045 /* ProgressionCardView.swift */; };
+		C10000000000000000000046 /* LegalDocumentsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000046 /* LegalDocumentsView.swift */; };
 		C1000000000000000000001D /* AppleSensorManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000001D /* AppleSensorManager.swift */; };
 		C1000000000000000000001E /* LocalWorkoutStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000041 /* LocalWorkoutStore.swift */; };
 		C1000000000000000000001F /* HealthKitManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000001E /* HealthKitManager.swift */; };
@@ -84,6 +85,7 @@
 		B1000000000000000000001C /* WorkoutDetailRouteMapView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutDetailRouteMapView.swift; sourceTree = "<group>"; };
 		B10000000000000000000044 /* WorkoutProfileChartsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutProfileChartsView.swift; sourceTree = "<group>"; };
 		B10000000000000000000045 /* ProgressionCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProgressionCardView.swift; sourceTree = "<group>"; };
+		B10000000000000000000046 /* LegalDocumentsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LegalDocumentsView.swift; sourceTree = "<group>"; };
 		B1000000000000000000001D /* AppleSensorManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleSensorManager.swift; sourceTree = "<group>"; };
 		B1000000000000000000001E /* HealthKitManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthKitManager.swift; sourceTree = "<group>"; };
 		B1000000000000000000001F /* DerFuchsGevaltmarsch.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = DerFuchsGevaltmarsch.entitlements; sourceTree = "<group>"; };
@@ -172,6 +174,7 @@
 				B1000000000000000000001C /* WorkoutDetailRouteMapView.swift */,
 				B10000000000000000000044 /* WorkoutProfileChartsView.swift */,
 				B10000000000000000000045 /* ProgressionCardView.swift */,
+				B10000000000000000000046 /* LegalDocumentsView.swift */,
 				B1000000000000000000001D /* AppleSensorManager.swift */,
 				B1000000000000000000001E /* HealthKitManager.swift */,
 				B1000000000000000000001F /* DerFuchsGevaltmarsch.entitlements */,
@@ -379,6 +382,7 @@
 				C1000000000000000000001C /* WorkoutDetailRouteMapView.swift in Sources */,
 				C10000000000000000000044 /* WorkoutProfileChartsView.swift in Sources */,
 				C10000000000000000000045 /* ProgressionCardView.swift in Sources */,
+				C10000000000000000000046 /* LegalDocumentsView.swift in Sources */,
 				C1000000000000000000001D /* AppleSensorManager.swift in Sources */,
 				C1000000000000000000001E /* LocalWorkoutStore.swift in Sources */,
 				C1000000000000000000001F /* HealthKitManager.swift in Sources */,

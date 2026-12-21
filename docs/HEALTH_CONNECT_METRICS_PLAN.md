@@ -42,10 +42,15 @@ Because Gson populates missing fields on Kotlin `data class`es via `Unsafe` (whi
   2. **GPS Backbone Priority:** Selects the recording with the lowest recorded Average GPS FOM (`MetricKeys.GPS_AVG_FOM_METERS`, lower = tighter horizontal accuracy) when all GPS candidates record FOM; otherwise falls back to the workout with the most valid GPS samples. Non-overlapping leading/trailing edges are stitched cleanly, real HR is unioned onto the primary timeline (strictly HR-gated), and the best step/cadence donor supplies non-doubled step totals.
   3. **Surgical Duplicate Cleanup:** When an overlapping group merges on export, `HealthConnectManager.deleteOwnWorkoutRecords` removes only *this app's* previously written Health Connect records for the absorbed secondary IDs so downstream aggregators (e.g., Samsung Health) never double-count calories or distance.
   4. **Approval Guardrails & Persisted Sync Badges:** Unusually short rucks (`< 120s` or `< 100 m`) and overlapping clusters with Pack Weight (`> 0.25 kg` diff) or Terrain conflicts are held back from automatic export until the user reviews/rectifies and explicitly approves. Sync badge state (`NOT_SENT`, `SENT`, `SENT_MERGED`, `HELD_SHORT`, `HELD_CONFLICT`) is persisted in `Workout.extraMetrics` via `MetricKeys.HEALTH_CONNECT_SYNC_STATE` (`hc_sync_state`) and `MetricKeys.HEALTH_CONNECT_SYNCED_AT_MS` (`hc_synced_at_ms`), while manually merged History stacks link via `MetricKeys.MERGED_GROUP_KEY` (`merged_group_key`) and `MetricKeys.IS_MERGED_UNION` (`is_merged_union`) — all with zero Room schema bump.
+- **Samsung Health-Compatible Pause Segmentation (`MetricKeys.SEGMENT_BREAK` + `HealthConnectOverlapResolver`):**
+  1. When a workout is paused (manual or auto) and resumed, the first valid post-resume sample carries `MetricKeys.SEGMENT_BREAK = 1.0`. `HealthConnectOverlapResolver.buildActiveSegments` splits the session on explicit segment breaks (and legacy `> 15s` sample gaps) and trims trailing dead pause time so `[sessionStartMs, sessionEndMs]` matches active execution.
+  2. `ExerciseSessionRecord.segments` is intentionally left empty (never emitting `EXERCISE_SEGMENT_TYPE_PAUSE`, which causes Samsung Health's Health Connect importer to reject the workout); active vs. paused duration is recorded in session `notes`.
+  3. Every interval record (`DistanceRecord`, `ElevationGainedRecord`, `TotalCaloriesBurnedRecord`, `ActiveCaloriesBurnedRecord`) is allocated across active segments via `HealthConnectOverlapResolver.allocateMetricAcrossActiveSegments`, and every series record (`SpeedRecord`, `PowerRecord`, `HeartRateRecord`) is split strictly into per-active-segment records (`dfg_<type>_<id>_segN` when `> 1` segment) with **zero** records spanning pause windows.
+  4. On re-sync or merged-duplicate deletion, `HealthConnectManager.deleteOwnIntervalAndSeriesRecords` clears both the legacy base ID and `_seg0.._seg31` in one batch per record type so no orphaned segments remain.
 - For **Steps** (`StepsRecord`) and **Cadence** (`StepsCadenceRecord`), `HealthConnectManager` **requires `READ_STEPS` alongside `WRITE_STEPS`**:
   1. Queries all existing `StepsRecord` / `StepsCadenceRecord` in `[workoutStart, workoutEnd]`.
   2. Separates this workout's own prior records (replaced cleanly on re-sync) from all other apps' records (Samsung Health, Wear OS pedometer, Google Fit, etc.) and other local workouts.
-  3. Subtracts every occupied interval using [`HealthConnectOverlapResolver`](../core/src/main/java/com/example/derfuchsgevaltmarsch/core/calculations/HealthConnectOverlapResolver.kt) (splitting across pause gaps > 15s and subtracting occupied spans).
+  3. Subtracts every occupied interval using [`HealthConnectOverlapResolver`](../core/src/commonMain/kotlin/com/example/derfuchsgevaltmarsch/core/calculations/HealthConnectOverlapResolver.kt) (splitting on explicit `MetricKeys.SEGMENT_BREAK` and pause gaps > 15s, then subtracting occupied spans).
   4. Writes **only** uncovered slices (`>= 5s` for steps; contiguous non-overlapping segments for cadence). If 100% of the workout window already has step/cadence coverage, **zero** overlapping records are written.
 
 ---
@@ -54,17 +59,17 @@ Because Gson populates missing fields on Kotlin `data class`es via `Unsafe` (whi
 
 | Direction | Health Connect Record | Permission | Data Source / Consumer | Notes |
 |---|---|---|---|---|
-| **Write** | `ExerciseSessionRecord` | `WRITE_EXERCISE_SESSION` | `Workout` | `EXERCISE_TYPE_WALKING` (paved) / `EXERCISE_TYPE_HIKING` (off-road), includes `ExerciseLap` (splits) & `ExerciseSegment` (active vs pause) |
-| **Write** | `ExerciseRoute` | `WRITE_EXERCISE_ROUTE` | `GpsLocationFilter.filterValidSamples(samples)` | Attached to `ExerciseSessionRecord`, monotonic timestamps + altitude |
-| **Write** | `DistanceRecord` | `WRITE_DISTANCE` | `Workout.distanceMeters` | Deterministic `dfg_dist_<id>` |
-| **Write** | `ElevationGainedRecord` | `WRITE_ELEVATION_GAINED` | `Workout.totalElevationGainMeters` | Deterministic `dfg_elev_<id>` |
-| **Write** | `TotalCaloriesBurnedRecord` | `WRITE_TOTAL_CALORIES_BURNED` | `PandolfCalculator.splitActiveAndTotalCalories` | Full Pandolf total metabolic expenditure |
-| **Write** | `ActiveCaloriesBurnedRecord` | `WRITE_ACTIVE_CALORIES_BURNED` | `PandolfCalculator.splitActiveAndTotalCalories` | Net active kcal (`total - resting RMR`) so BMR is never double-counted |
-| **Write** | `SpeedRecord` | `WRITE_SPEED` | `RuckSample.speedMetersPerSec` | Strictly monotonic 1 Hz velocity series |
-| **Write** | `PowerRecord` | `WRITE_POWER` | `RuckSample.powerWatts` (Pandolf Watts) | Fallback calculates Pandolf Watts for legacy workouts |
-| **Write** | `StepsRecord` | `WRITE_STEPS` + `READ_STEPS` | `StepCadenceTracker` (`TYPE_STEP_COUNTER`/`DETECTOR`) | **Overlap-free** via `HealthConnectOverlapResolver` |
-| **Write** | `StepsCadenceRecord` | `WRITE_STEPS` + `READ_STEPS` | `StepCadenceTracker` rolling SPM | **Overlap-free** contiguous slices |
-| **Write** | `HeartRateRecord` | `WRITE_HEART_RATE` | Watch optical / Phone BLE HR | **Strictly HR-gated** (never written without real HR) |
+| **Write** | `ExerciseSessionRecord` | `WRITE_EXERCISE_SESSION` | `Workout` | `EXERCISE_TYPE_WALKING` (paved) / `EXERCISE_TYPE_HIKING` (off-road), active-timestamp `ExerciseLap` splits, trailing pauses trimmed, `segments = emptyList()` for Samsung Health compatibility (active/paused time in `notes`) |
+| **Write** | `ExerciseRoute` | `WRITE_EXERCISE_ROUTE` | `GpsLocationFilter.filterValidSamples(samples)` | Attached to `ExerciseSessionRecord`, monotonic active-only timestamps + altitude |
+| **Write** | `DistanceRecord` | `WRITE_DISTANCE` | `Workout.distanceMeters` | Active-segment sliced (`dfg_dist_<id>` or `_segN`), zero spans during pauses |
+| **Write** | `ElevationGainedRecord` | `WRITE_ELEVATION_GAINED` | `Workout.totalElevationGainMeters` | Active-segment sliced (`dfg_elev_<id>` or `_segN`), zero spans during pauses |
+| **Write** | `TotalCaloriesBurnedRecord` | `WRITE_TOTAL_CALORIES_BURNED` | `PandolfCalculator.splitActiveAndTotalCalories` | Active-segment sliced full Pandolf total metabolic expenditure |
+| **Write** | `ActiveCaloriesBurnedRecord` | `WRITE_ACTIVE_CALORIES_BURNED` | `PandolfCalculator.splitActiveAndTotalCalories` | Active-segment sliced net active kcal (`total - resting RMR`) so BMR is never double-counted |
+| **Write** | `SpeedRecord` | `WRITE_SPEED` | `RuckSample.speedMetersPerSec` | Per-active-segment strictly monotonic velocity series |
+| **Write** | `PowerRecord` | `WRITE_POWER` | `RuckSample.powerWatts` (Pandolf Watts) | Per-active-segment Pandolf Watts (fallback calculates for legacy workouts) |
+| **Write** | `StepsRecord` | `WRITE_STEPS` + `READ_STEPS` | `StepCadenceTracker` (`TYPE_STEP_COUNTER`/`DETECTOR`) | **Overlap-free** active-segment slices via `HealthConnectOverlapResolver` |
+| **Write** | `StepsCadenceRecord` | `WRITE_STEPS` + `READ_STEPS` | `StepCadenceTracker` rolling SPM | **Overlap-free** active-segment contiguous slices |
+| **Write** | `HeartRateRecord` | `WRITE_HEART_RATE` | Watch optical / Phone BLE HR | **Strictly HR-gated**, split per active segment (never written without real HR) |
 | **Write** | `Vo2MaxRecord` | `WRITE_VO2_MAX` | `Vo2MaxCalculator` (RHR-calibrated) | **Strictly HR-gated** (`MEASUREMENT_METHOD_HEART_RATE_RATIO`) |
 | **Read/Write** | `HeightRecord`, `WeightRecord`, `BodyFatRecord`, `LeanBodyMassRecord` | `READ_*` / `WRITE_*` | `BodyCompositionSample` + `SettingsProfile` | Feeds Corrected MET (Müller/Mifflin) & 3×4 Progression Row 4 |
 | **Read** | `RestingHeartRateRecord` | `READ_RESTING_HEART_RATE` | `SettingsProfile.restingHeartRateBpm` | Calibrates `Vo2MaxCalculator`, Karvonen `%HRR` zones, and `PostWorkoutInsightsCalculator` recovery time; synced Phone ↔ Watch |

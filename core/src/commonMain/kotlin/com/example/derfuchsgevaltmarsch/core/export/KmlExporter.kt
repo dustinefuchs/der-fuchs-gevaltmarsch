@@ -9,6 +9,7 @@ object KmlExporter {
 
     fun exportToKml(workout: Workout): String {
         val validSamples = GpsLocationFilter.filterValidSamples(workout.samples)
+        val segments = GpsLocationFilter.splitIntoTrackSegments(workout.samples)
 
         val sb = StringBuilder()
         sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
@@ -25,18 +26,33 @@ object KmlExporter {
         sb.append("    <Placemark>\n")
         sb.append("      <name>Ruck Track</name>\n")
         sb.append("      <styleUrl>#ruckLine</styleUrl>\n")
-        sb.append("      <LineString>\n")
-        sb.append("        <extrude>1</extrude>\n")
-        sb.append("        <tessellate>1</tessellate>\n")
-        sb.append("        <altitudeMode>absolute</altitudeMode>\n")
-        sb.append("        <coordinates>\n")
-
-        for (sample in validSamples) {
-            sb.append("          ${sample.longitude},${sample.latitude},${sample.elevationMeters}\n")
+        if (segments.size > 1) {
+            sb.append("      <MultiGeometry>\n")
+            for (seg in segments) {
+                sb.append("        <LineString>\n")
+                sb.append("          <extrude>1</extrude>\n")
+                sb.append("          <tessellate>1</tessellate>\n")
+                sb.append("          <altitudeMode>absolute</altitudeMode>\n")
+                sb.append("          <coordinates>\n")
+                for (sample in seg) {
+                    sb.append("            ${sample.longitude},${sample.latitude},${sample.elevationMeters}\n")
+                }
+                sb.append("          </coordinates>\n")
+                sb.append("        </LineString>\n")
+            }
+            sb.append("      </MultiGeometry>\n")
+        } else {
+            sb.append("      <LineString>\n")
+            sb.append("        <extrude>1</extrude>\n")
+            sb.append("        <tessellate>1</tessellate>\n")
+            sb.append("        <altitudeMode>absolute</altitudeMode>\n")
+            sb.append("        <coordinates>\n")
+            for (sample in validSamples) {
+                sb.append("          ${sample.longitude},${sample.latitude},${sample.elevationMeters}\n")
+            }
+            sb.append("        </coordinates>\n")
+            sb.append("      </LineString>\n")
         }
-
-        sb.append("        </coordinates>\n")
-        sb.append("      </LineString>\n")
         sb.append("    </Placemark>\n")
 
         // Split Waypoints

@@ -1,12 +1,16 @@
 package com.example.derfuchsgevaltmarsch.wear.presentation
 
+import android.text.format.DateFormat
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -36,13 +41,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -62,6 +70,7 @@ import com.example.derfuchsgevaltmarsch.core.calculations.PandolfCalculator
 import com.example.derfuchsgevaltmarsch.core.calculations.UnitFormatter
 import com.example.derfuchsgevaltmarsch.core.calculations.Vo2MaxCalculator
 import com.example.derfuchsgevaltmarsch.core.models.BirthDateUtils
+import com.example.derfuchsgevaltmarsch.core.models.DistanceUnit
 import com.example.derfuchsgevaltmarsch.core.models.LastRuckDefaults
 import com.example.derfuchsgevaltmarsch.core.models.MapTypePreference
 import com.example.derfuchsgevaltmarsch.core.models.MetricKeys
@@ -75,12 +84,15 @@ import com.example.derfuchsgevaltmarsch.core.models.Workout
 import com.example.derfuchsgevaltmarsch.wear.R
 import com.example.derfuchsgevaltmarsch.wear.service.LiveMetrics
 import com.example.derfuchsgevaltmarsch.wear.service.TrackingState
+import kotlinx.coroutines.delay
+import java.util.Date
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.time.Duration.Companion.seconds
 
 @Composable
 fun WearApp(
@@ -878,6 +890,72 @@ private fun AmbientRuckHud(
     }
 }
 
+private const val WEAR_MAX_POWER_GAUGE_WATTS = 1118.55 // 1.50 hp full scale
+private const val LOCAL_CLOCK_PEEK_SECONDS = 10
+
+private fun wearPowerZoneColors(isRedNv: Boolean): List<Color> = if (isRedNv) {
+    listOf(
+        Color(0xFF6B1414),
+        Color(0xFF9E1B1B),
+        Color(0xFFCC2222),
+        Color(0xFFE53028),
+        Color(0xFFFF3B30),
+    )
+} else {
+    listOf(
+        Color(0xFF00E676),
+        Color(0xFFAEEA00),
+        Color(0xFFFFD600),
+        Color(0xFFFF9100),
+        Color(0xFFFF3D00),
+    )
+}
+
+private fun formatElapsedRuckClock(durationSeconds: Long): String {
+    val safeSec = durationSeconds.coerceAtLeast(0L)
+    val hours = safeSec / 3600L
+    val mins = (safeSec % 3600L) / 60L
+    val secs = safeSec % 60L
+    return if (hours > 0L) {
+        String.format(Locale.US, "%d:%02d:%02d", hours, mins, secs)
+    } else {
+        String.format(Locale.US, "%02d:%02d", mins, secs)
+    }
+}
+
+private fun formatWearPowerLabel(watts: Double, useImperialHp: Boolean): String {
+    val safeWatts = watts.coerceAtLeast(0.0)
+    return if (useImperialHp) {
+        String.format(Locale.US, "%.2f hp", safeWatts / 745.7)
+    } else {
+        String.format(Locale.US, "%.0f W", safeWatts)
+    }
+}
+
+/**
+ * Manages the 10-second Local Clock peek triggered by double-tapping the Elapsed Ruck Time.
+ */
+@Composable
+private fun rememberLocalClockPeek(
+    showLocalTime: Boolean,
+    onDismiss: () -> Unit,
+): String {
+    val context = LocalContext.current
+    var localTimeText by remember(context) {
+        mutableStateOf(DateFormat.getTimeFormat(context).format(Date()))
+    }
+    LaunchedEffect(showLocalTime) {
+        if (showLocalTime) {
+            repeat(LOCAL_CLOCK_PEEK_SECONDS) {
+                localTimeText = DateFormat.getTimeFormat(context).format(Date())
+                delay(1.seconds)
+            }
+            onDismiss()
+        }
+    }
+    return localTimeText
+}
+
 @Composable
 fun ActiveTrackingPager(
     trackingState: TrackingState,
@@ -892,7 +970,7 @@ fun ActiveTrackingPager(
     initialPage: Int = 0,
 ) {
     val palette = LocalWearColors.current
-    val pagerState = rememberPagerState(initialPage = initialPage) { 2 }
+    val pagerState = rememberPagerState(initialPage = initialPage) { 3 }
     var isMapGestureActive by remember { mutableStateOf(false) }
     var useTrueNorth by remember { mutableStateOf(true) }
 
@@ -903,13 +981,19 @@ fun ActiveTrackingPager(
             modifier = Modifier.fillMaxSize(),
         ) { page ->
             when (page) {
-                0 -> ActiveTrackingScreen(
+                0 -> GlanceablePowerTrackingScreen(
                     trackingState = trackingState,
                     liveMetrics = liveMetrics,
                     units = units,
+                    nightMode = nightMode,
                     onPause = onPause,
                     onResume = onResume,
                     onStop = onStop,
+                )
+                1 -> ActiveTrackingScreen(
+                    trackingState = trackingState,
+                    liveMetrics = liveMetrics,
+                    units = units,
                     useTrueNorth = useTrueNorth,
                 )
                 else -> LiveMapPane(
@@ -926,16 +1010,16 @@ fun ActiveTrackingPager(
             }
         }
 
-        // Right-edge vertical page indicator (Stats / Map)
-        // Inset neatly inside the perimeter compass bezel on both pages.
+        // Right-edge vertical page indicator (Glanceable Power / Full Stats / Map)
+        val dotEndPadding = if (pagerState.currentPage == 0) 6.dp else 14.dp
         Column(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
-                .padding(end = 14.dp),
+                .padding(end = dotEndPadding),
             verticalArrangement = Arrangement.spacedBy(5.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            repeat(2) { index ->
+            repeat(3) { index ->
                 val isSelected = pagerState.currentPage == index
                 Box(
                     modifier = Modifier
@@ -950,14 +1034,319 @@ fun ActiveTrackingPager(
     }
 }
 
+/**
+ * First active-ruck screen on Wear OS:
+ * - Animated 5-zone Top-Arc Pandolf Power Meter hugging the upper circular watch bezel
+ * - High-contrast large essential metrics (Elapsed Time, Distance, Current Pace, HR, Avg Pace)
+ * - Double-tap the Elapsed Ruck Time to peek at Local Time for 10 seconds before reverting
+ * - Single dedicated location for Pause / Resume & STOP controls during a ruck
+ */
+@Composable
+fun GlanceablePowerTrackingScreen(
+    trackingState: TrackingState,
+    liveMetrics: LiveMetrics,
+    units: UnitPreferences = UnitPreferences(),
+    nightMode: NightModePreference = NightModePreference.DARK,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onStop: () -> Unit,
+) {
+    val palette = LocalWearColors.current
+    val isRedNv = nightMode == NightModePreference.RED_NIGHT_VISION
+    val isTracking = trackingState == TrackingState.TRACKING
+    val isPaused = trackingState == TrackingState.PAUSED
+    val useImperialHp = units.distanceUnit == DistanceUnit.MILES
+    val zoneColors = remember(isRedNv) { wearPowerZoneColors(isRedNv) }
+
+    val targetFraction = if (isTracking) {
+        (liveMetrics.currentPowerWatts / WEAR_MAX_POWER_GAUGE_WATTS).toFloat().coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    val animatedFraction by animateFloatAsState(
+        targetValue = targetFraction,
+        animationSpec = tween(durationMillis = 240),
+        label = "wearTopArcPower",
+    )
+    val activeZoneIndex = (animatedFraction * zoneColors.size).toInt().coerceIn(0, zoneColors.lastIndex)
+    val livePowerColor = zoneColors[activeZoneIndex]
+    val powerText = formatWearPowerLabel(
+        watts = if (isTracking) liveMetrics.currentPowerWatts else 0.0,
+        useImperialHp = useImperialHp,
+    )
+
+    var showLocalTime by remember { mutableStateOf(false) }
+    val localTimeText = rememberLocalClockPeek(
+        showLocalTime = showLocalTime,
+        onDismiss = { showLocalTime = false },
+    )
+    val ruckTimeStr = formatElapsedRuckClock(liveMetrics.durationSeconds)
+    val distStr = UnitFormatter.formatDistance(liveMetrics.distanceMeters, units.distanceUnit)
+    val curPaceStr = UnitFormatter.formatPace(liveMetrics.currentPaceSecPerMile, units.paceUnit)
+    val avgPaceStr = UnitFormatter.formatPace(liveMetrics.avgPaceSecPerMile, units.paceUnit)
+    val hasRealHr = liveMetrics.currentHeartRate > 0
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.background),
+    ) {
+        // 5-zone Top-Arc Power Meter along the upper circular watch bezel (198° -> 342°)
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val strokePx = 9.dp.toPx()
+            val inset = strokePx / 2f + 4.dp.toPx()
+            val arcSize = Size(size.width - inset * 2f, size.height - inset * 2f)
+            val topLeft = Offset(inset, inset)
+            val startDeg = 198f
+            val totalSweep = 144f
+            val segments = 5
+            val gapDeg = 2.6f
+            val segSweep = (totalSweep - gapDeg * (segments - 1)) / segments
+
+            for (i in 0 until segments) {
+                val segStart = startDeg + i * (segSweep + gapDeg)
+                drawArc(
+                    color = zoneColors[i].copy(alpha = 0.24f),
+                    startAngle = segStart,
+                    sweepAngle = segSweep,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = Stroke(width = strokePx, cap = StrokeCap.Butt),
+                )
+            }
+
+            val activeSweepTotal = totalSweep * animatedFraction
+            if (activeSweepTotal > 0.5f) {
+                for (i in 0 until segments) {
+                    val segOffset = i * (segSweep + gapDeg)
+                    val fillInSeg = (activeSweepTotal - segOffset).coerceIn(0f, segSweep)
+                    if (fillInSeg > 0.2f) {
+                        drawArc(
+                            color = zoneColors[i],
+                            startAngle = startDeg + segOffset,
+                            sweepAngle = fillInSeg,
+                            useCenter = false,
+                            topLeft = topLeft,
+                            size = arcSize,
+                            style = Stroke(width = strokePx, cap = StrokeCap.Butt),
+                        )
+                    }
+                }
+
+                val tipAngleRad = (startDeg + activeSweepTotal) * PI / 180.0
+                val cx = size.width / 2f
+                val cy = size.height / 2f
+                val r = (size.minDimension / 2f) - inset
+                val tipOffset = Offset(
+                    x = cx + (cos(tipAngleRad) * r).toFloat(),
+                    y = cy + (sin(tipAngleRad) * r).toFloat(),
+                )
+                drawCircle(
+                    color = if (isRedNv) Color(0xFFFF8A80) else Color.White,
+                    radius = strokePx * 0.52f,
+                    center = tipOffset,
+                )
+                drawCircle(
+                    color = livePowerColor,
+                    radius = strokePx * 0.28f,
+                    center = tipOffset,
+                )
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(start = 18.dp, end = 18.dp, top = 21.dp, bottom = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            // Live Power readout tucked cleanly beneath the top-arc apex
+            Text(
+                text = if (isPaused) "PAUSED" else powerText,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = if (isPaused) palette.pausedColor else livePowerColor,
+                maxLines = 1,
+            )
+
+            // Hero Elapsed Time — double-tap to view Local Time for 10 seconds
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onDoubleTap = { showLocalTime = !showLocalTime },
+                        )
+                    }
+                    .padding(horizontal = 6.dp)
+                    .semantics {
+                        contentDescription = if (showLocalTime) {
+                            "Local time $localTimeText. Double tap for ruck time."
+                        } else {
+                            "Ruck time $ruckTimeStr. Double tap for local time."
+                        }
+                    },
+            ) {
+                if (showLocalTime) {
+                    Text(
+                        text = "LOCAL TIME",
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.primaryAccent,
+                        maxLines = 1,
+                    )
+                }
+                val displayedClock = if (showLocalTime) localTimeText else ruckTimeStr
+                val clockFontSize = when {
+                    showLocalTime -> 24.sp
+                    displayedClock.length > 5 -> 25.sp
+                    else -> 31.sp
+                }
+                Text(
+                    text = displayedClock,
+                    fontSize = clockFontSize,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = if (showLocalTime) palette.secondaryAccent else palette.textPrimary,
+                    letterSpacing = (-0.5).sp,
+                    maxLines = 1,
+                )
+            }
+
+            // Widest equator: Large 2-column DIST | PACE card
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(palette.surface.copy(alpha = 0.92f))
+                    .border(0.8.dp, palette.surfaceBorder, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = "DIST",
+                        fontSize = 8.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.textMuted,
+                    )
+                    Text(
+                        text = distStr,
+                        fontSize = 16.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = palette.distanceColor,
+                        maxLines = 1,
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(26.dp)
+                        .background(palette.surfaceBorder),
+                )
+
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = if (liveMetrics.isPaceOffTarget) "⚠ PACE" else "PACE",
+                        fontSize = 8.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (liveMetrics.isPaceOffTarget) palette.alertColor else palette.textMuted,
+                    )
+                    Text(
+                        text = curPaceStr,
+                        fontSize = 16.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (liveMetrics.isPaceOffTarget) palette.alertColor else palette.textPrimary,
+                        maxLines = 1,
+                    )
+                }
+            }
+
+            // Secondary essential row: strictly HR-gated ♥ BPM + AVG pace
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (hasRealHr) {
+                    Text(
+                        text = "♥ ${liveMetrics.currentHeartRate}",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.heartRateColor,
+                        maxLines = 1,
+                    )
+                }
+                Text(
+                    text = "AVG $avgPaceStr",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = palette.avgPaceColor,
+                    maxLines = 1,
+                )
+            }
+
+            // Dedicated Pause / Resume & STOP controls (only screen with stop/pause while rucking)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth(0.74f)
+                    .padding(bottom = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(28.dp)
+                        .clip(CircleShape)
+                        .background(palette.surface)
+                        .border(1.dp, palette.surfaceBorder, CircleShape)
+                        .clickable(
+                            role = Role.Button,
+                            onClick = if (isTracking) onPause else onResume,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = if (isTracking) "Pause" else "Resume",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.textPrimary,
+                        maxLines = 1,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(28.dp)
+                        .clip(CircleShape)
+                        .background(palette.dangerBg)
+                        .clickable(
+                            role = Role.Button,
+                            onClick = onStop,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "STOP",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = palette.dangerContent,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun ActiveTrackingScreen(
     trackingState: TrackingState,
     liveMetrics: LiveMetrics,
     units: UnitPreferences = UnitPreferences(),
-    onPause: () -> Unit,
-    onResume: () -> Unit,
-    onStop: () -> Unit,
     headingOverride: CompassHeadingState? = null,
     useTrueNorth: Boolean = true,
 ) {
@@ -972,9 +1361,12 @@ fun ActiveTrackingScreen(
         hasLiveReading = compassHeading.hasLiveReading,
     )
 
-    val durationMin = liveMetrics.durationSeconds / 60
-    val durationSec = liveMetrics.durationSeconds % 60
-    val timeStr = String.format(Locale.US, "%02d:%02d", durationMin, durationSec)
+    var showLocalTime by remember { mutableStateOf(false) }
+    val localTimeText = rememberLocalClockPeek(
+        showLocalTime = showLocalTime,
+        onDismiss = { showLocalTime = false },
+    )
+    val timeStr = formatElapsedRuckClock(liveMetrics.durationSeconds)
 
     val distStr = UnitFormatter.formatDistance(liveMetrics.distanceMeters, units.distanceUnit)
     val curPaceStr = UnitFormatter.formatPace(liveMetrics.currentPaceSecPerMile, units.paceUnit)
@@ -1008,7 +1400,7 @@ fun ActiveTrackingScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(start = 22.dp, end = 22.dp, top = 20.dp, bottom = 28.dp),
+                .padding(start = 22.dp, end = 22.dp, top = 22.dp, bottom = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
@@ -1039,14 +1431,19 @@ fun ActiveTrackingScreen(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
-                    text = timeStr,
-                    fontSize = 20.sp,
+                    text = if (showLocalTime) localTimeText else timeStr,
+                    fontSize = if (showLocalTime) 17.sp else 21.sp,
                     fontWeight = FontWeight.Bold,
-                    color = palette.textPrimary,
+                    color = if (showLocalTime) palette.secondaryAccent else palette.textPrimary,
+                    modifier = Modifier.pointerInput(Unit) {
+                        detectTapGestures(
+                            onDoubleTap = { showLocalTime = !showLocalTime },
+                        )
+                    },
                 )
                 Text(
                     text = distStr,
-                    fontSize = 12.5.sp,
+                    fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = palette.distanceColor,
                     modifier = Modifier.padding(bottom = 2.dp),
@@ -1180,55 +1577,6 @@ fun ActiveTrackingScreen(
                         fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = palette.vo2Color,
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(5.dp))
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                val isTracking = trackingState == TrackingState.TRACKING
-                Box(
-                    modifier = Modifier
-                        .height(26.dp)
-                        .clip(RoundedCornerShape(13.dp))
-                        .background(palette.surface)
-                        .border(1.dp, palette.surfaceBorder, RoundedCornerShape(13.dp))
-                        .clickable(
-                            role = Role.Button,
-                            onClick = if (isTracking) onPause else onResume,
-                        )
-                        .padding(horizontal = 12.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = if (isTracking) "Pause" else "Resume",
-                        fontSize = 9.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = palette.textPrimary,
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .height(26.dp)
-                        .clip(RoundedCornerShape(13.dp))
-                        .background(palette.dangerBg)
-                        .clickable(
-                            role = Role.Button,
-                            onClick = onStop,
-                        )
-                        .padding(horizontal = 14.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "STOP",
-                        fontSize = 9.5.sp,
-                        color = palette.dangerContent,
-                        fontWeight = FontWeight.Bold,
                     )
                 }
             }

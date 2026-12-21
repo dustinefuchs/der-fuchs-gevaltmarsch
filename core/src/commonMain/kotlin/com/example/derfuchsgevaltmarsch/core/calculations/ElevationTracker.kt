@@ -44,6 +44,14 @@ class ElevationTracker {
         const val MIN_VALID_ELEVATION_METERS = -500.0
         const val MAX_VALID_ELEVATION_METERS = 9000.0
 
+        // Gentle barometer-to-DEM MSL calibration (eliminates ISA 1013.25 hPa weather offset
+        // without injecting steps into relative climb gain or GradeEstimator).
+        const val MAX_BARO_DEM_OFFSET_METERS = 350.0
+        const val INITIAL_DEM_CALIBRATION_EMA_TAU_SEC = 20.0
+        const val INITIAL_DEM_CALIBRATION_MAX_SLEW_MPS = 1.0
+        const val DRIFT_DEM_CALIBRATION_EMA_TAU_SEC = 60.0
+        const val DRIFT_DEM_CALIBRATION_MAX_SLEW_MPS = 0.25
+
         fun pressureToAltitudeMeters(pressureHpa: Float): Double {
             return 44330.0 * (1.0 - (pressureHpa.toDouble() / 1013.25).pow(0.1903))
         }
@@ -54,6 +62,9 @@ class ElevationTracker {
     private var _smoothedElevationMeters: Double = 0.0
     private var _anchorElevationMeters: Double = 0.0
     private var _totalElevationGainMeters: Double = 0.0
+    private var _demCalibrationOffsetMeters: Double = 0.0
+    private var _hasDemCalibration: Boolean = false
+    private var lastDemCalibrationTimestampMs: Long = 0L
     private var lastAcceptedRawMeters: Double = 0.0
     private var lastUpdateTimestampMs: Long = 0L
     private var lastDirectGnssTimestampMs: Long = 0L
@@ -65,8 +76,31 @@ class ElevationTracker {
     val activeSource: ElevationSource?
         get() = lock.withLock { _activeSource }
 
+    /**
+     * Displayed & recorded MSL elevation in meters. When a hardware barometer is active and
+     * open-source DEM ground elevation is available, includes a gentle QNH/weather offset
+     * calibration toward true DEM MSL.
+     */
     val currentElevationMeters: Double
+        get() = lock.withLock {
+            if (_activeSource != null) {
+                val offset = if (_activeSource == ElevationSource.BAROMETER) _demCalibrationOffsetMeters else 0.0
+                _smoothedElevationMeters + offset
+            } else {
+                0.0
+            }
+        }
+
+    /**
+     * Pure, unshifted relative sensor elevation in meters (never stepped by DEM MSL calibration).
+     * Feed this into [GradeEstimator] so calibrating the barometer offset never injects a fake
+     * slope spike or power meter rev.
+     */
+    val relativeElevationMeters: Double
         get() = lock.withLock { if (_activeSource != null) _smoothedElevationMeters else 0.0 }
+
+    val isDemCalibrated: Boolean
+        get() = lock.withLock { _activeSource == ElevationSource.BAROMETER && _hasDemCalibration }
 
     val totalElevationGainMeters: Double
         get() = lock.withLock { _totalElevationGainMeters }
@@ -76,10 +110,69 @@ class ElevationTracker {
         _smoothedElevationMeters = 0.0
         _anchorElevationMeters = 0.0
         _totalElevationGainMeters = 0.0
+        _demCalibrationOffsetMeters = 0.0
+        _hasDemCalibration = false
+        lastDemCalibrationTimestampMs = 0L
         lastAcceptedRawMeters = 0.0
         lastUpdateTimestampMs = 0L
         lastDirectGnssTimestampMs = 0L
         pendingRebaseline = false
+    }
+
+    /**
+     * Calibrates the hardware barometer's ISA (`1013.25 hPa`) altitude offset to true DEM ground
+     * elevation without altering [relativeElevationMeters] or [totalElevationGainMeters].
+     *
+     * - If [allowInitialSnap] is `true` on the first DEM reading (e.g. during pre-start GPS
+     *   warm-up before samples are recorded), locks onto DEM MSL immediately.
+     * - Otherwise slews smoothly (max `1.0 m/s` during initial convergence, then `0.25 m/s`
+     *   weather-drift tracking) so entering/leaving service mid-ruck never creates an elevation
+     *   cliff on the profile chart.
+     */
+    fun calibrateBarometerToDem(
+        demElevationMeters: Double,
+        timestampMillis: Long,
+        allowInitialSnap: Boolean = false,
+    ) = lock.withLock {
+        if (_activeSource != ElevationSource.BAROMETER) return@withLock
+        if (!demElevationMeters.isFinite() ||
+            demElevationMeters !in MIN_VALID_ELEVATION_METERS..MAX_VALID_ELEVATION_METERS
+        ) {
+            return@withLock
+        }
+
+        val targetOffset = demElevationMeters - _smoothedElevationMeters
+        if (!targetOffset.isFinite() ||
+            targetOffset !in -MAX_BARO_DEM_OFFSET_METERS..MAX_BARO_DEM_OFFSET_METERS
+        ) {
+            return@withLock
+        }
+
+        if (!_hasDemCalibration && allowInitialSnap) {
+            _demCalibrationOffsetMeters = targetOffset
+            _hasDemCalibration = true
+            lastDemCalibrationTimestampMs = timestampMillis
+            return@withLock
+        }
+
+        val dtSec = if (lastDemCalibrationTimestampMs > 0L && timestampMillis > lastDemCalibrationTimestampMs) {
+            ((timestampMillis - lastDemCalibrationTimestampMs) / 1000.0).coerceIn(0.1, 15.0)
+        } else {
+            1.0
+        }
+        lastDemCalibrationTimestampMs = timestampMillis
+
+        val remainingError = targetOffset - _demCalibrationOffsetMeters
+        val isConverging = !_hasDemCalibration || kotlin.math.abs(remainingError) > 5.0
+        val tauSec = if (isConverging) INITIAL_DEM_CALIBRATION_EMA_TAU_SEC else DRIFT_DEM_CALIBRATION_EMA_TAU_SEC
+        val maxSlewMps = if (isConverging) INITIAL_DEM_CALIBRATION_MAX_SLEW_MPS else DRIFT_DEM_CALIBRATION_MAX_SLEW_MPS
+        val alpha = (1.0 - exp(-dtSec / tauSec)).coerceIn(0.01, 1.0)
+        val rawStep = alpha * remainingError
+        val maxStep = maxSlewMps * dtSec
+        _demCalibrationOffsetMeters += rawStep.coerceIn(-maxStep, maxStep)
+        if (!_hasDemCalibration && kotlin.math.abs(targetOffset - _demCalibrationOffsetMeters) <= 2.0) {
+            _hasDemCalibration = true
+        }
     }
 
     /**

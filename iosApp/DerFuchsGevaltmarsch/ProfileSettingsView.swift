@@ -15,11 +15,13 @@ struct ProfileSettingsView: View {
             ScrollView {
                 VStack(spacing: 14) {
                     nightModeCard
+                    trackingPreferencesCard
                     unitsCard
                     biometricsCard
                     appleHealthCard
                     appleWatchSyncCard
                     backupAndExportCard
+                    legalAndDisclaimersCard
                     diagnosticsCard
                 }
                 .padding(16)
@@ -82,6 +84,63 @@ struct ProfileSettingsView: View {
                     }
                 }
             }
+        }
+        .padding(14)
+        .background(palette.cardBackground)
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(palette.cardBorder, lineWidth: 1))
+        .cornerRadius(14)
+    }
+
+    private var trackingPreferencesCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("TRACKING")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(palette.secondaryText)
+
+            Toggle(isOn: Binding(
+                get: { store.profileState.isAutoPauseEnabled },
+                set: { store.setAutoPauseEnabled($0) }
+            )) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Auto-Pause Ruck")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(palette.primaryText)
+                    Text(
+                        store.profileState.isAutoPauseEnabled
+                            ? "ON (Default) — Auto-pauses when stopped or GPS stalls; resumes automatically when moving."
+                            : "OFF — Ruck continues recording until manually paused or stopped."
+                    )
+                    .font(.caption2)
+                    .foregroundStyle(palette.secondaryText)
+                }
+            }
+            .tint(palette.accent)
+
+            Divider().overlay(palette.cardBorder)
+
+            Toggle(isOn: Binding(
+                get: { store.profileState.isDemTerrainSlopeEnabled },
+                set: { store.setDemTerrainSlopeEnabled($0) }
+            )) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text("Terrain DEM Slope (DTED)")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(palette.primaryText)
+                        Text("FASTER POWER")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(palette.accent)
+                    }
+                    Text(
+                        store.profileState.isDemTerrainSlopeEnabled
+                            ? "ON (Default) — Uses cached open-source DTED/DEM elevation tiles along your direction of travel for near-instant Power Meter response, falling back automatically to barometer/GPS slope when offline or on bridges."
+                            : "OFF — Uses barometer and GPS altitude slope estimation only (no terrain elevation tile fetches)."
+                    )
+                    .font(.caption2)
+                    .foregroundStyle(palette.secondaryText)
+                }
+            }
+            .tint(palette.accent)
         }
         .padding(14)
         .background(palette.cardBackground)
@@ -710,6 +769,57 @@ struct ProfileSettingsView: View {
         .background(palette.cardBackground)
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(palette.cardBorder, lineWidth: 1))
         .cornerRadius(14)
+    }
+
+    private var legalAndDisclaimersCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("LEGAL, PRIVACY & SAFETY DISCLAIMERS")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(palette.secondaryText)
+
+            Text(
+                store.profileState.hasAcceptedCurrentLegalAgreement
+                    ? "Software License Agreement (\(LegalDocuments.shared.CURRENT_AGREEMENT_LABEL)) & Safety Disclaimer accepted. Review any document below at any time."
+                    : "Review the Software License Agreement (EULA), Privacy Policy, Health & Navigation Safety Disclaimer, and Open-Source Licenses."
+            )
+            .font(.caption2)
+            .foregroundStyle(palette.secondaryText)
+            .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 8) {
+                legalNavButton(title: "Safety Disclaimer", docId: .safetyDisclaimer)
+                legalNavButton(title: "License (EULA)", docId: .termsOfUse)
+            }
+
+            HStack(spacing: 8) {
+                legalNavButton(title: "Privacy Policy", docId: .privacyPolicy)
+                legalNavButton(title: "Open Licenses", docId: .thirdPartyAttributions)
+            }
+        }
+        .padding(14)
+        .background(palette.cardBackground)
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(palette.cardBorder, lineWidth: 1))
+        .cornerRadius(14)
+    }
+
+    private func legalNavButton(title: String, docId: LegalDocumentId) -> some View {
+        NavigationLink {
+            LegalDocumentsView(
+                palette: palette,
+                initialDocument: docId,
+                acceptedVersion: store.profileState.legalAgreementAcceptedVersion,
+                acceptedAtEpochMillis: store.profileState.legalAgreementAcceptedAtEpochMillis
+            )
+        } label: {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 9)
+                .background(palette.background)
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(palette.cardBorder, lineWidth: 1))
+                .foregroundStyle(palette.primaryText)
+                .cornerRadius(10)
+        }
     }
 
     private var diagnosticsCard: some View {

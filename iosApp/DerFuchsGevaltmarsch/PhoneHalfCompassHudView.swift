@@ -450,7 +450,7 @@ struct FiveZonePowerGaugeView: View {
                 tickColor: palette.secondaryText.opacity(0.6)
             )
             .frame(width: 84, height: 39)
-            .animation(.easeOut(duration: 0.45), value: fraction)
+            .animation(.easeOut(duration: 0.24), value: fraction)
 
             Text(displayPower)
                 .font(.system(size: 12.5, weight: .black, design: .rounded))

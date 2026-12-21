@@ -68,56 +68,77 @@ struct HeatmapRouteSegment: Identifiable {
 
 enum RouteSegmentBuilder {
     /// Converts recorded samples into speed-colored polyline chunks, optionally dimming samples
-    /// outside `[activeRange]` while preserving the full-workout speed min/max bounds.
+    /// outside `[activeRange]` while preserving the full-workout speed min/max bounds and
+    /// strictly splitting across pause segment breaks so no straight line ever bridges a pause.
     static func buildSegments(
         samples: [RuckSample],
         activeRange: ClosedRange<Int>? = nil,
         isRedNightVision: Bool
     ) -> (segments: [HeatmapRouteSegment], minSpeedMps: Double, maxSpeedMps: Double) {
-        let valid = samples.filter { abs($0.latitude) > 0.0001 || abs($0.longitude) > 0.0001 }
+        let valid = samples.filter {
+            GpsLocationFilter.companion.isValidCoordinate(latitude: $0.latitude, longitude: $0.longitude)
+        }
         guard valid.count >= 2 else { return ([], 0.8, 1.8) }
 
         let speeds = valid.map(\.speedMetersPerSec).filter { $0.isFinite && $0 > 0.05 }
         let minSpeed = speeds.min() ?? 0.8
         let maxSpeed = max(minSpeed + 0.35, speeds.max() ?? 1.8)
 
-        // Group consecutive points into compact segments so MapKit renders smoothly
+        // Partition indices into contiguous active runs split on every pause/segment break
+        var activeRuns: [Range<Int>] = []
+        var runStart = 0
+        for i in 1..<valid.count {
+            if GpsLocationFilter.companion.isSegmentBreakBetween(prev: valid[i - 1], current: valid[i]) {
+                if i - runStart >= 2 {
+                    activeRuns.append(runStart..<i)
+                }
+                runStart = i
+            }
+        }
+        if valid.count - runStart >= 2 {
+            activeRuns.append(runStart..<valid.count)
+        }
+
+        // Group consecutive points inside each active run so MapKit renders smoothly with zero pause bridges
         let strideStep = max(1, valid.count / 90)
         var segments: [HeatmapRouteSegment] = []
         var segId = 0
 
-        var idx = 0
-        while idx < valid.count - 1 {
-            let nextIdx = min(valid.count - 1, idx + strideStep)
-            let p1 = valid[idx]
-            let p2 = valid[nextIdx]
-            let inWindow: Bool
-            if let range = activeRange {
-                inWindow = range.contains(idx) || range.contains(nextIdx)
-            } else {
-                inWindow = true
-            }
+        for run in activeRuns {
+            var idx = run.lowerBound
+            let lastInRun = run.upperBound - 1
+            while idx < lastInRun {
+                let nextIdx = min(lastInRun, idx + strideStep)
+                let p1 = valid[idx]
+                let p2 = valid[nextIdx]
+                let inWindow: Bool
+                if let range = activeRange {
+                    inWindow = range.contains(idx) || range.contains(nextIdx)
+                } else {
+                    inWindow = true
+                }
 
-            let avgSpeed = (p1.speedMetersPerSec + p2.speedMetersPerSec) * 0.5
-            let baseColor = SpeedHeatmapPalette.color(
-                forSpeedMps: avgSpeed,
-                minSpeed: minSpeed,
-                maxSpeed: maxSpeed,
-                isRedNightVision: isRedNightVision
-            )
-            let coords = (idx...nextIdx).map {
-                CLLocationCoordinate2D(latitude: valid[$0].latitude, longitude: valid[$0].longitude)
-            }
-            segments.append(
-                HeatmapRouteSegment(
-                    id: segId,
-                    coordinates: coords,
-                    color: inWindow ? baseColor : Color.gray.opacity(0.45),
-                    isDimmed: !inWindow
+                let avgSpeed = (p1.speedMetersPerSec + p2.speedMetersPerSec) * 0.5
+                let baseColor = SpeedHeatmapPalette.color(
+                    forSpeedMps: avgSpeed,
+                    minSpeed: minSpeed,
+                    maxSpeed: maxSpeed,
+                    isRedNightVision: isRedNightVision
                 )
-            )
-            segId += 1
-            idx = nextIdx
+                let coords = (idx...nextIdx).map {
+                    CLLocationCoordinate2D(latitude: valid[$0].latitude, longitude: valid[$0].longitude)
+                }
+                segments.append(
+                    HeatmapRouteSegment(
+                        id: segId,
+                        coordinates: coords,
+                        color: inWindow ? baseColor : Color.gray.opacity(0.45),
+                        isDimmed: !inWindow
+                    )
+                )
+                segId += 1
+                idx = nextIdx
+            }
         }
 
         return (segments, minSpeed, maxSpeed)

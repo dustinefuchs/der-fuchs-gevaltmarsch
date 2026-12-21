@@ -88,6 +88,7 @@ import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.layers.TransitionOptions
 import org.maplibre.android.style.sources.GeoJsonOptions
 import org.maplibre.android.style.sources.GeoJsonSource
+import org.maplibre.geojson.Feature
 import org.maplibre.geojson.FeatureCollection
 import org.maplibre.geojson.LineString
 import org.maplibre.geojson.Point
@@ -98,11 +99,15 @@ private const val ESRI_TOPO_LAYER_ID = "esri-topo-layer"
 
 private const val TRACK_GHOST_SOURCE_ID = "ruck-track-ghost-source"
 private const val TRACK_ROUTE_SOURCE_ID = "ruck-track-route-source"
+private const val TRACK_SEGMENTS_SOURCE_ID = "ruck-track-segments-source"
 
 private const val TRACK_GHOST_LAYER_ID = "ruck-track-ghost-layer"
 private const val TRACK_CASING_LAYER_ID = "ruck-track-casing-layer"
 private const val TRACK_GLOW_LAYER_ID = "ruck-track-glow-layer"
 private const val TRACK_SPEED_LAYER_ID = "ruck-track-speed-layer"
+private const val TRACK_SEGMENTS_CASING_LAYER_ID = "ruck-track-segments-casing-layer"
+private const val TRACK_SEGMENTS_GLOW_LAYER_ID = "ruck-track-segments-glow-layer"
+private const val TRACK_SEGMENTS_SPEED_LAYER_ID = "ruck-track-segments-speed-layer"
 
 private const val DEFAULT_LIVE_ZOOM = 16.2
 
@@ -608,35 +613,85 @@ fun SatelliteMapView(
         }
     }
 
-    val heatmapTrack = remember(activeWindowValidSamples, minSpeedMps, maxSpeedMps) {
-        SpeedHeatmapPalette.buildContinuousHeatmapTrack(
-            samples = activeWindowValidSamples,
-            minSpeedMps = minSpeedMps,
-            maxSpeedMps = maxSpeedMps,
-        )
+    val ghostSegments = remember(validSamples) {
+        GpsLocationFilter.splitIntoTrackSegments(validSamples).filter { it.size >= 2 }
     }
 
-    // Update single continuous speed-heatmap route line & GPU line-gradient (plus dimmed ghosted
-    // full route underneath whenever a truncated timeframe window is active) and perform one-time
-    // historical bounds fit when not in live mode. Live locked camera updates are handled
-    // exclusively by the unified locked-camera LaunchedEffect below so compass & GPS never race.
-    LaunchedEffect(heatmapTrack, validSamples, hasTruncatedWindow, loadedStyle, mapLibreMap, isLiveMode) {
+    val activeSegments = remember(activeWindowValidSamples) {
+        GpsLocationFilter.splitIntoTrackSegments(activeWindowValidSamples).filter { it.size >= 2 }
+    }
+
+    val heatmapTrack = remember(activeSegments, minSpeedMps, maxSpeedMps) {
+        if (activeSegments.size == 1) {
+            SpeedHeatmapPalette.buildContinuousHeatmapTrack(
+                samples = activeSegments.first(),
+                minSpeedMps = minSpeedMps,
+                maxSpeedMps = maxSpeedMps,
+            )
+        } else {
+            ContinuousHeatmapTrack(emptyList(), emptyList())
+        }
+    }
+
+    val segmentedHeatmapChunks = remember(activeSegments, minSpeedMps, maxSpeedMps) {
+        if (activeSegments.size > 1) {
+            SpeedHeatmapPalette.buildSegmentedHeatmapChunks(
+                segments = activeSegments,
+                minSpeedMps = minSpeedMps,
+                maxSpeedMps = maxSpeedMps,
+            )
+        } else {
+            emptyList()
+        }
+    }
+
+    // Update speed-heatmap route line(s) (GPU line-gradient for continuous 1-segment tracks;
+    // disjoint color-bucketed segments for paused multi-segment tracks so NO bridge line is
+    // ever drawn across a pause) plus dimmed ghosted full route underneath when scrubbed.
+    LaunchedEffect(
+        heatmapTrack,
+        segmentedHeatmapChunks,
+        ghostSegments,
+        validSamples,
+        hasTruncatedWindow,
+        loadedStyle,
+        mapLibreMap,
+        isLiveMode,
+    ) {
         val style = loadedStyle ?: return@LaunchedEffect
         val map = mapLibreMap ?: return@LaunchedEffect
 
         val ghostSource = style.getSourceAs<GeoJsonSource>(TRACK_GHOST_SOURCE_ID)
         val routeSource = style.getSourceAs<GeoJsonSource>(TRACK_ROUTE_SOURCE_ID)
+        val segmentsSource = style.getSourceAs<GeoJsonSource>(TRACK_SEGMENTS_SOURCE_ID)
         val glowLayer = style.getLayerAs<LineLayer>(TRACK_GLOW_LAYER_ID)
         val speedLayer = style.getLayerAs<LineLayer>(TRACK_SPEED_LAYER_ID)
 
-        if (hasTruncatedWindow && validSamples.size >= 2) {
-            val ghostPoints = validSamples.map { Point.fromLngLat(it.longitude, it.latitude) }
-            ghostSource?.setGeoJson(LineString.fromLngLats(ghostPoints))
+        if (hasTruncatedWindow && ghostSegments.isNotEmpty()) {
+            val ghostFeatures = ghostSegments.map { seg ->
+                Feature.fromGeometry(
+                    LineString.fromLngLats(seg.map { Point.fromLngLat(it.longitude, it.latitude) }),
+                )
+            }
+            ghostSource?.setGeoJson(FeatureCollection.fromFeatures(ghostFeatures))
         } else {
             ghostSource?.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
         }
 
-        if (heatmapTrack.points.size >= 2) {
+        if (segmentedHeatmapChunks.isNotEmpty()) {
+            // Multi-segment (paused) route: emit strictly disjoint active segments, zero pause bridge
+            routeSource?.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
+            val segFeatures = segmentedHeatmapChunks.map { chunk ->
+                Feature.fromGeometry(
+                    LineString.fromLngLats(chunk.points.map { (lat, lon) -> Point.fromLngLat(lon, lat) }),
+                ).apply {
+                    addStringProperty("color", chunk.hexColor)
+                }
+            }
+            segmentsSource?.setGeoJson(FeatureCollection.fromFeatures(segFeatures))
+        } else if (heatmapTrack.points.size >= 2) {
+            // Single continuous segment: GPU line-gradient fast path
+            segmentsSource?.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
             val allPoints = heatmapTrack.points.map { Point.fromLngLat(it.longitude, it.latitude) }
             routeSource?.setGeoJson(LineString.fromLngLats(allPoints))
 
@@ -645,6 +700,7 @@ fun SatelliteMapView(
             speedLayer?.setProperties(PropertyFactory.lineGradient(gradientExpr))
         } else {
             routeSource?.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
+            segmentsSource?.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
         }
 
         if (!isLiveMode && !hasInitializedCamera) {
@@ -1011,6 +1067,15 @@ fun SatelliteMapView(
                             ),
                         )
 
+                        // Disjoint multi-segment GeoJsonSource used whenever a workout contains one or
+                        // more pause breaks so no straight line ever bridges across a pause gap.
+                        style.addSource(
+                            GeoJsonSource(
+                                TRACK_SEGMENTS_SOURCE_ID,
+                                GeoJsonOptions().withTolerance(0.2f),
+                            ),
+                        )
+
                         val initialGradient = buildLineGradientExpression(emptyList())
 
                         // Dimmed ghosted full-route underlay (visible only when a truncated timeframe window is active)
@@ -1075,6 +1140,58 @@ fun SatelliteMapView(
                         style.addLayer(
                             LineLayer(TRACK_SPEED_LAYER_ID, TRACK_ROUTE_SOURCE_ID).withProperties(
                                 PropertyFactory.lineGradient(initialGradient),
+                                PropertyFactory.lineWidth(
+                                    Expression.interpolate(
+                                        Expression.linear(),
+                                        Expression.zoom(),
+                                        Expression.stop(9.0, 3.2f),
+                                        Expression.stop(13.0, 4.6f),
+                                        Expression.stop(17.0, 5.8f),
+                                    ),
+                                ),
+                                PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                                PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+                            ),
+                        )
+
+                        // Multi-segment (paused) track layers with per-feature heatmap colors
+                        style.addLayer(
+                            LineLayer(TRACK_SEGMENTS_CASING_LAYER_ID, TRACK_SEGMENTS_SOURCE_ID).withProperties(
+                                PropertyFactory.lineColor("#94000000"),
+                                PropertyFactory.lineWidth(
+                                    Expression.interpolate(
+                                        Expression.linear(),
+                                        Expression.zoom(),
+                                        Expression.stop(9.0, 4.4f),
+                                        Expression.stop(13.0, 6.4f),
+                                        Expression.stop(17.0, 8.2f),
+                                    ),
+                                ),
+                                PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                                PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+                            ),
+                        )
+                        style.addLayer(
+                            LineLayer(TRACK_SEGMENTS_GLOW_LAYER_ID, TRACK_SEGMENTS_SOURCE_ID).withProperties(
+                                PropertyFactory.lineColor(Expression.get("color")),
+                                PropertyFactory.lineWidth(
+                                    Expression.interpolate(
+                                        Expression.linear(),
+                                        Expression.zoom(),
+                                        Expression.stop(9.0, 7.5f),
+                                        Expression.stop(13.0, 11.0f),
+                                        Expression.stop(17.0, 14.0f),
+                                    ),
+                                ),
+                                PropertyFactory.lineBlur(4.5f),
+                                PropertyFactory.lineOpacity(0.42f),
+                                PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                                PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+                            ),
+                        )
+                        style.addLayer(
+                            LineLayer(TRACK_SEGMENTS_SPEED_LAYER_ID, TRACK_SEGMENTS_SOURCE_ID).withProperties(
+                                PropertyFactory.lineColor(Expression.get("color")),
                                 PropertyFactory.lineWidth(
                                     Expression.interpolate(
                                         Expression.linear(),

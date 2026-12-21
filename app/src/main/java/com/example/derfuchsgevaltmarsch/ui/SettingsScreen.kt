@@ -68,6 +68,8 @@ import com.example.derfuchsgevaltmarsch.core.models.CalorieCalculationPreference
 import com.example.derfuchsgevaltmarsch.core.models.DistanceUnit
 import com.example.derfuchsgevaltmarsch.core.models.ElevationUnit
 import com.example.derfuchsgevaltmarsch.core.models.EnergyUnit
+import com.example.derfuchsgevaltmarsch.core.models.LegalDocumentId
+import com.example.derfuchsgevaltmarsch.core.models.LegalDocuments
 import com.example.derfuchsgevaltmarsch.core.models.FluidUnit
 import com.example.derfuchsgevaltmarsch.core.models.MapTypePreference
 import com.example.derfuchsgevaltmarsch.core.models.NightModePreference
@@ -116,6 +118,7 @@ fun SettingsScreen(
     onUpdateNightMode: (NightModePreference) -> Unit = {},
     onUpdateMapType: (MapTypePreference) -> Unit = {},
     onUpdateAutoPauseEnabled: (Boolean) -> Unit = {},
+    onUpdateDemTerrainSlopeEnabled: (Boolean) -> Unit = {},
     totalWorkoutCount: Int = 0,
     bodyCompositionSamples: List<BodyCompositionSample> = emptyList(),
     healthConnectState: HealthConnectConnectionState = HealthConnectConnectionState(),
@@ -139,6 +142,7 @@ fun SettingsScreen(
     testWorkoutCount: Int = 0,
     onLoadTestData: () -> Unit = {},
     onClearTestData: () -> Unit = {},
+    onOpenLegal: (LegalDocumentId) -> Unit = {},
     onSaveSettings: (UserSettings) -> Unit,
     onBack: () -> Unit,
 ) {
@@ -453,6 +457,53 @@ fun SettingsScreen(
                     Switch(
                         checked = profileState.isAutoPauseEnabled,
                         onCheckedChange = { enabled -> onUpdateAutoPauseEnabled(enabled) },
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "Terrain DEM Slope (DTED)",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "FASTER POWER",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = if (profileState.isDemTerrainSlopeEnabled) {
+                                "ON (Default) — Uses cached open-source DTED/DEM elevation tiles along your direction of travel for near-instant Power Meter response, falling back automatically to barometer/GPS slope when offline or on bridges."
+                            } else {
+                                "OFF — Uses barometer and GPS altitude slope estimation only (no terrain elevation tile fetches)."
+                            },
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = profileState.isDemTerrainSlopeEnabled,
+                        onCheckedChange = { enabled -> onUpdateDemTerrainSlopeEnabled(enabled) },
                     )
                 }
             }
@@ -1462,6 +1513,70 @@ fun SettingsScreen(
                             ) {
                                 Text("Clear Test Data", fontSize = 12.sp)
                             }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // Legal Software Agreement, Privacy Policy & Safety Disclaimers Section
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "LEGAL, PRIVACY & SAFETY DISCLAIMERS",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        text = if (profileState.hasAcceptedCurrentLegalAgreement) {
+                            "Software License Agreement (${LegalDocuments.CURRENT_AGREEMENT_LABEL}) & Safety Disclaimer accepted. Review any document below at any time."
+                        } else {
+                            "Review the Software License Agreement (EULA), Privacy Policy, Health & Navigation Safety Disclaimer, and Open-Source Licenses."
+                        },
+                        fontSize = 11.sp,
+                        lineHeight = 16.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = { onOpenLegal(LegalDocumentId.SAFETY_DISCLAIMER) },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Safety Disclaimer", fontSize = 11.sp)
+                        }
+                        OutlinedButton(
+                            onClick = { onOpenLegal(LegalDocumentId.TERMS_OF_USE) },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("License (EULA)", fontSize = 11.sp)
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = { onOpenLegal(LegalDocumentId.PRIVACY_POLICY) },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Privacy Policy", fontSize = 11.sp)
+                        }
+                        OutlinedButton(
+                            onClick = { onOpenLegal(LegalDocumentId.THIRD_PARTY_ATTRIBUTIONS) },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Open Licenses", fontSize = 11.sp)
                         }
                     }
                 }

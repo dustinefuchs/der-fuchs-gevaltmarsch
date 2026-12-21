@@ -406,6 +406,9 @@ data class ProfileStoreState(
     // Stored as opt-out booleans so legacy JSON without these keys defaults safely to false (features ON)
     val disablePaceDriftVibration: Boolean = false,
     val disableAutoPause: Boolean = false,
+    val disableDemTerrainSlope: Boolean = false,
+    val legalAgreementAcceptedVersion: Int = 0,
+    val legalAgreementAcceptedAtEpochMillis: Long = 0L,
     val updatedAtEpochMillis: Long = 0L,
 ) {
     val isPaceDriftVibrationEnabled: Boolean
@@ -413,6 +416,12 @@ data class ProfileStoreState(
 
     val isAutoPauseEnabled: Boolean
         get() = !disableAutoPause
+
+    val isDemTerrainSlopeEnabled: Boolean
+        get() = !disableDemTerrainSlope
+
+    val hasAcceptedCurrentLegalAgreement: Boolean
+        get() = legalAgreementAcceptedVersion >= LegalDocuments.CURRENT_AGREEMENT_VERSION
 
     val activeProfile: SettingsProfile
         get() = profiles.find { it.id == activeProfileId }
@@ -454,6 +463,8 @@ data class ProfileStoreState(
             nightMode = safeNightMode,
             mapType = safeMapType,
             lastRuckDefaults = safeLastRuckDefaults,
+            legalAgreementAcceptedVersion = legalAgreementAcceptedVersion.coerceAtLeast(0),
+            legalAgreementAcceptedAtEpochMillis = legalAgreementAcceptedAtEpochMillis.coerceAtLeast(0L),
         )
     }
 

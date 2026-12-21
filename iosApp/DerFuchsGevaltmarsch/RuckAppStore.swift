@@ -48,6 +48,12 @@ final class RuckAppStore: ObservableObject {
         minResumeWindowSamples: AutoPauseDetector.companion.DEFAULT_MIN_RESUME_WINDOW_SAMPLES
     )
     private let powerSmoother = LivePowerSmoother(tauSeconds: LivePowerSmoother.companion.DEFAULT_TAU_SECONDS)
+    private let terrainSlopeFusion = TerrainSlopeFusion(
+        demEmaTauSec: TerrainSlopeFusion.companion.DEM_EMA_TAU_SEC,
+        stationaryDecayTauSec: TerrainSlopeFusion.companion.STATIONARY_DECAY_TAU_SEC,
+        halfSpanMeters: TerrainDemSlopeEngine.shared.DEFAULT_HALF_SPAN_METERS
+    )
+    private let demTileCache = AppleTerrariumDemTileCache()
     private var timerCancellable: AnyCancellable?
     private var sensorChangeCancellable: AnyCancellable?
     private var watchChangeCancellable: AnyCancellable?
@@ -97,10 +103,14 @@ final class RuckAppStore: ObservableObject {
     @Published var liveTrueHeadingDegrees: Double = 0.0
     @Published var liveMagneticHeadingDegrees: Double = 0.0
     @Published var useTrueNorth: Bool = true
+    @Published var slopeSource: SlopeSource = .barometer
 
     // Session accumulators
     private var trackingStartedAtMs: Int64 = 0
     private var lastValidGpsTimestampMs: Int64 = 0
+    private var lastGpsCourseDegrees: Double? = nil
+    private var currentFastSpeedMps: Double = 0.0
+    private var pendingSegmentBreak: Bool = false
     private var loopAngleRadians: Double = 0.0
     private var powerWattsSum: Double = 0.0
     private var powerWattsCount: Int = 0
@@ -534,6 +544,7 @@ final class RuckAppStore: ObservableObject {
         let nowMs = PlatformSupportKt.currentTimeMillis()
         trackingStartedAtMs = nowMs
         lastValidGpsTimestampMs = 0
+        pendingSegmentBreak = false
 
         elapsedSeconds = 0
         distanceMeters = 0.0
@@ -557,9 +568,13 @@ final class RuckAppStore: ObservableObject {
         gpsFilter.resetSessionFom()
         elevationTracker.reset()
         gradeEstimator.reset()
+        terrainSlopeFusion.reset()
         stepCadenceTracker.reset()
         autoPauseDetector.reset()
         powerSmoother.reset()
+        lastGpsCourseDegrees = nil
+        currentFastSpeedMps = 0.0
+        slopeSource = sensorManager.isBarometerActive ? .barometer : .gps
 
         if useSimulatedGps {
             currentCoordinate = Self.defaultOrigin
@@ -584,19 +599,50 @@ final class RuckAppStore: ObservableObject {
 
     func togglePause() {
         guard isTracking else { return }
+        let nowMs = PlatformSupportKt.currentTimeMillis()
         if isPaused {
-            // Manual resume clears both manual pause & auto-pause and rebaselines elevation/steps cleanly
+            // Manual resume clears both manual pause & auto-pause, starts a new track segment
+            // with 0.0m straight-line bridge distance, and rebaselines elevation/steps cleanly.
             isPaused = false
             isManuallyPaused = false
             isAutoPaused = false
+            pendingSegmentBreak = true
             autoPauseDetector.onManualResume()
+            gpsFilter.markPauseBoundary(nowMillis: KotlinLong(value: nowMs))
             elevationTracker.markRebaselineOnNextReading()
             stepCadenceTracker.markRebaselineOnNextReading()
+            gradeEstimator.reset()
+            terrainSlopeFusion.reset()
+            powerSmoother.reset()
+            lastGpsCourseDegrees = nil
+            currentFastSpeedMps = 0.0
+            if !useSimulatedGps {
+                hasGpsLock = false
+                sensorManager.resumeTrackingSensors()
+            }
         } else {
-            // Manual pause always stays paused until explicitly resumed by the user
+            // Manual pause always stays paused until explicitly resumed by the user and
+            // immediately terminates GPS/sensor recording so zero pause data accumulates.
             isPaused = true
             isManuallyPaused = true
             isAutoPaused = false
+            pendingSegmentBreak = true
+            autoPauseDetector.reset()
+            gpsFilter.markPauseBoundary(nowMillis: KotlinLong(value: nowMs))
+            elevationTracker.markRebaselineOnNextReading()
+            stepCadenceTracker.markRebaselineOnNextReading()
+            gradeEstimator.reset()
+            terrainSlopeFusion.reset()
+            powerSmoother.reset()
+            lastGpsCourseDegrees = nil
+            currentFastSpeedMps = 0.0
+            currentSpeedMps = 0.0
+            currentGradePercent = 0.0
+            currentCadenceSpm = 0.0
+            currentSmoothedWatts = 0.0
+            if !useSimulatedGps {
+                sensorManager.pauseTrackingSensors()
+            }
         }
     }
 
@@ -1084,7 +1130,6 @@ final class RuckAppStore: ObservableObject {
             return
         }
 
-        // Feed real CoreLocation fix into shared KMP GpsLocationFilter
         // Clamp accuracyMeters >= 1.0 so exact 0.0m Simulator GPX coordinates are accepted cleanly
         let reportedSpeed: KotlinDouble? = location.speed >= 0 ? KotlinDouble(value: location.speed) : nil
         let clampedAccuracy = Float(max(1.0, location.horizontalAccuracy))
@@ -1096,6 +1141,24 @@ final class RuckAppStore: ObservableObject {
             reportedSpeedMps: reportedSpeed,
             isDirectGnss: true
         )
+
+        // Strict pause invariant: NEVER add distance, elevation, or track points while paused.
+        if isPaused {
+            if isAutoPaused && !isManuallyPaused {
+                let pausedUpdate = gpsFilter.processPausedFix(fix: rawFix)
+                if pausedUpdate.accepted {
+                    hasGpsLock = true
+                    lastValidGpsTimestampMs = nowMs
+                    currentSpeedMps = pausedUpdate.smoothedSpeedMps
+                    currentCoordinate = CLLocationCoordinate2D(
+                        latitude: pausedUpdate.latitude,
+                        longitude: pausedUpdate.longitude
+                    )
+                }
+            }
+            return
+        }
+
         let filtered = gpsFilter.processFix(fix: rawFix)
         guard filtered.accepted else { return }
 
@@ -1103,9 +1166,13 @@ final class RuckAppStore: ObservableObject {
         lastValidGpsTimestampMs = nowMs
         currentCoordinate = CLLocationCoordinate2D(latitude: filtered.latitude, longitude: filtered.longitude)
         currentSpeedMps = filtered.smoothedSpeedMps
-
-        if !isPaused {
-            distanceMeters += filtered.addedDistanceMeters
+        currentFastSpeedMps = filtered.fastSpeedMps
+        distanceMeters += filtered.addedDistanceMeters
+        if location.course >= 0 && (location.speed < 0 || location.speed >= 0.35) {
+            lastGpsCourseDegrees = location.course
+        }
+        if profileState.isDemTerrainSlopeEnabled {
+            demTileCache.prefetchAround(latitude: filtered.latitude, longitude: filtered.longitude)
         }
 
         // Feed GPS altitude into ElevationTracker (automatically ignored if hardware barometer is active)
@@ -1119,17 +1186,16 @@ final class RuckAppStore: ObservableObject {
         )
         if elevationTracker.hasElevationFix {
             currentElevationMeters = elevationTracker.currentElevationMeters
-            if !isPaused {
-                elevationGainMeters = elevationTracker.totalElevationGainMeters
-            }
+            elevationGainMeters = elevationTracker.totalElevationGainMeters
         }
 
-        // Update distance-windowed + EMA slope grade
-        if !isPaused && elevationTracker.hasElevationFix {
-            currentGradePercent = gradeEstimator.update(
+        // Update distance-windowed + EMA sensor grade fallback using pure relative elevation
+        // so DEM-to-barometer MSL calibration never injects a step into GradeEstimator.
+        if elevationTracker.hasElevationFix {
+            _ = gradeEstimator.update(
                 timestampMs: nowMs,
                 totalDistanceMeters: distanceMeters,
-                elevationMeters: elevationTracker.currentElevationMeters,
+                elevationMeters: elevationTracker.relativeElevationMeters,
                 currentSpeedMps: filtered.smoothedSpeedMps
             )
         }
@@ -1159,13 +1225,11 @@ final class RuckAppStore: ObservableObject {
     }
 
     private func handleBarometerPressure(pressureHpa: Float, timestampMs: Int64) {
-        guard isTracking, !useSimulatedGps else { return }
+        guard isTracking, !isPaused, !useSimulatedGps else { return }
         elevationTracker.recordBarometerPressure(pressureHpa: pressureHpa, timestampMillis: timestampMs)
         if elevationTracker.hasElevationFix {
             currentElevationMeters = elevationTracker.currentElevationMeters
-            if !isPaused {
-                elevationGainMeters = elevationTracker.totalElevationGainMeters
-            }
+            elevationGainMeters = elevationTracker.totalElevationGainMeters
         }
     }
 
@@ -1214,11 +1278,32 @@ final class RuckAppStore: ObservableObject {
             if eval.action == .autoPause {
                 isAutoPaused = true
                 isPaused = true
+                pendingSegmentBreak = true
+                gpsFilter.markPauseBoundary(nowMillis: KotlinLong(value: nowMs))
+                elevationTracker.markRebaselineOnNextReading()
+                stepCadenceTracker.markRebaselineOnNextReading()
+                gradeEstimator.reset()
+                terrainSlopeFusion.reset()
+                powerSmoother.reset()
+                lastGpsCourseDegrees = nil
+                currentFastSpeedMps = 0.0
+                currentSpeedMps = 0.0
+                currentGradePercent = 0.0
+                currentCadenceSpm = 0.0
+                currentSmoothedWatts = 0.0
             } else if eval.action == .autoResume {
                 isAutoPaused = false
                 isPaused = false
+                pendingSegmentBreak = true
+                hasGpsLock = false
+                gpsFilter.markPauseBoundary(nowMillis: KotlinLong(value: nowMs))
                 elevationTracker.markRebaselineOnNextReading()
                 stepCadenceTracker.markRebaselineOnNextReading()
+                gradeEstimator.reset()
+                terrainSlopeFusion.reset()
+                powerSmoother.reset()
+                lastGpsCourseDegrees = nil
+                currentFastSpeedMps = 0.0
             }
         }
 
@@ -1228,6 +1313,34 @@ final class RuckAppStore: ObservableObject {
         currentCadenceSpm = stepCadenceTracker.currentCadenceSpm(nowMillis: nowMs)
         totalSteps = stepCadenceTracker.totalSteps
 
+        // Fuse zero-lag open-source DEM directional slope with barometric/GPS fallback
+        let sensorGrade = gradeEstimator.currentGradePercent
+        let fusedSlope = terrainSlopeFusion.update(
+            timestampMs: nowMs,
+            latitude: hasGpsLock ? currentCoordinate.latitude : 0.0,
+            longitude: hasGpsLock ? currentCoordinate.longitude : 0.0,
+            currentSpeedMps: currentFastSpeedMps,
+            sensorGradePercent: sensorGrade,
+            sensorHasReliableSpan: gradeEstimator.hasReliableSpan,
+            hasBarometer: sensorManager.isBarometerActive,
+            demEnabled: profileState.isDemTerrainSlopeEnabled,
+            tileLookup: demTileCache,
+            gpsBearingDegrees: lastGpsCourseDegrees.map { KotlinDouble(value: $0) },
+            compassHeadingDegrees: hasHardwareCompassHeading ? KotlinDouble(value: liveTrueHeadingDegrees) : nil
+        )
+        currentGradePercent = fusedSlope.gradePercent
+        slopeSource = fusedSlope.source
+        if fusedSlope.source == .dem, let demElev = fusedSlope.demElevationMeters?.doubleValue {
+            elevationTracker.calibrateBarometerToDem(
+                demElevationMeters: demElev,
+                timestampMillis: nowMs,
+                allowInitialSnap: liveSamples.isEmpty
+            )
+            if elevationTracker.hasElevationFix {
+                currentElevationMeters = elevationTracker.currentElevationMeters
+            }
+        }
+
         let rawWatts = PandolfCalculator.shared.calculateMetabolicRateWatts(
             bodyWeightKg: activeProfile.userBodyWeightKg,
             packWeightKg: selectedPackWeightKg,
@@ -1236,7 +1349,15 @@ final class RuckAppStore: ObservableObject {
             terrain: selectedTerrain,
             metCalibration: metCalibration
         )
-        currentSmoothedWatts = powerSmoother.update(timestampMs: nowMs, rawPowerWatts: rawWatts)
+        let responsiveWatts = PandolfCalculator.shared.calculateMetabolicRateWatts(
+            bodyWeightKg: activeProfile.userBodyWeightKg,
+            packWeightKg: selectedPackWeightKg,
+            speedMetersPerSec: currentFastSpeedMps,
+            gradePercent: currentGradePercent,
+            terrain: selectedTerrain,
+            metCalibration: metCalibration
+        )
+        currentSmoothedWatts = powerSmoother.update(timestampMs: nowMs, rawPowerWatts: responsiveWatts)
         caloriesPandolfKcal += PandolfCalculator.shared.wattsToCalories(watts: rawWatts, durationSeconds: 1.0)
         powerWattsSum += rawWatts
         powerWattsCount += 1
@@ -1328,6 +1449,14 @@ final class RuckAppStore: ObservableObject {
         let spd = currentSpeedMps
         let paceKm = spd > 0.1 ? (1000.0 / spd) : 0.0
         let paceMi = spd > 0.1 ? (1609.344 / spd) : 0.0
+        var sampleExtra: [String: KotlinDouble] = [:]
+        if pendingSegmentBreak && GpsLocationFilter.companion.isValidCoordinate(
+            latitude: currentCoordinate.latitude,
+            longitude: currentCoordinate.longitude
+        ) {
+            pendingSegmentBreak = false
+            sampleExtra[MetricKeys.shared.SEGMENT_BREAK] = KotlinDouble(value: 1.0)
+        }
         return RuckSample(
             timestampEpochMillis: nowMs,
             latitude: currentCoordinate.latitude,
@@ -1345,7 +1474,7 @@ final class RuckAppStore: ObservableObject {
             stepsSoFar: totalSteps,
             cadenceSpm: currentCadenceSpm,
             powerWatts: rawWatts,
-            extraMetrics: [:]
+            extraMetrics: sampleExtra
         )
     }
 
@@ -1362,6 +1491,26 @@ final class RuckAppStore: ObservableObject {
 
     func setNightMode(_ mode: NightModePreference) {
         profileState = profileStorage.updateNightMode(nightMode: mode)
+        pushProfileStateToWatch()
+    }
+
+    func setAutoPauseEnabled(_ enabled: Bool) {
+        profileState = profileStorage.updateAutoPauseEnabled(enabled: enabled)
+        if !enabled {
+            autoPauseDetector.reset()
+            if isPaused && isAutoPaused {
+                isAutoPaused = false
+                isPaused = false
+            }
+        }
+        pushProfileStateToWatch()
+    }
+
+    func setDemTerrainSlopeEnabled(_ enabled: Bool) {
+        profileState = profileStorage.updateDemTerrainSlopeEnabled(enabled: enabled)
+        if enabled && hasGpsLock && !useSimulatedGps {
+            demTileCache.prefetchAround(latitude: currentCoordinate.latitude, longitude: currentCoordinate.longitude)
+        }
         pushProfileStateToWatch()
     }
 
@@ -1479,6 +1628,11 @@ final class RuckAppStore: ObservableObject {
 
     func updateUnitPreferences(_ transform: @escaping (UnitPreferences) -> UnitPreferences) {
         profileState = profileStorage.updateProfileUnits(profileId: activeProfile.id, transform: transform)
+        pushProfileStateToWatch()
+    }
+
+    func acceptLegalAgreement() {
+        profileState = profileStorage.acceptLegalAgreement(version: LegalDocuments.shared.CURRENT_AGREEMENT_VERSION)
         pushProfileStateToWatch()
     }
 

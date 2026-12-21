@@ -234,21 +234,41 @@ struct WatchMapView: View {
         let coords = store.routeCoordinates
         guard coords.count >= 2 else { return [] }
         let speeds = store.routeSpeedsMps
+        let breaks = store.routeSegmentBreaks
         let validSpeeds = speeds.filter { $0.isFinite && $0 > 0.05 }
         let minSpd = validSpeeds.min() ?? 0.8
         let maxSpd = max(minSpd + 0.35, validSpeeds.max() ?? 1.8)
 
-        // Collapse consecutive points into clean speed-colored chunks for smooth watchOS MapKit rendering
+        // Partition into disjoint active legs split at every pause break so NO straight line bridges a pause
+        var runs: [Range<Int>] = []
+        var runStart = 0
+        for idx in 1..<coords.count {
+            let isBreak = idx < breaks.count && breaks[idx]
+            if isBreak {
+                if idx - runStart >= 2 {
+                    runs.append(runStart..<idx)
+                }
+                runStart = idx
+            }
+        }
+        if coords.count - runStart >= 2 {
+            runs.append(runStart..<coords.count)
+        }
+
+        // Collapse consecutive points inside each active run into clean speed-colored chunks
         var result: [(coords: [CLLocationCoordinate2D], color: Color)] = []
         let step = max(1, coords.count / 40)
-        var i = 0
-        while i < coords.count - 1 {
-            let nextIdx = min(coords.count - 1, i + step)
-            let spd = (i < speeds.count) ? speeds[i] : 1.4
-            let t = min(1.0, max(0.0, (spd - minSpd) / max(0.05, maxSpd - minSpd)))
-            let color = heatmapColor(t: t, isRedNv: store.isRedNightVision)
-            result.append((Array(coords[i...nextIdx]), color))
-            i = nextIdx
+        for run in runs {
+            var i = run.lowerBound
+            let lastInRun = run.upperBound - 1
+            while i < lastInRun {
+                let nextIdx = min(lastInRun, i + step)
+                let spd = (i < speeds.count) ? speeds[i] : 1.4
+                let t = min(1.0, max(0.0, (spd - minSpd) / max(0.05, maxSpd - minSpd)))
+                let color = heatmapColor(t: t, isRedNv: store.isRedNightVision)
+                result.append((Array(coords[i...nextIdx]), color))
+                i = nextIdx
+            }
         }
         return result
     }

@@ -1,6 +1,8 @@
 import Foundation
 import CoreLocation
 import CoreMotion
+import UIKit
+import RuckCore
 
 /// Native iOS sensor coordinator bridging Apple CoreLocation (GPS + CLHeading compass),
 /// CoreMotion CMAltimeter (barometric pressure), and CMPedometer (hardware step counter)
@@ -170,6 +172,35 @@ final class AppleSensorManager: NSObject, ObservableObject {
         }
     }
 
+    /// Pauses active GPS/barometer/pedometer recording during manual pause so zero movement,
+    /// distance, or elevation gain is captured while paused.
+    func pauseTrackingSensors() {
+        locationManager.stopUpdatingLocation()
+        if hasBackgroundLocationCapability {
+            locationManager.allowsBackgroundLocationUpdates = false
+            locationManager.showsBackgroundLocationIndicator = false
+        }
+        locationManager.pausesLocationUpdatesAutomatically = true
+        if isBarometerActive {
+            altimeter.stopRelativeAltitudeUpdates()
+            isBarometerActive = false
+        }
+        if isPedometerActive {
+            pedometer.stopUpdates()
+            isPedometerActive = false
+        }
+    }
+
+    /// Resumes active GPS/barometer/pedometer streams after a manual pause.
+    func resumeTrackingSensors() {
+        guard isTrackingActive else { return }
+        if hasLocationPermission {
+            startLocationTrackingOnly()
+        }
+        startBarometer()
+        startPedometer()
+    }
+
     /// Stops high-frequency workout sensors while keeping passive map warm-up active if permitted.
     func stopTrackingSensors() {
         isTrackingActive = false
@@ -305,5 +336,214 @@ extension AppleSensorManager: CLLocationManagerDelegate {
 
     func locationManagerShouldDisplayHeadingCalibration(_ manager: CLLocationManager) -> Bool {
         true
+    }
+}
+
+// MARK: - Open-Source Terrarium DTED/DEM Tile Cache
+
+/// Offline-resilient RAM + disk cache for AWS Open Data / Mapzen Terrarium RGB elevation tiles
+/// feeding `RuckCore`'s `TerrainDemSlopeEngine` on iOS with zero main-thread blocking.
+final class AppleTerrariumDemTileCache: NSObject, DemTileLookup {
+
+    private static let maxRamTiles = 25
+    private static let maxDiskBytes: Int64 = 40 * 1024 * 1024
+    private static let retryCooldownSeconds: TimeInterval = 20.0
+
+    private let lock = NSLock()
+    private var ramCache: [DemTileKey: DemTileRaster] = [:]
+    private var ramOrder: [DemTileKey] = []
+    private var inFlight: Set<DemTileKey> = []
+    private var failedUntil: [DemTileKey: Date] = [:]
+    private var lastPrefetchCenter: DemTileKey? = nil
+
+    private let cacheDirUrl: URL
+    private let session: URLSession
+    private let decodeQueue = DispatchQueue(label: "com.derfuchs.demTileDecode", qos: .utility)
+
+    override init() {
+        let baseDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        self.cacheDirUrl = baseDir.appendingPathComponent("dem_terrarium_tiles", isDirectory: true)
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 8.0
+        config.timeoutIntervalForResource = 12.0
+        config.httpAdditionalHeaders = ["User-Agent": "DerFuchsGevaltmarsch-iOS/1.0"]
+        self.session = URLSession(configuration: config)
+        super.init()
+        try? FileManager.default.createDirectory(at: cacheDirUrl, withIntermediateDirectories: true)
+    }
+
+    func getTile(key: DemTileKey) -> DemTileRaster? {
+        lock.lock()
+        defer { lock.unlock() }
+        return ramCache[key]
+    }
+
+    func prefetchAround(latitude: Double, longitude: Double, radiusTiles: Int32 = 1) {
+        guard GpsLocationFilter.companion.isValidCoordinate(latitude: latitude, longitude: longitude) else { return }
+        let keys = TerrainDemSlopeEngine.shared.surroundingTileKeys(
+            latitude: latitude,
+            longitude: longitude,
+            radiusTiles: radiusTiles,
+            zoom: TerrainDemSlopeEngine.shared.DEFAULT_ZOOM
+        )
+        guard let center = keys.first else { return }
+
+        lock.lock()
+        let allCached = keys.allSatisfy { ramCache[$0] != nil }
+        let alreadyCenteredAndCached = (lastPrefetchCenter == center) && allCached
+        if !alreadyCenteredAndCached {
+            lastPrefetchCenter = center
+        }
+        lock.unlock()
+        if alreadyCenteredAndCached { return }
+
+        let now = Date()
+
+        for key in keys {
+            lock.lock()
+            let skip = (ramCache[key] != nil) || inFlight.contains(key) || ((failedUntil[key] ?? .distantPast) > now)
+            if !skip {
+                inFlight.insert(key)
+            }
+            lock.unlock()
+            if skip { continue }
+
+            decodeQueue.async { [weak self] in
+                self?.loadOrFetch(key: key)
+            }
+        }
+    }
+
+    private func loadOrFetch(key: DemTileKey) {
+        let fileUrl = cacheDirUrl.appendingPathComponent(key.cacheFileName)
+        if let data = try? Data(contentsOf: fileUrl), data.count > 100 {
+            if let raster = decodePngData(data, key: key) {
+                storeInRam(key: key, raster: raster)
+                finishInFlight(key: key, failed: false)
+                return
+            } else {
+                try? FileManager.default.removeItem(at: fileUrl)
+            }
+        }
+
+        guard let url = URL(string: key.terrariumUrl) else {
+            finishInFlight(key: key, failed: true)
+            return
+        }
+
+        let task = session.dataTask(with: url) { [weak self] data, response, error in
+            guard let self else { return }
+            guard error == nil,
+                  let http = response as? HTTPURLResponse,
+                  (200...299).contains(http.statusCode),
+                  let data, !data.isEmpty else {
+                self.finishInFlight(key: key, failed: true)
+                return
+            }
+            self.decodeQueue.async { [weak self] in
+                guard let self else { return }
+                guard let raster = self.decodePngData(data, key: key) else {
+                    self.finishInFlight(key: key, failed: true)
+                    return
+                }
+                self.storeInRam(key: key, raster: raster)
+                try? data.write(to: fileUrl, options: .atomic)
+                self.pruneDiskCacheIfNeeded()
+                self.finishInFlight(key: key, failed: false)
+            }
+        }
+        task.resume()
+    }
+
+    private func finishInFlight(key: DemTileKey, failed: Bool) {
+        lock.lock()
+        inFlight.remove(key)
+        if failed {
+            failedUntil[key] = Date().addingTimeInterval(Self.retryCooldownSeconds)
+        } else {
+            failedUntil.removeValue(forKey: key)
+        }
+        lock.unlock()
+    }
+
+    private func storeInRam(key: DemTileKey, raster: DemTileRaster) {
+        lock.lock()
+        defer { lock.unlock() }
+        ramCache[key] = raster
+        ramOrder.removeAll { $0 == key }
+        ramOrder.append(key)
+        while ramOrder.count > Self.maxRamTiles {
+            let evicted = ramOrder.removeFirst()
+            ramCache.removeValue(forKey: evicted)
+        }
+    }
+
+    private func decodePngData(_ data: Data, key: DemTileKey) -> DemTileRaster? {
+        guard let image = UIImage(data: data), let cgImage = image.cgImage else { return nil }
+        let width = cgImage.width
+        let height = cgImage.height
+        guard width > 0, height > 0 else { return nil }
+
+        let bytesPerRow = width * 4
+        var rgba = [UInt8](repeating: 0, count: bytesPerRow * height)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+
+        let rendered: Bool = rgba.withUnsafeMutableBytes { rawBuf in
+            guard let basePtr = rawBuf.baseAddress,
+                  let ctx = CGContext(
+                    data: basePtr,
+                    width: width,
+                    height: height,
+                    bitsPerComponent: 8,
+                    bytesPerRow: bytesPerRow,
+                    space: colorSpace,
+                    bitmapInfo: bitmapInfo
+                  ) else {
+                return false
+            }
+            ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard rendered else { return nil }
+
+        let kotlinBytes = KotlinByteArray(size: Int32(rgba.count))
+        for i in 0..<rgba.count {
+            kotlinBytes.set(index: Int32(i), value: Int8(bitPattern: rgba[i]))
+        }
+        return TerrainDemSlopeEngine.shared.decodeTerrariumRgbaBytes(
+            rgbaBytes: kotlinBytes,
+            key: key,
+            width: Int32(width),
+            height: Int32(height)
+        )
+    }
+
+    private func pruneDiskCacheIfNeeded() {
+        let fm = FileManager.default
+        guard let urls = try? fm.contentsOfDirectory(
+            at: cacheDirUrl,
+            includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey],
+            options: .skipsHiddenFiles
+        ) else { return }
+
+        var entries: [(url: URL, size: Int64, mod: Date)] = []
+        var totalSize: Int64 = 0
+        for url in urls where url.pathExtension == "png" {
+            let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+            let size = Int64(values?.fileSize ?? 0)
+            let mod = values?.contentModificationDate ?? .distantPast
+            entries.append((url, size, mod))
+            totalSize += size
+        }
+        guard totalSize > Self.maxDiskBytes else { return }
+        entries.sort { $0.mod < $1.mod }
+        let target = Self.maxDiskBytes * 8 / 10
+        for entry in entries {
+            if totalSize <= target { break }
+            try? fm.removeItem(at: entry.url)
+            totalSize -= entry.size
+        }
     }
 }

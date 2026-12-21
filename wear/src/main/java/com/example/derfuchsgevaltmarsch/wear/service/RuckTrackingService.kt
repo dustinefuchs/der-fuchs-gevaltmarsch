@@ -36,6 +36,7 @@ import com.example.derfuchsgevaltmarsch.core.calculations.ElevationTracker
 import com.example.derfuchsgevaltmarsch.core.calculations.GpsLocationFilter
 import com.example.derfuchsgevaltmarsch.core.calculations.GradeEstimator
 import com.example.derfuchsgevaltmarsch.core.calculations.KeytelCalculator
+import com.example.derfuchsgevaltmarsch.core.calculations.LivePowerSmoother
 import com.example.derfuchsgevaltmarsch.core.calculations.PandolfCalculator
 import com.example.derfuchsgevaltmarsch.core.calculations.PostWorkoutInsightsCalculator
 import com.example.derfuchsgevaltmarsch.core.calculations.RawGpsFix
@@ -79,7 +80,8 @@ enum class TrackingState {
 
 data class TrackPoint(
     val latitude: Double,
-    val longitude: Double
+    val longitude: Double,
+    val isSegmentBreak: Boolean = false,
 )
 
 data class LiveMetrics(
@@ -95,6 +97,7 @@ data class LiveMetrics(
     val caloriesPandolf: Double = 0.0,
     val caloriesHeartRate: Double = 0.0,
     val currentMet: Double = 0.0,
+    val currentPowerWatts: Double = 0.0,
     val estimatedVo2Max: Double = 0.0,
     val totalSteps: Long = 0L,
     val currentCadenceSpm: Double = 0.0,
@@ -159,12 +162,18 @@ class RuckTrackingService : Service(), SensorEventListener {
     private val stepCadenceTracker = StepCadenceTracker()
     private val autoPauseDetector = AutoPauseDetector()
     private var isAutoPausedSession: Boolean = false
+    @Volatile
+    private var pendingSegmentBreak: Boolean = false
+    @Volatile
+    private var pendingTrackPointBreak: Boolean = false
+    private var isLocationUpdatesActive: Boolean = false
     private var lastValidGpsTimestampMs: Long = 0L
     private var lastTrackLat: Double = Double.NaN
     private var lastTrackLon: Double = Double.NaN
     private var satellitesInUse: Int = 0
 
     private val gradeEstimator = GradeEstimator()
+    private val livePowerSmoother = LivePowerSmoother()
     private var currentHeartRate: Int = 0
 
     private var totalDistanceMeters: Double = 0.0
@@ -270,6 +279,8 @@ class RuckTrackingService : Service(), SensorEventListener {
         stepCadenceTracker.reset()
         autoPauseDetector.reset()
         isAutoPausedSession = false
+        pendingSegmentBreak = false
+        pendingTrackPointBreak = false
         hasBackfilledInitialGps = false
         lastValidGpsTimestampMs = 0L
         lastTrackLat = Double.NaN
@@ -277,6 +288,7 @@ class RuckTrackingService : Service(), SensorEventListener {
         satellitesInUse = 0
 
         gradeEstimator.reset()
+        livePowerSmoother.reset()
 
         totalDistanceMeters = 0.0
         totalElevationGainMeters = 0.0
@@ -353,7 +365,10 @@ class RuckTrackingService : Service(), SensorEventListener {
         stepCadenceTracker.reset()
         autoPauseDetector.reset()
         isAutoPausedSession = false
+        pendingSegmentBreak = false
+        pendingTrackPointBreak = false
         gradeEstimator.reset()
+        livePowerSmoother.reset()
         synchronized(samples) {
             samples.clear()
         }
@@ -396,32 +411,57 @@ class RuckTrackingService : Service(), SensorEventListener {
     fun pauseTracking() {
         val state = _trackingState.value
         if (state != TrackingState.TRACKING && !(state == TrackingState.PAUSED && isAutoPausedSession)) return
+        val now = System.currentTimeMillis()
         if (state == TrackingState.TRACKING) {
-            lastPauseTimeMs = System.currentTimeMillis()
+            lastPauseTimeMs = now
         }
         isAutoPausedSession = false
+        pendingSegmentBreak = true
+        pendingTrackPointBreak = true
+        lastTrackLat = Double.NaN
+        lastTrackLon = Double.NaN
         autoPauseDetector.reset()
+        gpsFilter.markPauseBoundary(now)
+        elevationTracker.markRebaselineOnNextReading()
+        stepCadenceTracker.markRebaselineOnNextReading()
+        gradeEstimator.reset()
+        livePowerSmoother.reset()
         _trackingState.value = TrackingState.PAUSED
         _liveMetrics.value = _liveMetrics.value.copy(
             isAutoPaused = false,
             autoPauseReason = AutoPauseReason.NONE,
+            currentPaceSecPerMile = 0.0,
+            currentPaceSecPerKm = 0.0,
+            currentPowerWatts = 0.0,
+            currentCadenceSpm = 0.0,
+            isPaceOffTarget = false,
         )
+        // Stop GPS updates while manually paused so zero pause data is recorded
+        stopLocationUpdates()
         updateForegroundNotification("Ruck Paused")
     }
 
     fun resumeTracking() {
         if (_trackingState.value != TrackingState.PAUSED) return
-        pausedAccumulatedMs += (System.currentTimeMillis() - lastPauseTimeMs)
+        val now = System.currentTimeMillis()
+        pausedAccumulatedMs += (now - lastPauseTimeMs)
         isAutoPausedSession = false
+        pendingSegmentBreak = true
+        pendingTrackPointBreak = true
+        lastTrackLat = Double.NaN
+        lastTrackLon = Double.NaN
         autoPauseDetector.onManualResume()
         _trackingState.value = TrackingState.TRACKING
+        gpsFilter.markPauseBoundary(now)
         elevationTracker.markRebaselineOnNextReading()
         stepCadenceTracker.markRebaselineOnNextReading()
         gradeEstimator.reset()
+        livePowerSmoother.reset()
         _liveMetrics.value = _liveMetrics.value.copy(
             isAutoPaused = false,
             autoPauseReason = AutoPauseReason.NONE,
         )
+        startLocationUpdates()
         updateForegroundNotification("Ruck Tracking Active")
     }
 
@@ -566,13 +606,24 @@ class RuckTrackingService : Service(), SensorEventListener {
             )
             if (autoPauseEval.action == AutoPauseAction.AUTO_PAUSE) {
                 isAutoPausedSession = true
+                pendingSegmentBreak = true
+                pendingTrackPointBreak = true
+                lastTrackLat = Double.NaN
+                lastTrackLon = Double.NaN
                 lastPauseTimeMs = now
+                gpsFilter.markPauseBoundary(now)
+                elevationTracker.markRebaselineOnNextReading()
+                stepCadenceTracker.markRebaselineOnNextReading()
+                gradeEstimator.reset()
+                livePowerSmoother.reset()
                 _trackingState.value = TrackingState.PAUSED
                 _liveMetrics.value = _liveMetrics.value.copy(
                     isAutoPaused = true,
                     autoPauseReason = autoPauseEval.reason,
                     currentPaceSecPerMile = 0.0,
                     currentPaceSecPerKm = 0.0,
+                    currentPowerWatts = 0.0,
+                    currentCadenceSpm = 0.0,
                     isPaceOffTarget = false,
                 )
                 updateForegroundNotification("Ruck Auto-Paused")
@@ -582,12 +633,17 @@ class RuckTrackingService : Service(), SensorEventListener {
 
         val resolvedElevation = elevationTracker.currentElevationMeters
         totalElevationGainMeters = elevationTracker.totalElevationGainMeters
+        val fastSpeed = if (gpsFresh) {
+            gpsFilter.currentFastSpeedMps.coerceAtLeast(0.0)
+        } else {
+            0.0
+        }
 
         // Compute distance-based smoothed rolling grade (avoids 0% <-> hill cliff on slow climbs)
         val grade = gradeEstimator.update(
             timestampMs = now,
             totalDistanceMeters = totalDistanceMeters,
-            elevationMeters = resolvedElevation,
+            elevationMeters = elevationTracker.relativeElevationMeters,
             currentSpeedMps = currentSpeed,
         )
 
@@ -598,6 +654,18 @@ class RuckTrackingService : Service(), SensorEventListener {
             gradePercent = grade,
             terrain = terrain,
             metCalibration = metCalibration,
+        )
+        val responsiveGaugeWatts = PandolfCalculator.calculateMetabolicRateWatts(
+            bodyWeightKg = bodyWeightKg,
+            packWeightKg = packWeightKg,
+            speedMetersPerSec = fastSpeed,
+            gradePercent = grade,
+            terrain = terrain,
+            metCalibration = metCalibration,
+        )
+        val displayPowerWatts = livePowerSmoother.update(
+            timestampMs = now,
+            rawPowerWatts = responsiveGaugeWatts,
         )
         val calPandolfTick = PandolfCalculator.wattsToCalories(metabolicWatts, 1.0)
         val currentMet = PandolfCalculator.wattsToMet(metabolicWatts, bodyWeightKg, metCalibration)
@@ -647,27 +715,37 @@ class RuckTrackingService : Service(), SensorEventListener {
 
         val sampleLat = if (gpsFilter.hasValidFix) gpsFilter.currentLatitude else 0.0
         val sampleLon = if (gpsFilter.hasValidFix) gpsFilter.currentLongitude else 0.0
+        val hasValidCoord = GpsLocationFilter.isValidCoordinate(sampleLat, sampleLon)
 
-        val sample = RuckSample(
-            timestampEpochMillis = now,
-            latitude = sampleLat,
-            longitude = sampleLon,
-            elevationMeters = resolvedElevation,
-            heartRate = currentHeartRate,
-            speedMetersPerSec = currentSpeed,
-            paceSecPerKm = paceKm,
-            paceSecPerMile = paceMile,
-            gradePercent = grade,
-            distanceSoFarMeters = totalDistanceMeters,
-            elevationGainSoFarMeters = totalElevationGainMeters,
-            caloriesPandolfSoFar = totalCaloriesPandolf,
-            caloriesHeartRateSoFar = totalCaloriesHeartRate,
-            stepsSoFar = currentSteps,
-            cadenceSpm = liveCadenceSpm,
-            powerWatts = metabolicWatts,
-        )
-        synchronized(samples) {
-            samples.add(sample)
+        if (!(pendingSegmentBreak && !hasValidCoord)) {
+            val sampleExtra = if (pendingSegmentBreak && hasValidCoord) {
+                pendingSegmentBreak = false
+                mapOf(MetricKeys.SEGMENT_BREAK to 1.0)
+            } else {
+                emptyMap()
+            }
+            val sample = RuckSample(
+                timestampEpochMillis = now,
+                latitude = sampleLat,
+                longitude = sampleLon,
+                elevationMeters = resolvedElevation,
+                heartRate = currentHeartRate,
+                speedMetersPerSec = currentSpeed,
+                paceSecPerKm = paceKm,
+                paceSecPerMile = paceMile,
+                gradePercent = grade,
+                distanceSoFarMeters = totalDistanceMeters,
+                elevationGainSoFarMeters = totalElevationGainMeters,
+                caloriesPandolfSoFar = totalCaloriesPandolf,
+                caloriesHeartRateSoFar = totalCaloriesHeartRate,
+                stepsSoFar = currentSteps,
+                cadenceSpm = liveCadenceSpm,
+                powerWatts = metabolicWatts,
+                extraMetrics = sampleExtra,
+            )
+            synchronized(samples) {
+                samples.add(sample)
+            }
         }
 
         val isOffTarget = checkTargetPaceAndAlert(paceMile, now)
@@ -686,6 +764,7 @@ class RuckTrackingService : Service(), SensorEventListener {
             caloriesPandolf = totalCaloriesPandolf,
             caloriesHeartRate = totalCaloriesHeartRate,
             currentMet = currentMet,
+            currentPowerWatts = displayPowerWatts,
             estimatedVo2Max = liveVo2Max,
             totalSteps = currentSteps,
             currentCadenceSpm = liveCadenceSpm,
@@ -721,9 +800,15 @@ class RuckTrackingService : Service(), SensorEventListener {
         if (eval.action == AutoPauseAction.AUTO_RESUME) {
             pausedAccumulatedMs += (now - lastPauseTimeMs)
             isAutoPausedSession = false
+            pendingSegmentBreak = true
+            pendingTrackPointBreak = true
+            lastTrackLat = Double.NaN
+            lastTrackLon = Double.NaN
+            gpsFilter.markPauseBoundary(now)
             elevationTracker.markRebaselineOnNextReading()
             stepCadenceTracker.markRebaselineOnNextReading()
             gradeEstimator.reset()
+        livePowerSmoother.reset()
             _trackingState.value = TrackingState.TRACKING
             _liveMetrics.value = _liveMetrics.value.copy(
                 isAutoPaused = false,
@@ -786,6 +871,18 @@ class RuckTrackingService : Service(), SensorEventListener {
             isDirectGnss = isDirectGnss,
         )
 
+        if (state == TrackingState.PAUSED) {
+            if (isAutoPausedSession) {
+                val pausedUpdate = gpsFilter.processPausedFix(rawFix)
+                if (pausedUpdate.accepted) {
+                    lastValidGpsTimestampMs = nowMs
+                }
+            } else if (isLocationUpdatesActive) {
+                stopLocationUpdates()
+            }
+            return
+        }
+
         val filtered = gpsFilter.processFix(rawFix)
         if (!filtered.accepted) {
             if (state == TrackingState.ACQUIRING_GPS) {
@@ -842,7 +939,8 @@ class RuckTrackingService : Service(), SensorEventListener {
                 totalDistanceMeters += filtered.addedDistanceMeters
             }
 
-            val shouldAddTrackPoint = lastTrackLat.isNaN() || lastTrackLon.isNaN() ||
+            val shouldAddTrackPoint = pendingTrackPointBreak ||
+                lastTrackLat.isNaN() || lastTrackLon.isNaN() ||
                 GpsLocationFilter.haversineDistanceMeters(
                     lastTrackLat,
                     lastTrackLon,
@@ -851,10 +949,18 @@ class RuckTrackingService : Service(), SensorEventListener {
                 ) >= 2.0
 
             if (shouldAddTrackPoint) {
+                val isBreak = pendingTrackPointBreak
+                pendingTrackPointBreak = false
                 lastTrackLat = filtered.latitude
                 lastTrackLon = filtered.longitude
                 val snapshot = synchronized(trackPoints) {
-                    trackPoints.add(TrackPoint(filtered.latitude, filtered.longitude))
+                    trackPoints.add(
+                        TrackPoint(
+                            latitude = filtered.latitude,
+                            longitude = filtered.longitude,
+                            isSegmentBreak = isBreak && trackPoints.isNotEmpty(),
+                        ),
+                    )
                     trackPoints.toList()
                 }
                 _liveMetrics.value = _liveMetrics.value.copy(
@@ -904,6 +1010,7 @@ class RuckTrackingService : Service(), SensorEventListener {
 
     @SuppressLint("MissingPermission")
     private fun startLocationUpdates() {
+        if (isLocationUpdatesActive) return
         // 1. High-accuracy Fused Location (combines GNSS + Wi-Fi + cell tower triangulation)
         // maxUpdateAgeMillis = 0 prevents Play Services from emitting stale cached pre-start fixes
         val req = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1000L)
@@ -915,6 +1022,7 @@ class RuckTrackingService : Service(), SensorEventListener {
             .build()
         try {
             fusedLocationClient.requestLocationUpdates(req, fusedLocationCallback, Looper.getMainLooper())
+            isLocationUpdatesActive = true
         } catch (_: SecurityException) {
         }
 
@@ -928,6 +1036,7 @@ class RuckTrackingService : Service(), SensorEventListener {
                     directGnssListener,
                     Looper.getMainLooper(),
                 )
+                isLocationUpdatesActive = true
             }
         } catch (_: SecurityException) {
         } catch (_: IllegalArgumentException) {
@@ -945,6 +1054,7 @@ class RuckTrackingService : Service(), SensorEventListener {
     }
 
     private fun stopLocationUpdates() {
+        isLocationUpdatesActive = false
         try {
             fusedLocationClient.removeLocationUpdates(fusedLocationCallback)
         } catch (_: Exception) {

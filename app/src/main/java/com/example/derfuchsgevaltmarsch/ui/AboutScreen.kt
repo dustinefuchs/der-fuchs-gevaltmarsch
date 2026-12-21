@@ -19,6 +19,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -31,12 +32,14 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.derfuchsgevaltmarsch.core.models.LegalDocumentId
 import com.example.derfuchsgevaltmarsch.core.models.TerrainType
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AboutScreen(
+    onOpenLegal: (LegalDocumentId) -> Unit = {},
     onBack: () -> Unit,
 ) {
     val scrollState = rememberScrollState()
@@ -93,7 +96,7 @@ fun AboutScreen(
                 BulletLine("Configure Pack Weight using the 4 custom presets or 1 lb / 1 kg steps, set Target Pace (±15s), and pick your Terrain Surface. Your last-used defaults are remembered automatically. If your selected pack weight exceeds 1/3 of your profile body weight, a Heavy Pack Warning reminds you on both Phone and Watch that loads over 1/3 body weight are not recommended before letting you lower the weight or start anyway.")
                 BulletLine("External BLE HR Monitor (Optional): Tap Scan BLE HR Monitor to pair any standard Bluetooth Low Energy chest strap or armband (Heart Rate Service 0x180D / 0x2A37). When unpaired, all HR-dependent stats (BPM, Keytel HR Energy, HR graph, and VO2 Max) stay hidden and phone recording runs on GPS, barometer/altitude, and Pandolf load physics.")
                 BulletLine("Tap the floating ▶ Start Phone Ruck button. During GPS warmup ('Chasing GPS Lock'), wait for a crisp satellite lock or tap ▶ Start Now Anyway.")
-                BulletLine("Active Controls: Pause / Resume, Stop & Save (with confirmation), and 🔒 Pocket Lock float cleanly at the bottom of the screen while all metric cards scroll smoothly above them.")
+                BulletLine("Active Controls & Live Power Meter: A live 5-zone Pandolf Power Meter card (Horsepower hp in Imperial or Watts W in Metric/Standard, terrain indicator, and strictly HR-gated ♥ BPM badge) sits directly below the hero timer & distance card, while Pause / Resume, Stop & Save (with confirmation), and 🔒 Pocket Lock float cleanly at the bottom of the screen as all metric cards scroll smoothly above them.")
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
 
@@ -115,10 +118,12 @@ fun AboutScreen(
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
 
-                SubSectionHeading("Wear OS Watch Controls & Perimeter Compass")
-                BulletLine("Active Watch Compass: The rotating outer bezel around both the Watch Data HUD and Live Map displays live heading degrees, a fixed 12 o'clock lubber pointer, and enlarged upright N / E / S / W cardinal letters (with N largest). Both the N letter and North arrow stay bright green in every theme — including Red Night Vision — for instant orientation. On the Live Map, the outer ring tints slight green when locked heading-up to your compass and slight red when unlocked to match the map direction, with a one-tap TRUE / MAG switch beside SAT | TOPO.")
+                SubSectionHeading("Watch Glanceable Power HUD, Controls & Perimeter Compass")
+                BulletLine("Screen 1 — Glanceable Power HUD (Active Ruck): Opens first whenever a ruck starts, placing the most essential metrics in large high-contrast type beneath an animated 5-zone Top-Arc Power Meter along the top bezel (or a top Half-Rounded-Rectangle Power Arch on Apple Watch) showing live Pandolf metabolic power in Horsepower (hp) or Watts (W), Hero Elapsed Time, Distance & Current Pace, Avg Pace, and strictly HR-gated ♥ BPM. Pause/Resume and STOP controls live exclusively on Screen 1 while rucking to keep the other screens uncluttered and safe from accidental taps.")
+                BulletLine("Double-Tap Ruck Time for Local Clock (10s): Double-tap the elapsed ruck time on Screen 1 or Screen 2 to peek at the current local time for 10 seconds before it automatically switches back to elapsed ruck time (double-tap again to return immediately).")
+                BulletLine("Active Watch Compass (Screens 2 & 3): The rotating outer bezel around the Full Telemetry Data HUD and Live Map displays live heading degrees, a fixed 12 o'clock lubber pointer, and enlarged upright N / E / S / W cardinal letters (with N largest). Both the N letter and North arrow stay bright green in every theme — including Red Night Vision — for instant orientation. On the Live Map, the outer ring tints slight green when locked heading-up to your compass and slight red when unlocked to match the map direction, with a one-tap TRUE / MAG switch beside SAT | TOPO.")
                 BulletLine("Physical Watch Buttons (standard Home/Back/Wallet behavior stays intact outside workouts): tap the center/Quick button to start a ruck; during a ruck, short-press the lower button to Pause/Resume and long-press (0.65s) to Stop & Save.")
-                BulletLine("Swipe vertically on the active watch screen to switch between the Data HUD + Perimeter Compass and the Full-Screen Live Map (double-tap anywhere on the map to lock/unlock camera follow).")
+                BulletLine("Swipe vertically on the active watch screen to move across all 3 live pages: Screen 1 (Glanceable Power HUD + Pause/STOP), Screen 2 (Full Telemetry Data HUD + Perimeter Compass), and Screen 3 (Full-Screen Live Map — double-tap anywhere on the map to lock/unlock camera follow).")
                 BulletLine("Tap the Fox + Settings Cog icon on the watch start page to edit profiles, height/weight biometrics, units, auto-pause, night mode, and map style. Finished watch workouts and profile changes sync automatically to your phone via the Wear Data Layer (or tap ⌚ Sync Rucks from Watch on the Main Screen).")
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
@@ -134,7 +139,7 @@ fun AboutScreen(
                 SubSectionHeading("Health Connect, Overlap-Free Steps & Resting HR")
                 BulletLine("Open Settings (⚙️) → Health Connect to grant read/write permissions for workouts, GPS routes, steps/cadence, vitals, and body metrics.")
                 BulletLine("Import Stats & RHR pulls Height, Weight, Body Fat %, Lean Body Mass (converted to Muscle Mass %), and Resting Heart Rate from Health Connect, updates your active profile biometrics, and syncs them automatically to your Wear OS watch.")
-                BulletLine("Send Rucks & Automatic Overlap Union: Exports complete sessions — ExerciseSession (Hiking off-road / Walking paved), GPS ExerciseRoute, ExerciseLaps (splits), active vs. pause ExerciseSegments, Distance, ElevationGained, Speed, Pandolf Power (Watts), cleanly split Total & Active Calories (so resting BMR is never double-counted), overlap-free Steps & StepsCadence, plus strictly HR-gated HeartRate and VO2 Max. When Phone and Watch record overlapping rucks simultaneously, Der Fuchs automatically exports a single deduplicated union (keeping the better Average GPS FOM track — or most valid GPS samples on legacy logs — stitching real Watch HR/steps, and deleting absorbed duplicate IDs) while keeping both original workouts separate in your local history.")
+                BulletLine("Send Rucks & Automatic Overlap Union (Samsung Health Compatible): Exports complete sessions — ExerciseSession (Hiking off-road / Walking paved), GPS ExerciseRoute, ExerciseLaps (splits), Distance, ElevationGained, Speed, Pandolf Power (Watts), cleanly split Total & Active Calories (so resting BMR is never double-counted), overlap-free Steps & StepsCadence, plus strictly HR-gated HeartRate and VO2 Max. When a ruck includes pauses, trailing dead pause time is trimmed and every interval/series record is sliced cleanly across active segments only (with active/paused totals noted in the session summary and no conflicting PAUSE segment metadata) so both Health Connect and Samsung Health import paused rucks reliably. When Phone and Watch record overlapping rucks simultaneously, Der Fuchs automatically exports a single deduplicated union (keeping the better Average GPS FOM track — or most valid GPS samples on legacy logs — stitching real Watch HR/steps, and deleting absorbed duplicate IDs) while keeping both original workouts separate in your local history.")
                 BulletLine("Approval Guardrails & Sync Badges: Every real workout card (History & Workout Details) displays a clickable Health Connect badge (✓ HC, ✓ HC ⊕ merged, ⚠ HC Conflict, ⏸ HC Short, or ○ Not Sent). Unusually short rucks (< 2 min or < 100 m) and overlapping rucks with conflicting Pack Weight (> 0.25 kg diff) or Terrain are held back until you review, rectify Pack Weight/Terrain, and approve sending.")
                 BulletLine("Overlap-Free Steps & Cadence: Before writing Steps or StepsCadence, Der Fuchs checks existing Health Connect step/cadence records across your workout window (e.g., Samsung Health or Wear OS pedometer) and subtracts every occupied interval so steps and cadence are never double-counted.")
                 BulletLine("Use Log Body Stats in Settings to record manual Weight, Height, Body Fat %, and Muscle Mass % check-ins at any time, with an option to write them back to Health Connect.")
@@ -248,8 +253,8 @@ fun AboutScreen(
                 BulletLine("Steps, Cadence & Stride (Phone & Watch): Hardware step counter/detector tracks pause-safe step counts, 15-second rolling cadence gently smoothed with a 3.5 s EMA (and triangular chart smoothing on the Cadence Profile) to tame hardware batch jitter, and average stride length (distance ÷ steps) during active marching without counting paused steps.")
                 BulletLine("Current Pace & Speed Smoothing: derived from GPS speed gently smoothed with a 3.5 s EMA to damp 1 Hz GPS jitter while staying responsive (1609.344 / V for min/mi; 1000 / V for min/km). Average Pace = active elapsed time / total distance.")
                 BulletLine("Target Pace Alerts: triggers haptic vibration when current pace drifts beyond Target Pace ± 60 seconds (rate-limited to every 30s).")
-                BulletLine("Auto-Pause & Auto-Resume (ON by default, configurable in Settings): Auto-pauses if your last 30-second rolling average speed drops below 0.35 m/s (~0.78 mph) or if valid GPS fixes stop for over 45 seconds. Resumes automatically when fresh GPS returns and either your last 5-second rolling average speed is ≥ 0.55 m/s (~1.23 mph) or the last 2 consecutive ticks are ≥ 0.85 m/s (~1.90 mph). Manual Pause always waits until you tap Resume.")
-                BulletLine("Elevation, Grade & Live Power Smoothing: Elevation uses EMA-smoothed barometric pressure 44330 × (1 − (P / 1013.25)^0.1903) with a 2.0 m hysteresis threshold (falling back to smoothed GPS altitude with 4.0 m hysteresis on devices without a barometer). Slope grade uses a distance-based rolling window (~20 m target span, 5 s EMA) so slow, steep climbs never drop to 0%, and the live Full-Screen Power Gauge applies a 4 s EMA readout filter while cumulative Pandolf calories integrate unbiased tick-by-tick wattage.")
+                BulletLine("Auto-Pause, Auto-Resume & Clean Track Termination (ON by default, configurable in Settings): Auto-pauses if your last 30-second rolling average speed drops below 0.35 m/s (~0.78 mph) or if valid GPS fixes stop for over 45 seconds. Resumes automatically when fresh GPS returns and either your last 5-second rolling average speed is ≥ 0.55 m/s (~1.23 mph) or the last 2 consecutive ticks are ≥ 0.85 m/s (~1.90 mph). Manual Pause always waits until you tap Resume. Whenever paused (manual or auto), GPS distance, elevation gain, step/cadence, calorie, and track recording stops immediately; resuming — even at a different location — begins a new disjoint route segment with 0.0 m straight-line bridge distance and no straight line drawn across the pause on maps or GPX/KML exports.")
+                BulletLine("Elevation, Open-Source DTED/DEM Terrain Slope & Fast Power Meter: Elevation uses EMA-smoothed barometric pressure 44330 × (1 − (P / 1013.25)^0.1903) with a 2.0 m hysteresis threshold (falling back to smoothed GPS altitude with 4.0 m hysteresis on devices without a barometer), gently calibrating displayed barometric MSL altitude to open-source DEM ground elevation when available without disturbing relative climb gain or sensor grade. By default (toggleable in Settings → Terrain DEM Slope (DTED)), Der Fuchs pre-caches open-source AWS/Mapzen Terrarium RGB elevation tiles (USGS 3DEP 1–10 m & SRTM/DTED-1 30 m) around your route to compute near-instant directional slope along your heading (1.2 s EMA, paired with a 1.5 s Power Meter response and a DEM/BARO/GPS source badge), smoothly crossfading BARO ↔ DEM handoffs and automatically falling back to the distance-windowed barometer/GPS GradeEstimator (~20 m span, 5 s EMA) whenever offline or crossing bridges/overpasses. Cumulative Pandolf calories always integrate unbiased tick-by-tick wattage.")
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
 
@@ -320,8 +325,8 @@ fun AboutScreen(
             // Section 4: Data Formats, Health Connect & Units
             AboutSectionCard(title = "4. EXPORT FORMATS, HEALTH CONNECT & UNITS") {
                 BulletLine("Direct Downloads Folder: GPX, KML, single-workout CSV, Export All CSV, and Full Backups (.json) save directly into Downloads/DerFuchsGevaltmarsch/ with a 1-tap Share button right after saving.")
-                BulletLine("Health Connect Sync: Exports ExerciseSession (with GPS ExerciseRoute, ExerciseLaps, and active/pause ExerciseSegments), Distance, ElevationGained, Speed, Pandolf Power (Watts), Total & Active Calories (resting RMR separated), overlap-free Steps & StepsCadence, plus strictly HR-gated HeartRate and VO2 Max; imports Height, Weight, BodyFat, LeanBodyMass, and RestingHeartRate.")
-                BulletLine("GPX / KML: standard GPS route tracks (latitude, longitude, elevation, timestamps) for mapping tools and third-party fitness importers.")
+                BulletLine("Health Connect Sync: Exports ExerciseSession (with GPS ExerciseRoute and ExerciseLaps), active-segment sliced Distance, ElevationGained, Speed, Pandolf Power (Watts), Total & Active Calories (resting RMR separated), overlap-free Steps & StepsCadence, plus strictly HR-gated HeartRate and VO2 Max (formatted cleanly across pauses for Samsung Health compatibility); imports Height, Weight, BodyFat, LeanBodyMass, and RestingHeartRate.")
+                BulletLine("GPX / KML: standard GPS route tracks (latitude, longitude, elevation, timestamps) split into separate track segments (<trkseg> in GPX, <MultiGeometry> in KML) across pauses so mapping tools and third-party fitness importers never draw straight bridge lines.")
                 BulletLine("CSV: single-workout spreadsheet with metadata header (pack weight, body weight, terrain, VO2 Max) and configurable thinning interval, plus Export All CSV in Settings for a combined spreadsheet of every recorded ruck.")
                 BulletLine("Full Backup (.json): lossless versioned archive containing every workout (all samples & splits), all body-composition check-ins, all custom profiles, biometrics, pack presets, night mode, and map preferences.")
                 BulletLine("Canonical Conversions: 1 mi = 1609.344 m • 1 kg = 2.20462 lb • 1 m = 3.28084 ft • 1 kcal = 4.184 kJ • 1 fl oz = 29.5735 mL.")
@@ -340,6 +345,49 @@ fun AboutScreen(
                 Spacer(modifier = Modifier.height(6.dp))
                 BulletLine("Battery Usage: Set Der Fuchs to Unrestricted battery usage for best background reliability.")
                 BulletLine("Location Access: GPS is only ever requested while an active ruck is warming up, recording, or auto-paused waiting for movement—never when idle or manually paused.")
+            }
+
+            // Section 6: Legal Software Agreement, Privacy Policy & Safety Disclaimers
+            AboutSectionCard(title = "6. LEGAL AGREEMENT, PRIVACY & SAFETY DISCLAIMERS") {
+                BulletLine("Not a Medical Device: Pandolf power/calories, Keytel HR energy, Corrected MET, heart rate zones, VO2 Max, and recovery estimates are informational fitness approximations only.")
+                BulletLine("Load-Carriage & Outdoor Safety: Weighted rucking carries inherent musculoskeletal and cardiovascular risks (especially above 1/3 body weight). GPS, digital compass, maps, and DEM terrain tiles are not primary life-safety navigation tools.")
+                BulletLine("On-Device Privacy: No accounts, ads, or developer cloud servers. Review the full End-User Software License Agreement (EULA), Privacy Policy, Safety Disclaimer, and Open-Source/Data Attributions below.")
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = { onOpenLegal(LegalDocumentId.SAFETY_DISCLAIMER) },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Safety Disclaimer", fontSize = 11.sp)
+                    }
+                    OutlinedButton(
+                        onClick = { onOpenLegal(LegalDocumentId.TERMS_OF_USE) },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("License (EULA)", fontSize = 11.sp)
+                    }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = { onOpenLegal(LegalDocumentId.PRIVACY_POLICY) },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Privacy Policy", fontSize = 11.sp)
+                    }
+                    OutlinedButton(
+                        onClick = { onOpenLegal(LegalDocumentId.THIRD_PARTY_ATTRIBUTIONS) },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Open Licenses", fontSize = 11.sp)
+                    }
+                }
             }
 
             Spacer(modifier = Modifier.height(96.dp))

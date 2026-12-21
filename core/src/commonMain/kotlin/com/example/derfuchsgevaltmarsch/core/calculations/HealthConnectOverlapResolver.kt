@@ -1,5 +1,6 @@
 package com.example.derfuchsgevaltmarsch.core.calculations
 
+import com.example.derfuchsgevaltmarsch.core.models.MetricKeys
 import com.example.derfuchsgevaltmarsch.core.models.RuckSample
 import kotlin.math.max
 import kotlin.math.min
@@ -22,6 +23,11 @@ data class StepBucket(
 data class CadencePoint(
     val timestampEpochMillis: Long,
     val rateSpm: Double,
+)
+
+data class ActiveSegmentMetricSlice(
+    val interval: TimeIntervalMillis,
+    val value: Double,
 )
 
 /**
@@ -211,8 +217,9 @@ object HealthConnectOverlapResolver {
     }
 
     /**
-     * Detects active (non-paused) intervals inside `[workoutStartMs, workoutEndMs]` from sample
-     * timestamp gaps exceeding [PAUSE_GAP_THRESHOLD_MS].
+     * Detects active (non-paused) intervals inside `[workoutStartMs, workoutEndMs]` from explicit
+     * [MetricKeys.SEGMENT_BREAK] flags or sample timestamp gaps exceeding [PAUSE_GAP_THRESHOLD_MS].
+     * Also trims trailing dead pause time if the workout was stopped while paused.
      */
     fun buildActiveSegments(
         workoutStartMs: Long,
@@ -229,8 +236,10 @@ object HealthConnectOverlapResolver {
         var prevTs = sortedSamples.first().timestampEpochMillis.coerceIn(workoutStartMs, workoutEndMs)
 
         for (i in 1 until sortedSamples.size) {
-            val ts = sortedSamples[i].timestampEpochMillis.coerceIn(workoutStartMs, workoutEndMs)
-            if (ts - prevTs > PAUSE_GAP_THRESHOLD_MS) {
+            val sample = sortedSamples[i]
+            val ts = sample.timestampEpochMillis.coerceIn(workoutStartMs, workoutEndMs)
+            val hasExplicitBreak = (sample.extraMetrics?.get(MetricKeys.SEGMENT_BREAK) ?: 0.0) >= 0.5
+            if (hasExplicitBreak || ts - prevTs > PAUSE_GAP_THRESHOLD_MS) {
                 if (prevTs > segStart) {
                     segments.add(TimeIntervalMillis(segStart, prevTs))
                 }
@@ -239,29 +248,89 @@ object HealthConnectOverlapResolver {
             prevTs = ts
         }
 
-        if (workoutEndMs > segStart) {
-            segments.add(TimeIntervalMillis(segStart, workoutEndMs))
+        val finalEnd = if (workoutEndMs - prevTs > PAUSE_GAP_THRESHOLD_MS && prevTs > segStart) {
+            prevTs
+        } else {
+            workoutEndMs
+        }
+        if (finalEnd > segStart) {
+            segments.add(TimeIntervalMillis(segStart, finalEnd))
         }
         return segments.ifEmpty { listOf(TimeIntervalMillis(workoutStartMs, workoutEndMs)) }
     }
 
-    private fun interpolateStepsAt(sortedSamples: List<RuckSample>, targetMs: Long): Double {
+    /**
+     * Allocates a workout's cumulative scalar metric (e.g., distance, elevation gain, total/active
+     * calories) across [activeSegments] so that Health Connect interval records never span across
+     * paused windows (preventing conflicts with Samsung Health and background trackers) while the
+     * sum across all emitted slices equals [totalValue].
+     */
+    fun allocateMetricAcrossActiveSegments(
+        activeSegments: List<TimeIntervalMillis>,
+        totalValue: Double,
+        sortedSamples: List<RuckSample>,
+        cumulativeExtractor: ((RuckSample) -> Double)? = null,
+    ): List<ActiveSegmentMetricSlice> {
+        if (activeSegments.isEmpty() || !totalValue.isFinite() || totalValue <= 0.0) {
+            return emptyList()
+        }
+        val validSegments = activeSegments.filter { it.durationMillis > 0L }
+        if (validSegments.isEmpty()) return emptyList()
+        if (validSegments.size == 1) {
+            return listOf(ActiveSegmentMetricSlice(validSegments.first(), totalValue))
+        }
+
+        val rawWeights: List<Double> = if (cumulativeExtractor != null && sortedSamples.size >= 2) {
+            val deltas = validSegments.map { seg ->
+                val startVal = interpolateMetricAt(sortedSamples, seg.startEpochMillis, cumulativeExtractor)
+                val endVal = interpolateMetricAt(sortedSamples, seg.endEpochMillis, cumulativeExtractor)
+                (endVal - startVal).coerceAtLeast(0.0)
+            }
+            if (deltas.sum() > 1e-6) deltas else validSegments.map { it.durationMillis.toDouble() }
+        } else {
+            validSegments.map { it.durationMillis.toDouble() }
+        }
+
+        val weightSum = rawWeights.sum()
+        if (weightSum <= 0.0) return emptyList()
+
+        return validSegments.zip(rawWeights).mapNotNull { (seg, weight) ->
+            val allocated = totalValue * (weight / weightSum)
+            if (allocated > 0.0 && allocated.isFinite()) {
+                ActiveSegmentMetricSlice(interval = seg, value = allocated)
+            } else {
+                null
+            }
+        }
+    }
+
+    private fun interpolateMetricAt(
+        sortedSamples: List<RuckSample>,
+        targetMs: Long,
+        extractor: (RuckSample) -> Double,
+    ): Double {
         if (sortedSamples.isEmpty()) return 0.0
         if (targetMs <= sortedSamples.first().timestampEpochMillis) {
-            return sortedSamples.first().stepsSoFar.toDouble()
+            return extractor(sortedSamples.first()).takeIf { it.isFinite() } ?: 0.0
         }
         if (targetMs >= sortedSamples.last().timestampEpochMillis) {
-            return sortedSamples.last().stepsSoFar.toDouble()
+            return extractor(sortedSamples.last()).takeIf { it.isFinite() } ?: 0.0
         }
         for (i in 1 until sortedSamples.size) {
             val a = sortedSamples[i - 1]
             val b = sortedSamples[i]
             if (targetMs <= b.timestampEpochMillis) {
+                val va = extractor(a).takeIf { it.isFinite() } ?: 0.0
+                val vb = extractor(b).takeIf { it.isFinite() } ?: 0.0
                 val span = (b.timestampEpochMillis - a.timestampEpochMillis).coerceAtLeast(1L)
                 val frac = ((targetMs - a.timestampEpochMillis).toDouble() / span.toDouble()).coerceIn(0.0, 1.0)
-                return a.stepsSoFar + frac * (b.stepsSoFar - a.stepsSoFar)
+                return va + frac * (vb - va)
             }
         }
-        return sortedSamples.last().stepsSoFar.toDouble()
+        return extractor(sortedSamples.last()).takeIf { it.isFinite() } ?: 0.0
+    }
+
+    private fun interpolateStepsAt(sortedSamples: List<RuckSample>, targetMs: Long): Double {
+        return interpolateMetricAt(sortedSamples, targetMs) { it.stepsSoFar.toDouble() }
     }
 }

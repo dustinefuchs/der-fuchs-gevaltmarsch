@@ -666,4 +666,28 @@ final class RuckCoreBridgeTests: XCTestCase {
         XCTAssertTrue(allCsv.contains("workout_id"))
         XCTAssertTrue(allCsv.contains(enriched.id))
     }
+
+    func testLegalDocumentsAndAcceptancePersistenceRoundTrip() {
+        let suiteName = "com.example.derfuchsgevaltmarsch.legal.\(UUID().uuidString)"
+        defer { UserDefaults.standard.removePersistentDomain(forName: suiteName) }
+
+        XCTAssertEqual(LegalDocuments.shared.allDocuments.count, 4)
+        XCTAssertGreaterThanOrEqual(LegalDocuments.shared.keyAcknowledgments.count, 4)
+        XCTAssertFalse(LegalDocuments.shared.documentFor(id: .safetyDisclaimer).sections.isEmpty)
+        XCTAssertFalse(LegalDocuments.shared.documentFor(id: .termsOfUse).sections.isEmpty)
+        XCTAssertFalse(LegalDocuments.shared.documentFor(id: .privacyPolicy).sections.isEmpty)
+        XCTAssertFalse(LegalDocuments.shared.documentFor(id: .thirdPartyAttributions).sections.isEmpty)
+
+        let storage = AppleSettingsProfileStorage(suiteName: suiteName)
+        let initial = storage.loadInitialState()
+        XCTAssertFalse(initial.hasAcceptedCurrentLegalAgreement)
+
+        let accepted = storage.acceptLegalAgreement(version: LegalDocuments.shared.CURRENT_AGREEMENT_VERSION)
+        XCTAssertTrue(accepted.hasAcceptedCurrentLegalAgreement)
+        XCTAssertEqual(accepted.legalAgreementAcceptedVersion, LegalDocuments.shared.CURRENT_AGREEMENT_VERSION)
+        XCTAssertGreaterThan(accepted.legalAgreementAcceptedAtEpochMillis, 0)
+
+        let reloaded = AppleSettingsProfileStorage(suiteName: suiteName).loadState()
+        XCTAssertTrue(reloaded.hasAcceptedCurrentLegalAgreement)
+    }
 }

@@ -236,10 +236,27 @@ final class WatchSensorManager: NSObject, ObservableObject {
 
     func pauseTrackingSensors() {
         workoutSession?.pause()
+        locationRecoveryTimer?.invalidate()
+        locationRecoveryTimer = nil
+        locationManager.stopUpdatingLocation()
+        if isBarometerActive {
+            altimeter.stopRelativeAltitudeUpdates()
+            isBarometerActive = false
+        }
+        if isPedometerActive {
+            pedometer.stopUpdates()
+            isPedometerActive = false
+        }
     }
 
     func resumeTrackingSensors() {
         workoutSession?.resume()
+        guard isTrackingActive else { return }
+        if hasLocationPermission {
+            startLocationTrackingOnly()
+        }
+        startBarometer()
+        startPedometer()
     }
 
     func stopTrackingSensors() {

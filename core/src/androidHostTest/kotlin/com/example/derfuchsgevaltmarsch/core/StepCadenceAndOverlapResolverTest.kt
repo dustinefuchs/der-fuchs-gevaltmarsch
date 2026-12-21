@@ -3,6 +3,7 @@ package com.example.derfuchsgevaltmarsch.core
 import com.example.derfuchsgevaltmarsch.core.calculations.HealthConnectOverlapResolver
 import com.example.derfuchsgevaltmarsch.core.calculations.StepCadenceTracker
 import com.example.derfuchsgevaltmarsch.core.calculations.TimeIntervalMillis
+import com.example.derfuchsgevaltmarsch.core.models.MetricKeys
 import com.example.derfuchsgevaltmarsch.core.models.RuckSample
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -143,7 +144,64 @@ class StepCadenceAndOverlapResolverTest {
         assertEquals(start + 100_000L, segments[1].endEpochMillis)
     }
 
-    private fun sampleAt(ts: Long, stepsSoFar: Long, cadenceSpm: Double): RuckSample = RuckSample(
+    @Test
+    fun overlapResolver_splitsOnExplicitShortBreakAndTrimsTrailingPauseAndAllocatesMetrics() {
+        val start = 3_000_000L
+        // Active segment 1: 0..20s (100m, 40 kcal)
+        // Explicit 8s pause (< 15s threshold) with SEGMENT_BREAK
+        // Active segment 2: 28..48s (200m, 80 kcal)
+        // Trailing 60s dead pause before user presses Stop at +108s
+        val samples = listOf(
+            sampleAt(start, stepsSoFar = 0L, cadenceSpm = 110.0, distM = 0.0, kcal = 0.0),
+            sampleAt(start + 10_000L, stepsSoFar = 20L, cadenceSpm = 110.0, distM = 50.0, kcal = 20.0),
+            sampleAt(start + 20_000L, stepsSoFar = 40L, cadenceSpm = 110.0, distM = 100.0, kcal = 40.0),
+            sampleAt(start + 28_000L, stepsSoFar = 40L, cadenceSpm = 112.0, distM = 100.0, kcal = 40.0, segmentBreak = true),
+            sampleAt(start + 38_000L, stepsSoFar = 65L, cadenceSpm = 112.0, distM = 200.0, kcal = 80.0),
+            sampleAt(start + 48_000L, stepsSoFar = 90L, cadenceSpm = 112.0, distM = 300.0, kcal = 120.0),
+        )
+
+        val segments = HealthConnectOverlapResolver.buildActiveSegments(
+            workoutStartMs = start,
+            workoutEndMs = start + 108_000L,
+            sortedSamples = samples,
+        )
+        assertEquals(2, segments.size)
+        assertEquals(start, segments[0].startEpochMillis)
+        assertEquals(start + 20_000L, segments[0].endEpochMillis)
+        assertEquals(start + 28_000L, segments[1].startEpochMillis)
+        assertEquals("Trailing dead pause must be trimmed", start + 48_000L, segments[1].endEpochMillis)
+
+        // Allocate 300m across segments using sample distanceSoFarMeters -> 100m & 200m
+        val distSlices = HealthConnectOverlapResolver.allocateMetricAcrossActiveSegments(
+            activeSegments = segments,
+            totalValue = 300.0,
+            sortedSamples = samples,
+        ) { it.distanceSoFarMeters }
+        assertEquals(2, distSlices.size)
+        assertEquals(100.0, distSlices[0].value, 0.01)
+        assertEquals(200.0, distSlices[1].value, 0.01)
+        assertEquals(300.0, distSlices.sumOf { it.value }, 0.01)
+
+        // Fallback duration allocation when no sample cumulative extractor is given -> 50/50 split (20s / 20s)
+        val durationSlices = HealthConnectOverlapResolver.allocateMetricAcrossActiveSegments(
+            activeSegments = segments,
+            totalValue = 50.0,
+            sortedSamples = samples,
+            cumulativeExtractor = null,
+        )
+        assertEquals(2, durationSlices.size)
+        assertEquals(25.0, durationSlices[0].value, 0.01)
+        assertEquals(25.0, durationSlices[1].value, 0.01)
+    }
+
+    private fun sampleAt(
+        ts: Long,
+        stepsSoFar: Long,
+        cadenceSpm: Double,
+        distM: Double = 0.0,
+        kcal: Double = 0.0,
+        segmentBreak: Boolean = false,
+    ): RuckSample = RuckSample(
         timestampEpochMillis = ts,
         latitude = 39.7392,
         longitude = -104.9903,
@@ -153,11 +211,12 @@ class StepCadenceAndOverlapResolverTest {
         paceSecPerKm = 714.0,
         paceSecPerMile = 1150.0,
         gradePercent = 0.0,
-        distanceSoFarMeters = 0.0,
+        distanceSoFarMeters = distM,
         elevationGainSoFarMeters = 0.0,
-        caloriesPandolfSoFar = 0.0,
+        caloriesPandolfSoFar = kcal,
         caloriesHeartRateSoFar = 0.0,
         stepsSoFar = stepsSoFar,
         cadenceSpm = cadenceSpm,
+        extraMetrics = if (segmentBreak) mapOf(MetricKeys.SEGMENT_BREAK to 1.0) else emptyMap(),
     )
 }

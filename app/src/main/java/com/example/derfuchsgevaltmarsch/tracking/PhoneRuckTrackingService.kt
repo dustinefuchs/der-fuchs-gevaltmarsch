@@ -44,8 +44,10 @@ import com.example.derfuchsgevaltmarsch.core.calculations.LivePowerSmoother
 import com.example.derfuchsgevaltmarsch.core.calculations.PandolfCalculator
 import com.example.derfuchsgevaltmarsch.core.calculations.PostWorkoutInsightsCalculator
 import com.example.derfuchsgevaltmarsch.core.calculations.RawGpsFix
+import com.example.derfuchsgevaltmarsch.core.calculations.SlopeSource
 import com.example.derfuchsgevaltmarsch.core.calculations.SplitCalculator
 import com.example.derfuchsgevaltmarsch.core.calculations.StepCadenceTracker
+import com.example.derfuchsgevaltmarsch.core.calculations.TerrainSlopeFusion
 import com.example.derfuchsgevaltmarsch.core.calculations.Vo2MaxCalculator
 import com.example.derfuchsgevaltmarsch.core.models.MetricKeys
 import com.example.derfuchsgevaltmarsch.core.models.ProfileGender
@@ -188,6 +190,8 @@ data class PhoneLiveMetrics(
     val caloriesPandolf: Double = 0.0,
     val currentMet: Double = 0.0,
     val currentPowerWatts: Double = 0.0,
+    val currentGradePercent: Double = 0.0,
+    val slopeSource: SlopeSource = SlopeSource.BAROMETER,
     val totalSteps: Long = 0L,
     val currentCadenceSpm: Double = 0.0,
     val avgCadenceSpm: Double = 0.0,
@@ -343,13 +347,21 @@ class PhoneRuckTrackingService : Service(), SensorEventListener {
     private val autoPauseDetector = AutoPauseDetector()
     @Volatile
     private var autoPauseEnabled: Boolean = true
+    @Volatile
+    private var demTerrainSlopeEnabled: Boolean = true
     private var isAutoPausedSession: Boolean = false
+    @Volatile
+    private var pendingSegmentBreak: Boolean = false
     private var hasBackfilledInitialGps: Boolean = false
     private var lastValidGpsTimestampMs: Long = 0L
     private var lastAnyGpsCallbackMs: Long = 0L
+    private var lastGpsBearingDegrees: Double? = null
     private var satellitesInUse: Int = 0
+    private var hasBarometerSensor: Boolean = false
     private val gradeEstimator = GradeEstimator()
+    private val terrainSlopeFusion = TerrainSlopeFusion()
     private val livePowerSmoother = LivePowerSmoother()
+    private lateinit var demTileCache: TerrariumDemTileCache
 
     private var totalDistanceMeters: Double = 0.0
     private var totalElevationGainMeters: Double = 0.0
@@ -438,10 +450,12 @@ class PhoneRuckTrackingService : Service(), SensorEventListener {
     override fun onCreate() {
         super.onCreate()
         sensorManager = getSystemService(SENSOR_SERVICE) as SensorManager
+        hasBarometerSensor = sensorManager.getDefaultSensor(Sensor.TYPE_PRESSURE) != null
         fusedLocationClient = LocationServices.getFusedLocationProviderClient(this)
         locationManager = getSystemService(LOCATION_SERVICE) as LocationManager
         powerManager = getSystemService(POWER_SERVICE) as PowerManager
         bleHrManager = BleHeartRateMonitorManager(applicationContext)
+        demTileCache = TerrariumDemTileCache(applicationContext, serviceScope)
 
         gnssThread = HandlerThread("PhoneRuckGnssThread").apply { start() }
         gnssHandler = Handler(gnssThread.looper)
@@ -520,6 +534,13 @@ class PhoneRuckTrackingService : Service(), SensorEventListener {
         }
     }
 
+    fun setDemTerrainSlopeEnabled(enabled: Boolean) {
+        demTerrainSlopeEnabled = enabled
+        if (enabled && gpsFilter.hasValidFix) {
+            demTileCache.prefetchAround(gpsFilter.currentLatitude, gpsFilter.currentLongitude)
+        }
+    }
+
     fun startTracking(
         packWeight: Double,
         bodyWeight: Double,
@@ -530,6 +551,7 @@ class PhoneRuckTrackingService : Service(), SensorEventListener {
         restingHeartRate: Int? = null,
         metCalibration: CorrectedMetCalibration = CorrectedMetCalibration.STANDARD,
         autoPauseEnabled: Boolean = this.autoPauseEnabled,
+        demTerrainSlopeEnabled: Boolean = this.demTerrainSlopeEnabled,
     ) {
         if (isLocationPermittedState) return
 
@@ -542,6 +564,7 @@ class PhoneRuckTrackingService : Service(), SensorEventListener {
         this.targetPaceSecPerMile = targetPace
         this.terrain = terrain
         this.autoPauseEnabled = autoPauseEnabled
+        this.demTerrainSlopeEnabled = demTerrainSlopeEnabled
 
         warmupStartTimeMillis = System.currentTimeMillis()
         startTimeMillis = warmupStartTimeMillis
@@ -555,11 +578,14 @@ class PhoneRuckTrackingService : Service(), SensorEventListener {
         stepCadenceTracker.reset()
         autoPauseDetector.reset()
         isAutoPausedSession = false
+        pendingSegmentBreak = false
         hasBackfilledInitialGps = false
         lastValidGpsTimestampMs = 0L
         lastAnyGpsCallbackMs = 0L
+        lastGpsBearingDegrees = null
         satellitesInUse = 0
         gradeEstimator.reset()
+        terrainSlopeFusion.reset()
         livePowerSmoother.reset()
         totalDistanceMeters = 0.0
         totalElevationGainMeters = 0.0
@@ -655,7 +681,9 @@ class PhoneRuckTrackingService : Service(), SensorEventListener {
         stepCadenceTracker.reset()
         autoPauseDetector.reset()
         isAutoPausedSession = false
+        pendingSegmentBreak = false
         gradeEstimator.reset()
+        terrainSlopeFusion.reset()
         livePowerSmoother.reset()
         synchronized(samples) {
             samples.clear()
@@ -686,17 +714,30 @@ class PhoneRuckTrackingService : Service(), SensorEventListener {
     fun pauseTracking() {
         val state = _trackingState.value
         if (state != PhoneTrackingState.TRACKING && !(state == PhoneTrackingState.PAUSED && isAutoPausedSession)) return
+        val now = System.currentTimeMillis()
         if (state == PhoneTrackingState.TRACKING) {
-            lastPauseTimeMs = System.currentTimeMillis()
+            lastPauseTimeMs = now
         }
         isAutoPausedSession = false
+        pendingSegmentBreak = true
         autoPauseDetector.reset()
+        gpsFilter.markPauseBoundary(now)
+        elevationTracker.markRebaselineOnNextReading()
+        stepCadenceTracker.markRebaselineOnNextReading()
+        gradeEstimator.reset()
+        terrainSlopeFusion.reset()
         livePowerSmoother.reset()
+        lastGpsBearingDegrees = null
         _trackingState.value = PhoneTrackingState.PAUSED
         _liveMetrics.value = _liveMetrics.value.copy(
             isAutoPaused = false,
             autoPauseReason = AutoPauseReason.NONE,
+            currentPaceSecPerMile = 0.0,
+            currentPaceSecPerKm = 0.0,
             currentPowerWatts = 0.0,
+            currentCadenceSpm = 0.0,
+            isPaceOffTarget = false,
+            paceDriftStatus = PaceDriftStatus.ON_TARGET,
         )
         stopTimer()
         releasePocketScreenWakeLock()
@@ -707,16 +748,21 @@ class PhoneRuckTrackingService : Service(), SensorEventListener {
 
     fun resumeTracking() {
         if (_trackingState.value != PhoneTrackingState.PAUSED) return
-        pausedAccumulatedMs += (System.currentTimeMillis() - lastPauseTimeMs)
+        val now = System.currentTimeMillis()
+        pausedAccumulatedMs += (now - lastPauseTimeMs)
         isAutoPausedSession = false
+        pendingSegmentBreak = true
         autoPauseDetector.onManualResume()
         _trackingState.value = PhoneTrackingState.TRACKING
+        gpsFilter.markPauseBoundary(now)
         elevationTracker.markRebaselineOnNextReading()
         stepCadenceTracker.markRebaselineOnNextReading()
         gradeEstimator.reset()
+        terrainSlopeFusion.reset()
         livePowerSmoother.reset()
+        lastGpsBearingDegrees = null
         acquireWakeLock()
-        lastLocationRestartMs = System.currentTimeMillis()
+        lastLocationRestartMs = now
         _liveMetrics.value = _liveMetrics.value.copy(
             isAutoPaused = false,
             autoPauseReason = AutoPauseReason.NONE,
@@ -932,8 +978,15 @@ class PhoneRuckTrackingService : Service(), SensorEventListener {
             )
             if (autoPauseEval.action == AutoPauseAction.AUTO_PAUSE) {
                 isAutoPausedSession = true
+                pendingSegmentBreak = true
                 lastPauseTimeMs = now
+                gpsFilter.markPauseBoundary(now)
+                elevationTracker.markRebaselineOnNextReading()
+                stepCadenceTracker.markRebaselineOnNextReading()
+                gradeEstimator.reset()
+                terrainSlopeFusion.reset()
                 livePowerSmoother.reset()
+                lastGpsBearingDegrees = null
                 _trackingState.value = PhoneTrackingState.PAUSED
                 _liveMetrics.value = _liveMetrics.value.copy(
                     isAutoPaused = true,
@@ -941,6 +994,7 @@ class PhoneRuckTrackingService : Service(), SensorEventListener {
                     currentPaceSecPerMile = 0.0,
                     currentPaceSecPerKm = 0.0,
                     currentPowerWatts = 0.0,
+                    currentCadenceSpm = 0.0,
                     isPaceOffTarget = false,
                     paceDriftStatus = PaceDriftStatus.ON_TARGET,
                 )
@@ -954,15 +1008,48 @@ class PhoneRuckTrackingService : Service(), SensorEventListener {
             }
         }
 
-        val resolvedElevation = elevationTracker.currentElevationMeters
         totalElevationGainMeters = elevationTracker.totalElevationGainMeters
+        val fastSpeed = if (gpsFresh) {
+            gpsFilter.currentFastSpeedMps.coerceAtLeast(0.0)
+        } else {
+            0.0
+        }
 
-        val grade = gradeEstimator.update(
+        // Feed pure unshifted relative elevation into GradeEstimator so DEM MSL calibration
+        // never injects a step into physical-sensor grade estimation.
+        val sensorGrade = gradeEstimator.update(
             timestampMs = now,
             totalDistanceMeters = totalDistanceMeters,
-            elevationMeters = resolvedElevation,
+            elevationMeters = elevationTracker.relativeElevationMeters,
             currentSpeedMps = currentSpeed,
         )
+        val liveLat = if (gpsFilter.hasValidFix) gpsFilter.currentLatitude else 0.0
+        val liveLon = if (gpsFilter.hasValidFix) gpsFilter.currentLongitude else 0.0
+        val fusedSlope = terrainSlopeFusion.update(
+            timestampMs = now,
+            latitude = liveLat,
+            longitude = liveLon,
+            currentSpeedMps = fastSpeed,
+            sensorGradePercent = sensorGrade,
+            sensorHasReliableSpan = gradeEstimator.hasReliableSpan,
+            hasBarometer = hasBarometerSensor,
+            demEnabled = demTerrainSlopeEnabled,
+            tileLookup = demTileCache,
+            gpsBearingDegrees = lastGpsBearingDegrees,
+        )
+        // Calibrate barometer ISA offset gently to DEM ground MSL whenever DEM is active
+        // (skipped while bridge/overpass guard is suppressing DEM).
+        val demElevMeters = fusedSlope.demElevationMeters
+        if (fusedSlope.source == SlopeSource.DEM && demElevMeters != null) {
+            val isFirstSample = synchronized(samples) { samples.isEmpty() }
+            elevationTracker.calibrateBarometerToDem(
+                demElevationMeters = demElevMeters,
+                timestampMillis = now,
+                allowInitialSnap = isFirstSample,
+            )
+        }
+        val resolvedElevation = elevationTracker.currentElevationMeters
+        val grade = fusedSlope.gradePercent
 
         val metabolicWatts = PandolfCalculator.calculateMetabolicRateWatts(
             bodyWeightKg = bodyWeightKg,
@@ -972,9 +1059,17 @@ class PhoneRuckTrackingService : Service(), SensorEventListener {
             terrain = terrain,
             metCalibration = metCalibration,
         )
+        val responsiveGaugeWatts = PandolfCalculator.calculateMetabolicRateWatts(
+            bodyWeightKg = bodyWeightKg,
+            packWeightKg = packWeightKg,
+            speedMetersPerSec = fastSpeed,
+            gradePercent = grade,
+            terrain = terrain,
+            metCalibration = metCalibration,
+        )
         val displayPowerWatts = livePowerSmoother.update(
             timestampMs = now,
-            rawPowerWatts = metabolicWatts,
+            rawPowerWatts = responsiveGaugeWatts,
         )
         val calPandolfTick = PandolfCalculator.wattsToCalories(metabolicWatts, 1.0)
         val currentMet = PandolfCalculator.wattsToMet(metabolicWatts, bodyWeightKg, metCalibration)
@@ -1033,29 +1128,41 @@ class PhoneRuckTrackingService : Service(), SensorEventListener {
 
         val sampleLat = if (gpsFilter.hasValidFix) gpsFilter.currentLatitude else 0.0
         val sampleLon = if (gpsFilter.hasValidFix) gpsFilter.currentLongitude else 0.0
+        val hasValidCoord = GpsLocationFilter.isValidCoordinate(sampleLat, sampleLon)
 
-        val sample = RuckSample(
-            timestampEpochMillis = now,
-            latitude = sampleLat,
-            longitude = sampleLon,
-            elevationMeters = resolvedElevation,
-            heartRate = effectiveHr,
-            speedMetersPerSec = currentSpeed,
-            paceSecPerKm = paceKm,
-            paceSecPerMile = paceMile,
-            gradePercent = grade,
-            distanceSoFarMeters = totalDistanceMeters,
-            elevationGainSoFarMeters = totalElevationGainMeters,
-            caloriesPandolfSoFar = totalCaloriesPandolf,
-            caloriesHeartRateSoFar = if (isHrSynced) totalCaloriesHeartRate else 0.0,
-            stepsSoFar = currentSteps,
-            cadenceSpm = liveCadenceSpm,
-            powerWatts = metabolicWatts,
-        )
-
-        val snapshotSamples = synchronized(samples) {
-            samples.add(sample)
-            samples.toList()
+        val snapshotSamples = if (pendingSegmentBreak && !hasValidCoord) {
+            // Wait 1-2s for post-resume GPS re-acquisition so we never inject Null Island mid-track
+            synchronized(samples) { samples.toList() }
+        } else {
+            val sampleExtra = if (pendingSegmentBreak && hasValidCoord) {
+                pendingSegmentBreak = false
+                mapOf(MetricKeys.SEGMENT_BREAK to 1.0)
+            } else {
+                emptyMap()
+            }
+            val sample = RuckSample(
+                timestampEpochMillis = now,
+                latitude = sampleLat,
+                longitude = sampleLon,
+                elevationMeters = resolvedElevation,
+                heartRate = effectiveHr,
+                speedMetersPerSec = currentSpeed,
+                paceSecPerKm = paceKm,
+                paceSecPerMile = paceMile,
+                gradePercent = grade,
+                distanceSoFarMeters = totalDistanceMeters,
+                elevationGainSoFarMeters = totalElevationGainMeters,
+                caloriesPandolfSoFar = totalCaloriesPandolf,
+                caloriesHeartRateSoFar = if (isHrSynced) totalCaloriesHeartRate else 0.0,
+                stepsSoFar = currentSteps,
+                cadenceSpm = liveCadenceSpm,
+                powerWatts = metabolicWatts,
+                extraMetrics = sampleExtra,
+            )
+            synchronized(samples) {
+                samples.add(sample)
+                samples.toList()
+            }
         }
 
         val paceDriftStatus = checkTargetPaceAndAlert(paceMile, now)
@@ -1097,6 +1204,8 @@ class PhoneRuckTrackingService : Service(), SensorEventListener {
             caloriesPandolf = totalCaloriesPandolf,
             currentMet = currentMet,
             currentPowerWatts = displayPowerWatts,
+            currentGradePercent = grade,
+            slopeSource = fusedSlope.source,
             totalSteps = currentSteps,
             currentCadenceSpm = liveCadenceSpm,
             avgCadenceSpm = avgCadenceSpm,
@@ -1148,10 +1257,14 @@ class PhoneRuckTrackingService : Service(), SensorEventListener {
         if (eval.action == AutoPauseAction.AUTO_RESUME) {
             pausedAccumulatedMs += (now - lastPauseTimeMs)
             isAutoPausedSession = false
+            pendingSegmentBreak = true
+            gpsFilter.markPauseBoundary(now)
             elevationTracker.markRebaselineOnNextReading()
             stepCadenceTracker.markRebaselineOnNextReading()
             gradeEstimator.reset()
+            terrainSlopeFusion.reset()
             livePowerSmoother.reset()
+            lastGpsBearingDegrees = null
             _trackingState.value = PhoneTrackingState.TRACKING
             _liveMetrics.value = _liveMetrics.value.copy(
                 isAutoPaused = false,
@@ -1217,6 +1330,19 @@ class PhoneRuckTrackingService : Service(), SensorEventListener {
             reportedSpeedMps = if (newLoc.hasSpeed()) newLoc.speed.toDouble() else null,
             isDirectGnss = isDirectGnss,
         )
+        // While auto-paused, only estimate movement speed for auto-resume — NEVER add distance,
+        // never pollute FOM, and never feed elevationTracker.
+        if (_trackingState.value == PhoneTrackingState.PAUSED) {
+            if (isAutoPausedSession) {
+                val pausedUpdate = gpsFilter.processPausedFix(rawFix)
+                if (pausedUpdate.accepted) {
+                    lastValidGpsTimestampMs = nowMs
+                }
+            } else if (isLocationUpdatesActive) {
+                stopLocationUpdates()
+            }
+            return
+        }
         val filtered = gpsFilter.processFix(rawFix)
         if (!filtered.accepted) {
             if (_trackingState.value == PhoneTrackingState.ACQUIRING_GPS) {
@@ -1230,6 +1356,12 @@ class PhoneRuckTrackingService : Service(), SensorEventListener {
             return
         }
         lastValidGpsTimestampMs = nowMs
+        if (newLoc.hasBearing() && (!newLoc.hasSpeed() || newLoc.speed >= 0.35f)) {
+            lastGpsBearingDegrees = newLoc.bearing.toDouble()
+        }
+        if (demTerrainSlopeEnabled && GpsLocationFilter.isValidCoordinate(filtered.latitude, filtered.longitude)) {
+            demTileCache.prefetchAround(filtered.latitude, filtered.longitude)
+        }
 
         if (newLoc.hasAltitude()) {
             val verticalAccuracy = if (newLoc.hasVerticalAccuracy()) {
@@ -1530,7 +1662,8 @@ class PhoneRuckTrackingService : Service(), SensorEventListener {
         if (event == null) return
         when (event.sensor.type) {
             Sensor.TYPE_PRESSURE -> {
-                if (isLocationPermittedState) {
+                val st = _trackingState.value
+                if (st == PhoneTrackingState.ACQUIRING_GPS || st == PhoneTrackingState.TRACKING) {
                     elevationTracker.recordBarometerPressure(
                         pressureHpa = event.values[0],
                         timestampMillis = System.currentTimeMillis(),

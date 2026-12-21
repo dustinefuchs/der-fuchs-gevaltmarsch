@@ -1,6 +1,9 @@
 package com.example.derfuchsgevaltmarsch.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -63,8 +66,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -77,13 +84,18 @@ import androidx.compose.ui.unit.sp
 import com.example.derfuchsgevaltmarsch.core.calculations.AutoPauseReason
 import com.example.derfuchsgevaltmarsch.core.calculations.GpsLocationFilter
 import com.example.derfuchsgevaltmarsch.core.calculations.PackWeightSafety
+import com.example.derfuchsgevaltmarsch.core.calculations.SlopeSource
 import com.example.derfuchsgevaltmarsch.core.calculations.UnitFormatter
+import com.example.derfuchsgevaltmarsch.core.models.DistanceUnit
 import com.example.derfuchsgevaltmarsch.core.models.MapTypePreference
 import com.example.derfuchsgevaltmarsch.core.models.NightModePreference
 import com.example.derfuchsgevaltmarsch.core.models.ProfileStoreState
 import com.example.derfuchsgevaltmarsch.core.models.TerrainType
 import com.example.derfuchsgevaltmarsch.core.models.UnitPreferences
 import com.example.derfuchsgevaltmarsch.core.models.WeightUnit
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 import com.example.derfuchsgevaltmarsch.tracking.BackgroundTrackingStatus
 import com.example.derfuchsgevaltmarsch.tracking.BleHrConnectionStatus
 import com.example.derfuchsgevaltmarsch.tracking.BleHrUiState
@@ -1283,6 +1295,17 @@ private fun PhoneActiveTrackingContent(
             }
         }
 
+        // Live Pandolf Power Meter Card (matching iOS RuckHomeView powerGaugeCard)
+        ActiveRuckPowerGaugeCard(
+            powerWatts = if (trackingState == PhoneTrackingState.TRACKING) liveMetrics.currentPowerWatts else 0.0,
+            terrainName = liveMetrics.terrain.displayName,
+            slopeSource = liveMetrics.slopeSource,
+            useImperialHp = units.distanceUnit == DistanceUnit.MILES,
+            showHr = liveMetrics.isExternalHrSynced && liveMetrics.currentHeartRate > 0,
+            heartRateBpm = liveMetrics.currentHeartRate,
+            isRedNv = isRedNv,
+        )
+
         // Split Current vs Average Pace Card
         Card(
             modifier = Modifier.fillMaxWidth(),
@@ -2273,6 +2296,235 @@ private fun LiveFullScreenMapOverlay(
                 hasSpeedBounds = validGpsSamples.size >= 2,
                 units = units,
             )
+        }
+    }
+}
+
+@Composable
+internal fun ActiveRuckPowerGaugeCard(
+    powerWatts: Double,
+    terrainName: String,
+    useImperialHp: Boolean,
+    showHr: Boolean,
+    heartRateBpm: Int,
+    isRedNv: Boolean,
+    modifier: Modifier = Modifier,
+    slopeSource: SlopeSource = SlopeSource.BAROMETER,
+) {
+    val gaugeState = remember(powerWatts, useImperialHp) {
+        PhoneCompassAndScaleMath.computePowerGaugeState(
+            powerWatts = powerWatts,
+            useImperialHp = useImperialHp,
+        )
+    }
+    val animatedFraction by animateFloatAsState(
+        targetValue = gaugeState.fraction,
+        animationSpec = tween(durationMillis = 240),
+        label = "activeRuckPowerArc",
+    )
+
+    val cardBg = if (isRedNv) Color(0xFF140404) else MaterialTheme.colorScheme.surfaceVariant
+    val borderCol = if (isRedNv) Color(0xFF5A1616) else MaterialTheme.colorScheme.outlineVariant
+    val trackCol = if (isRedNv) Color(0xFF3A0D0D) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.22f)
+    val labelCol = if (isRedNv) Color(0xFFB84A4A) else MaterialTheme.colorScheme.onSurfaceVariant
+    val primaryCol = if (isRedNv) Color(0xFFFF5252) else MaterialTheme.colorScheme.onSurface
+    val accentCol = if (isRedNv) Color(0xFFFF3B30) else MaterialTheme.colorScheme.primary
+    val hrColor = if (isRedNv) Color(0xFFFF3B30) else Color(0xFFFF453A)
+    val isDemActive = slopeSource == SlopeSource.DEM
+    val slopeBadgeBg = when {
+        isRedNv && isDemActive -> Color(0xFF3A0C0C)
+        isRedNv -> Color(0xFF220707)
+        isDemActive -> Color(0xFF00E676).copy(alpha = 0.16f)
+        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.12f)
+    }
+    val slopeBadgeFg = when {
+        isRedNv && isDemActive -> Color(0xFFFF6E6E)
+        isRedNv -> Color(0xFFB84A4A)
+        isDemActive -> Color(0xFF00E676)
+        else -> labelCol
+    }
+
+    val arcColors = if (isRedNv) {
+        listOf(
+            Color(0xFF6B1414),
+            Color(0xFFA81D1D),
+            Color(0xFFD92626),
+            Color(0xFFFF3B30),
+        )
+    } else {
+        listOf(
+            Color(0xFF00E676),
+            Color(0xFFFFD600),
+            Color(0xFFFF9100),
+            Color(0xFFFF3D00),
+        )
+    }
+
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .border(1.dp, borderCol, RoundedCornerShape(14.dp)),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = cardBg),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = "PANDOLF POWER",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.6.sp,
+                        color = labelCol,
+                    )
+                    Text(
+                        text = slopeSource.shortBadge,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.5.sp,
+                        color = slopeBadgeFg,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(slopeBadgeBg)
+                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                    )
+                }
+                Text(
+                    text = terrainName,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = accentCol,
+                )
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(114.dp),
+                contentAlignment = Alignment.BottomCenter,
+            ) {
+                Canvas(
+                    modifier = Modifier
+                        .width(220.dp)
+                        .height(110.dp),
+                ) {
+                    val strokePx = 13.dp.toPx()
+                    val diameter = minOf(size.width - strokePx, (size.height - strokePx * 0.6f) * 2f)
+                    val radius = diameter / 2f
+                    val centerX = size.width / 2f
+                    val centerY = size.height - strokePx * 0.5f
+                    val topLeft = Offset(centerX - radius, centerY - radius)
+                    val arcSize = Size(diameter, diameter)
+
+                    // Background 180° semicircular track
+                    drawArc(
+                        color = trackCol,
+                        startAngle = 180f,
+                        sweepAngle = 180f,
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = Stroke(width = strokePx, cap = StrokeCap.Round),
+                    )
+
+                    val sweep = (animatedFraction * 180f).coerceIn(0f, 180f)
+                    if (sweep > 0.5f) {
+                        val arcBrush = Brush.horizontalGradient(
+                            colors = arcColors,
+                            startX = centerX - radius,
+                            endX = centerX + radius,
+                        )
+                        drawArc(
+                            brush = arcBrush,
+                            startAngle = 180f,
+                            sweepAngle = sweep,
+                            useCenter = false,
+                            topLeft = topLeft,
+                            size = arcSize,
+                            style = Stroke(width = strokePx, cap = StrokeCap.Round),
+                        )
+
+                        // Glowing indicator tip at active arc end
+                        val endAngleRad = (180.0 + sweep) * PI / 180.0
+                        val tipX = centerX + (cos(endAngleRad) * radius).toFloat()
+                        val tipY = centerY + (sin(endAngleRad) * radius).toFloat()
+                        val tipColor = arcColors[
+                            (animatedFraction * (arcColors.size - 1))
+                                .toInt()
+                                .coerceIn(0, arcColors.lastIndex)
+                        ]
+                        drawCircle(
+                            color = tipColor.copy(alpha = 0.35f),
+                            radius = strokePx * 0.85f,
+                            center = Offset(tipX, tipY),
+                        )
+                        drawCircle(
+                            color = if (isRedNv) Color(0xFFFF8A80) else Color.White,
+                            radius = strokePx * 0.30f,
+                            center = Offset(tipX, tipY),
+                        )
+                    }
+                }
+
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                ) {
+                    Text(
+                        text = gaugeState.displayPower,
+                        fontSize = 28.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = primaryCol,
+                    )
+                    if (showHr && heartRateBpm > 0) {
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(hrColor.copy(alpha = 0.16f))
+                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                        ) {
+                            Text(
+                                text = "♥ $heartRateBpm BPM",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = hrColor,
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(2.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "0",
+                    fontSize = 10.sp,
+                    color = labelCol,
+                )
+                Text(
+                    text = if (useImperialHp) "1.50 hp max" else "1119 W max",
+                    fontSize = 10.sp,
+                    color = labelCol,
+                )
+            }
         }
     }
 }

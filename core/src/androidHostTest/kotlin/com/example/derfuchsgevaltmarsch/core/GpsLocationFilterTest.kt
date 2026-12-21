@@ -2,8 +2,10 @@ package com.example.derfuchsgevaltmarsch.core
 
 import com.example.derfuchsgevaltmarsch.core.calculations.GpsLocationFilter
 import com.example.derfuchsgevaltmarsch.core.calculations.RawGpsFix
+import com.example.derfuchsgevaltmarsch.core.calculations.SplitCalculator
 import com.example.derfuchsgevaltmarsch.core.export.GpxExporter
 import com.example.derfuchsgevaltmarsch.core.export.KmlExporter
+import com.example.derfuchsgevaltmarsch.core.models.MetricKeys
 import com.example.derfuchsgevaltmarsch.core.models.RuckSample
 import com.example.derfuchsgevaltmarsch.core.models.Workout
 import org.junit.Assert.assertEquals
@@ -287,5 +289,162 @@ class GpsLocationFilterTest {
         val kml = KmlExporter.exportToKml(workout)
         assertFalse("KML must not contain Null Island (0,0)", kml.contains("0.0,0.0,"))
         assertTrue(kml.contains("-122.4194,37.7749,"))
+    }
+
+    @Test
+    fun markPauseBoundary_addsZeroDistanceAfterMovingDuringPauseAndPreservesFom() {
+        val filter = GpsLocationFilter()
+        val t0 = 1_700_000_000_000L
+        filter.reset(t0)
+
+        lockInitialFix(filter, 37.7749, -122.4194, t0, accuracyMeters = 4f)
+        val walk1 = filter.processFix(
+            RawGpsFix(37.7750, -122.4194, accuracyMeters = 4f, timestampMillis = t0 + 8_000L, reportedSpeedMps = 1.5, isDirectGnss = true),
+        )
+        assertTrue(walk1.accepted)
+        assertTrue(walk1.addedDistanceMeters > 5.0)
+        val fomBeforePause = filter.averageAcceptedAccuracyMeters
+        assertNotNull(fomBeforePause)
+        assertTrue(fomBeforePause!! > 0.0)
+
+        // Pause at t0+10s, travel ~500m in a vehicle during pause, resume at t0+120s
+        val resumeTs = t0 + 120_000L
+        filter.markPauseBoundary(resumeTs)
+
+        // Stale OS-cached fix from during the pause (older than resumeTs - 1500ms) is rejected
+        val staleDuringPause = filter.processFix(
+            RawGpsFix(37.7760, -122.4194, accuracyMeters = 5f, timestampMillis = t0 + 60_000L, reportedSpeedMps = 5.0, isDirectGnss = true),
+        )
+        assertFalse(staleDuringPause.accepted)
+
+        // First fresh fix at new location (~550m away) re-anchors with 0.0m straight-line distance
+        val candidate = filter.processFix(
+            RawGpsFix(37.7800, -122.4194, accuracyMeters = 5f, timestampMillis = resumeTs, reportedSpeedMps = 1.4, isDirectGnss = true),
+        )
+        assertFalse(candidate.accepted)
+        assertEquals(0.0, candidate.addedDistanceMeters, 1e-9)
+
+        val confirmed = filter.processFix(
+            RawGpsFix(37.78001, -122.4194, accuracyMeters = 5f, timestampMillis = resumeTs + 1_000L, reportedSpeedMps = 1.4, isDirectGnss = true),
+        )
+        assertTrue(confirmed.accepted)
+        assertEquals(0.0, confirmed.addedDistanceMeters, 1e-9)
+
+        // Next walking fix after resume records normal incremental distance only (~11m)
+        val afterResume = filter.processFix(
+            RawGpsFix(37.78011, -122.4194, accuracyMeters = 5f, timestampMillis = resumeTs + 8_000L, reportedSpeedMps = 1.5, isDirectGnss = true),
+        )
+        assertTrue(afterResume.accepted)
+        assertTrue("Expected ~11m post-resume walk, got ${afterResume.addedDistanceMeters}", afterResume.addedDistanceMeters in 8.0..15.0)
+        assertTrue("FOM accumulator must survive pause boundary", (filter.averageAcceptedAccuracyMeters ?: 0.0) > 0.0)
+    }
+
+    @Test
+    fun processPausedFix_neverAddsDistanceWhileTrackingResumeSpeed() {
+        val filter = GpsLocationFilter()
+        val t0 = 1_700_000_000_000L
+        filter.reset(t0)
+
+        val u1 = filter.processPausedFix(
+            RawGpsFix(37.7749, -122.4194, accuracyMeters = 6f, timestampMillis = t0, reportedSpeedMps = 0.0, isDirectGnss = true),
+        )
+        assertEquals(0.0, u1.addedDistanceMeters, 1e-9)
+
+        val u2 = filter.processPausedFix(
+            RawGpsFix(37.7750, -122.4194, accuracyMeters = 6f, timestampMillis = t0 + 7_000L, reportedSpeedMps = 1.6, isDirectGnss = true),
+        )
+        assertEquals(0.0, u2.addedDistanceMeters, 1e-9)
+        assertTrue("Expected non-zero resume speed estimate, got ${u2.smoothedSpeedMps}", u2.smoothedSpeedMps > 0.8)
+    }
+
+    @Test
+    fun splitIntoTrackSegments_andExportersAndSplits_respectPauseSegmentBreaks() {
+        val t0 = 1_700_000_000_000L
+        val seg1a = RuckSample(
+            timestampEpochMillis = t0,
+            latitude = 37.7749,
+            longitude = -122.4194,
+            elevationMeters = 100.0,
+            heartRate = 0,
+            speedMetersPerSec = 1.5,
+            paceSecPerKm = 667.0,
+            paceSecPerMile = 1073.0,
+            gradePercent = 0.0,
+            distanceSoFarMeters = 0.0,
+            elevationGainSoFarMeters = 0.0,
+            caloriesPandolfSoFar = 0.0,
+            caloriesHeartRateSoFar = 0.0,
+        )
+        val seg1b = seg1a.copy(
+            timestampEpochMillis = t0 + 300_000L, // 5 min
+            latitude = 37.7790,
+            distanceSoFarMeters = 500.0,
+            caloriesPandolfSoFar = 45.0,
+        )
+        // 10-minute pause; user moved across town; resumed with explicit SEGMENT_BREAK and 0m added
+        val seg2a = seg1b.copy(
+            timestampEpochMillis = t0 + 900_000L,
+            latitude = 37.7900,
+            distanceSoFarMeters = 500.0,
+            extraMetrics = mapOf(MetricKeys.SEGMENT_BREAK to 1.0),
+        )
+        val seg2b = seg2a.copy(
+            timestampEpochMillis = t0 + 1_200_000L, // 5 more active min (total active 10 min for 1km)
+            latitude = 37.7945,
+            distanceSoFarMeters = 1000.0,
+            caloriesPandolfSoFar = 90.0,
+            extraMetrics = emptyMap(),
+        )
+        val samples = listOf(seg1a, seg1b, seg2a, seg2b)
+
+        val segments = GpsLocationFilter.splitIntoTrackSegments(samples)
+        assertEquals(2, segments.size)
+        assertEquals(2, segments[0].size)
+        assertEquals(2, segments[1].size)
+
+        val workout = Workout(
+            id = "pause-seg-test",
+            startTimeEpochMillis = t0,
+            endTimeEpochMillis = t0 + 1_200_000L,
+            durationSeconds = 600L,
+            distanceMeters = 1000.0,
+            totalElevationGainMeters = 0.0,
+            caloriesPandolf = 90.0,
+            caloriesHeartRate = 0.0,
+            packWeightKg = 14.0,
+            bodyWeightKg = 80.0,
+            avgPaceSecPerKm = 600.0,
+            avgPaceSecPerMile = 965.0,
+            avgHeartRate = 0,
+            maxHeartRate = 0,
+            sweatLossMl = 100.0,
+            recoveryTimeHours = 1.0,
+            samples = samples,
+        )
+
+        val gpx = GpxExporter.exportToGpx(workout)
+        assertEquals("GPX must emit two separate <trkseg> tracks across pause", 2, "<trkseg>".toRegex().findAll(gpx).count())
+
+        val kml = KmlExporter.exportToKml(workout)
+        assertTrue("KML must wrap paused tracks in <MultiGeometry>", kml.contains("<MultiGeometry>"))
+        assertEquals("KML must emit two separate <LineString> tracks across pause", 2, "<LineString>".toRegex().findAll(kml).count())
+
+        val splits = SplitCalculator.computeSplits(samples, splitUnitMeters = 1000.0)
+        assertEquals(1, splits.size)
+        assertEquals("Split duration must exclude 10-minute pause", 600L, splits[0].durationSeconds)
+
+        // Regression guard: regular thinned / 25s sample-dataset spacing without pauses must remain
+        // a single unbroken segment rather than fracturing on every 25s sample.
+        val thinnedSamples = (0..4).map { idx ->
+            seg1a.copy(
+                timestampEpochMillis = t0 + idx * 25_000L,
+                latitude = 37.7749 + idx * 0.00032, // ~35.5 m per 25s (~1.42 m/s)
+                distanceSoFarMeters = idx * 35.5,
+                extraMetrics = emptyMap(),
+            )
+        }
+        val thinnedSegments = GpsLocationFilter.splitIntoTrackSegments(thinnedSamples)
+        assertEquals("25s thinned continuous track must stay 1 segment", 1, thinnedSegments.size)
+        assertEquals(5, thinnedSegments[0].size)
     }
 }

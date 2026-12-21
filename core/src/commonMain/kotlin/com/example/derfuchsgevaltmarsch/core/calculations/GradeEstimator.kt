@@ -52,6 +52,17 @@ class GradeEstimator(
     val currentGradePercent: Double
         get() = lock.withLock { smoothedGradePercent }
 
+    /**
+     * Returns `true` once the trailing distance window has accumulated at least [targetSpanMeters]
+     * (default 20 m) of continuous movement, providing a matured physical-sensor grade baseline
+     * suitable for cross-checking DEM terrain slope on bridges or overpasses.
+     */
+    val hasReliableSpan: Boolean
+        get() = lock.withLock {
+            window.size >= 2 &&
+                (window.last().distanceMeters - window.first().distanceMeters) >= targetSpanMeters
+        }
+
     fun reset() = lock.withLock {
         window.clear()
         smoothedGradePercent = 0.0
@@ -158,7 +169,11 @@ class LivePowerSmoother(
 ) {
 
     companion object {
-        const val DEFAULT_TAU_SECONDS = 4.0
+        /**
+         * Snappy 1.5 s time constant for the live Power Meter readout so climbs, pace surges,
+         * and DEM terrain slope changes feel responsive while still filtering 1 Hz jitter.
+         */
+        const val DEFAULT_TAU_SECONDS = 1.5
     }
 
     private val lock = PlatformLock()

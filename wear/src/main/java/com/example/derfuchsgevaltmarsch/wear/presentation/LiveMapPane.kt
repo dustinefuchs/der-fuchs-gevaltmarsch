@@ -885,7 +885,11 @@ private fun TrackMapCanvas(
             val path = Path().apply {
                 moveTo(screenPoints.first().x, screenPoints.first().y)
                 for (i in 1 until screenPoints.size) {
-                    lineTo(screenPoints[i].x, screenPoints[i].y)
+                    if (trackPoints[i].isSegmentBreak) {
+                        moveTo(screenPoints[i].x, screenPoints[i].y)
+                    } else {
+                        lineTo(screenPoints[i].x, screenPoints[i].y)
+                    }
                 }
             }
 
@@ -921,10 +925,18 @@ private fun TrackMapCanvas(
             ruckerMarkerPos.offset = currentPt
             drawCircle(color = ruckerHaloColor, radius = 12.dp.toPx(), center = currentPt)
 
-            val prevPt = screenPoints.dropLast(1).lastOrNull { prev ->
-                val dx = currentPt.x - prev.x
-                val dy = currentPt.y - prev.y
-                (dx * dx + dy * dy) > 4f
+            var prevPt: Offset? = null
+            if (!trackPoints.last().isSegmentBreak) {
+                for (i in (screenPoints.size - 2) downTo 0) {
+                    val candidate = screenPoints[i]
+                    val dx = currentPt.x - candidate.x
+                    val dy = currentPt.y - candidate.y
+                    if ((dx * dx + dy * dy) > 4f) {
+                        prevPt = candidate
+                        break
+                    }
+                    if (trackPoints[i].isSegmentBreak) break
+                }
             }
             if (prevPt != null) {
                 val angle = atan2(

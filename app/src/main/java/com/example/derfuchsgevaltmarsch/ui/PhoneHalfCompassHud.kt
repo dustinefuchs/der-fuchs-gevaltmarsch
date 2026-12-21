@@ -1122,7 +1122,7 @@ private fun DomePowerSpeedometerGauge(
     }
     val animatedFraction by animateFloatAsState(
         targetValue = state.fraction,
-        animationSpec = tween(durationMillis = 600),
+        animationSpec = tween(durationMillis = 240),
         label = "powerGaugeNeedle",
     )
 

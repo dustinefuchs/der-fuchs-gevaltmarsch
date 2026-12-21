@@ -75,7 +75,10 @@ import com.example.derfuchsgevaltmarsch.tracking.PhoneRuckTrackingService
 import com.example.derfuchsgevaltmarsch.tracking.PhoneTrackingState
 import com.example.derfuchsgevaltmarsch.ui.AboutScreen
 import com.example.derfuchsgevaltmarsch.ui.HealthConnectApprovalDialog
+import com.example.derfuchsgevaltmarsch.core.models.LegalDocumentId
 import com.example.derfuchsgevaltmarsch.ui.HistoryScreen
+import com.example.derfuchsgevaltmarsch.ui.LegalAgreementGateScreen
+import com.example.derfuchsgevaltmarsch.ui.LegalDocumentScreen
 import com.example.derfuchsgevaltmarsch.ui.PhoneHomeScreen
 import com.example.derfuchsgevaltmarsch.ui.PhoneRecordRuckScreen
 import com.example.derfuchsgevaltmarsch.ui.ProgressionTimeframe
@@ -99,6 +102,7 @@ sealed interface AppScreen {
     data class Detail(val workoutId: String) : AppScreen
     data object About : AppScreen
     data object Settings : AppScreen
+    data class Legal(val initialDocument: LegalDocumentId = LegalDocumentId.SAFETY_DISCLAIMER) : AppScreen
 }
 
 private data class WorkoutsLoadState(
@@ -116,6 +120,7 @@ private data class PendingPhoneRuckStart(
     val restingHeartRate: Int?,
     val metCalibration: CorrectedMetCalibration,
     val autoPauseEnabled: Boolean,
+    val demTerrainSlopeEnabled: Boolean,
 )
 
 class MainActivity : ComponentActivity() {
@@ -283,11 +288,21 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background,
                 ) {
-                    RuckAppContent(
-                        profileStorage = profileStorage,
-                        profileState = profileState,
-                        onProfileStateChanged = { profileState = it },
-                    )
+                    if (!profileState.hasAcceptedCurrentLegalAgreement) {
+                        LegalAgreementGateScreen(
+                            onAccept = {
+                                val accepted = profileStorage.acceptLegalAgreement()
+                                profileState = accepted
+                                ProfileSyncSender.syncToWear(applicationContext, accepted, profileStorage)
+                            },
+                        )
+                    } else {
+                        RuckAppContent(
+                            profileStorage = profileStorage,
+                            profileState = profileState,
+                            onProfileStateChanged = { profileState = it },
+                        )
+                    }
                 }
             }
         }
@@ -541,6 +556,7 @@ class MainActivity : ComponentActivity() {
         restingHeartRate: Int?,
         metCalibration: CorrectedMetCalibration,
         autoPauseEnabled: Boolean,
+        demTerrainSlopeEnabled: Boolean,
     ) {
         val request = PendingPhoneRuckStart(
             packWeightKg = packWeightKg,
@@ -552,6 +568,7 @@ class MainActivity : ComponentActivity() {
             restingHeartRate = restingHeartRate,
             metCalibration = metCalibration,
             autoPauseEnabled = autoPauseEnabled,
+            demTerrainSlopeEnabled = demTerrainSlopeEnabled,
         )
         if (hasLocationPermission()) {
             val optionalMissing = mutableListOf<String>()
@@ -600,6 +617,7 @@ class MainActivity : ComponentActivity() {
             restingHeartRate = request.restingHeartRate,
             metCalibration = request.metCalibration,
             autoPauseEnabled = request.autoPauseEnabled,
+            demTerrainSlopeEnabled = request.demTerrainSlopeEnabled,
         )
     }
 
@@ -701,6 +719,7 @@ class MainActivity : ComponentActivity() {
         var currentScreen by remember { mutableStateOf<AppScreen>(AppScreen.Home) }
         var returnScreenFromSettings by remember { mutableStateOf<AppScreen>(AppScreen.Home) }
         var returnScreenFromRecord by remember { mutableStateOf<AppScreen>(AppScreen.Home) }
+        var returnScreenFromLegal by remember { mutableStateOf<AppScreen>(AppScreen.Home) }
         var progressionTimeframe by remember { mutableStateOf(ProgressionTimeframe.WEEKLY) }
         var userSettings by remember {
             mutableStateOf(
@@ -1033,9 +1052,10 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // Keep bound phone tracking service synchronized with the Auto-Pause setting
-        LaunchedEffect(service, profileState.disableAutoPause) {
+        // Keep bound phone tracking service synchronized with Auto-Pause & DEM Terrain Slope settings
+        LaunchedEffect(service, profileState.disableAutoPause, profileState.disableDemTerrainSlope) {
             service?.setAutoPauseEnabled(profileState.isAutoPauseEnabled)
+            service?.setDemTerrainSlopeEnabled(profileState.isDemTerrainSlopeEnabled)
         }
 
         // Automatically release OLED Pocket Lock whenever tracking stops, manually pauses, or leaves RecordRuck
@@ -1069,6 +1089,7 @@ class MainActivity : ComponentActivity() {
                 is AppScreen.RecordRuck -> returnScreenFromRecord
                 is AppScreen.About -> AppScreen.Home
                 is AppScreen.Settings -> returnScreenFromSettings
+                is AppScreen.Legal -> returnScreenFromLegal
                 is AppScreen.Home -> AppScreen.Home
             }
         }
@@ -1106,7 +1127,19 @@ class MainActivity : ComponentActivity() {
             }
             is AppScreen.About -> {
                 AboutScreen(
+                    onOpenLegal = { docId ->
+                        returnScreenFromLegal = AppScreen.About
+                        currentScreen = AppScreen.Legal(docId)
+                    },
                     onBack = { currentScreen = AppScreen.Home },
+                )
+            }
+            is AppScreen.Legal -> {
+                LegalDocumentScreen(
+                    initialDocument = screen.initialDocument,
+                    acceptedVersion = profileState.legalAgreementAcceptedVersion,
+                    acceptedAtEpochMillis = profileState.legalAgreementAcceptedAtEpochMillis,
+                    onBack = { currentScreen = returnScreenFromLegal },
                 )
             }
             is AppScreen.History -> {
@@ -1214,6 +1247,7 @@ class MainActivity : ComponentActivity() {
                             restingHeartRate = active.restingHeartRateBpmOrNull(),
                             metCalibration = calibration,
                             autoPauseEnabled = savedState.isAutoPauseEnabled,
+                            demTerrainSlopeEnabled = savedState.isDemTerrainSlopeEnabled,
                         )
                     },
                     onForceStartRuck = { trackingService?.forceStartTracking() },
@@ -1408,6 +1442,12 @@ class MainActivity : ComponentActivity() {
                         trackingService?.setAutoPauseEnabled(enabled)
                         ProfileSyncSender.syncToWear(applicationContext, next, profileStorage)
                     },
+                    onUpdateDemTerrainSlopeEnabled = { enabled ->
+                        val next = profileStorage.updateDemTerrainSlopeEnabled(enabled)
+                        onProfileStateChanged(next)
+                        trackingService?.setDemTerrainSlopeEnabled(enabled)
+                        ProfileSyncSender.syncToWear(applicationContext, next, profileStorage)
+                    },
                     totalWorkoutCount = workouts.size,
                     bodyCompositionSamples = bodyCompositionSamples,
                     healthConnectState = healthConnectState,
@@ -1518,6 +1558,10 @@ class MainActivity : ComponentActivity() {
                     testWorkoutCount = testWorkoutCount,
                     onLoadTestData = loadTestData,
                     onClearTestData = clearTestData,
+                    onOpenLegal = { docId ->
+                        returnScreenFromLegal = AppScreen.Settings
+                        currentScreen = AppScreen.Legal(docId)
+                    },
                     onSaveSettings = { updated -> userSettings = updated },
                     onBack = { currentScreen = returnScreenFromSettings },
                 )

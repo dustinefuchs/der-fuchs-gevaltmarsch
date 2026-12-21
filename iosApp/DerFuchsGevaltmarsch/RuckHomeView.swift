@@ -198,12 +198,27 @@ struct RuckHomeView: View {
     private var powerGaugeCard: some View {
         let maxWatts = 1118.55 // 1.50 hp full-scale
         let fraction = min(1.0, max(0.0, store.currentSmoothedWatts / maxWatts))
+        let isDemActive = store.slopeSource == .dem && !store.useSimulatedGps
 
         return VStack(spacing: 10) {
             HStack {
-                Text("PANDOLF POWER")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(palette.secondaryText)
+                HStack(spacing: 6) {
+                    Text("PANDOLF POWER")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(palette.secondaryText)
+                    if !store.useSimulatedGps {
+                        Text(store.slopeSource.shortBadge)
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(isDemActive ? (palette.isRedNightVision ? palette.accent : .green) : palette.secondaryText)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(
+                                (isDemActive ? (palette.isRedNightVision ? palette.accent : Color.green) : palette.secondaryText)
+                                    .opacity(0.16)
+                            )
+                            .cornerRadius(4)
+                    }
+                }
                 Spacer()
                 Text(store.selectedTerrain.displayName)
                     .font(.caption.weight(.semibold))
@@ -229,7 +244,7 @@ struct RuckHomeView: View {
                         style: StrokeStyle(lineWidth: 14, lineCap: .round)
                     )
                     .frame(height: 110)
-                    .animation(.easeOut(duration: 0.35), value: fraction)
+                    .animation(.easeOut(duration: 0.24), value: fraction)
 
                 VStack(spacing: 4) {
                     Text(store.formatPower(store.currentSmoothedWatts))

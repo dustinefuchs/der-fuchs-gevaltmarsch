@@ -12,7 +12,6 @@ import androidx.health.connect.client.records.DistanceRecord
 import androidx.health.connect.client.records.ElevationGainedRecord
 import androidx.health.connect.client.records.ExerciseLap
 import androidx.health.connect.client.records.ExerciseRoute
-import androidx.health.connect.client.records.ExerciseSegment
 import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.HeartRateRecord
 import androidx.health.connect.client.records.HeightRecord
@@ -250,8 +249,9 @@ object HealthConnectManager {
      * Writes a single ruck workout to Health Connect using deterministic `clientRecordId`s
      * so re-sending updates rather than duplicates records:
      *
-     * - [ExerciseSessionRecord] with [ExerciseRoute] (GPS track), [ExerciseLap] (splits), and
-     *   [ExerciseSegment] (active vs pause intervals)
+     * - [ExerciseSessionRecord] with [ExerciseRoute] (GPS track) and [ExerciseLap] (splits);
+     *   omits `EXERCISE_SEGMENT_TYPE_PAUSE` for Samsung Health compatibility and splits all
+     *   interval/series records strictly across active (non-paused) segments
      * - [DistanceRecord], [ElevationGainedRecord]
      * - [TotalCaloriesBurnedRecord] + [ActiveCaloriesBurnedRecord] (cleanly split via resting RMR)
      * - [SpeedRecord] & [PowerRecord] (Pandolf metabolic Watts)
@@ -276,18 +276,40 @@ object HealthConnectManager {
             val granted = client.permissionController.getGrantedPermissions()
             val startMs = normalized.startTimeEpochMillis
             val endMs = normalized.endTimeEpochMillis
-            val startTime = Instant.ofEpochMilli(startMs)
-            val endTime = Instant.ofEpochMilli(endMs)
             val zoneRules = ZoneId.systemDefault().rules
-            val startZoneOffset = zoneRules.getOffset(startTime)
-            val endZoneOffset = zoneRules.getOffset(endTime)
             val sortedSamples = normalized.samples
                 .filter { it.timestampEpochMillis in startMs..endMs }
                 .sortedBy { it.timestampEpochMillis }
 
+            // Partition into strictly active (non-paused) intervals and trim any trailing dead
+            // pause time when stopped while paused.
+            val activeSegments = HealthConnectOverlapResolver.buildActiveSegments(
+                workoutStartMs = startMs,
+                workoutEndMs = endMs,
+                sortedSamples = sortedSamples,
+            )
+            val sessionStartMs = activeSegments.firstOrNull()?.startEpochMillis ?: startMs
+            val sessionEndMs = activeSegments.lastOrNull()?.endEpochMillis
+                ?.coerceAtLeast(sessionStartMs + 1000L)
+                ?: endMs
+            val startTime = Instant.ofEpochMilli(sessionStartMs)
+            val endTime = Instant.ofEpochMilli(sessionEndMs)
+            val startZoneOffset = zoneRules.getOffset(startTime)
+            val endZoneOffset = zoneRules.getOffset(endTime)
+            val totalActiveMs = activeSegments.sumOf { it.durationMillis }
+            val pausedDurationSec = (((sessionEndMs - sessionStartMs) - totalActiveMs) / 1000L)
+                .coerceAtLeast(0L)
+
+            // Clean up any prior single-record or _segN interval/series records for this workout ID
+            // so switching between continuous and multi-segment paused exports never leaves orphans.
+            deleteOwnIntervalAndSeriesRecords(client, granted, normalized.id)
+
             val recordsToWrite = mutableListOf<Record>()
 
-            // 1. ExerciseSessionRecord (with GPS route, laps, and active/pause segments)
+            // 1. ExerciseSessionRecord (Samsung Health compatible: omits EXERCISE_SEGMENT_TYPE_PAUSE
+            //    and mismatched segment types which Samsung Health's HC importer rejects; pause
+            //    windows are respected cleanly via disjoint per-segment interval/series records and
+            //    documented in session notes).
             if (HealthPermission.getWritePermission(ExerciseSessionRecord::class) in granted) {
                 val exerciseType = if (normalized.terrain == TerrainType.PAVED_ROAD) {
                     ExerciseSessionRecord.EXERCISE_TYPE_WALKING
@@ -296,14 +318,13 @@ object HealthConnectManager {
                 }
 
                 val exerciseRoute = if (HealthPermission.PERMISSION_WRITE_EXERCISE_ROUTE in granted) {
-                    buildExerciseRoute(sortedSamples, startMs, endMs)
+                    buildExerciseRoute(sortedSamples, sessionStartMs, sessionEndMs)
                 } else {
                     null
                 }
 
-                val laps = buildExerciseLaps(normalized, startMs, endMs)
-                val segments = buildExerciseSegments(startMs, endMs, sortedSamples)
-                val notes = buildWorkoutNotes(normalized)
+                val laps = buildExerciseLaps(normalized, sortedSamples, sessionStartMs, sessionEndMs)
+                val notes = buildWorkoutNotes(normalized, pausedDurationSec)
 
                 recordsToWrite.add(
                     ExerciseSessionRecord(
@@ -314,7 +335,7 @@ object HealthConnectManager {
                         exerciseType = exerciseType,
                         title = "Ruck (${normalized.packWeightKg.roundToInt()} kg • ${normalized.terrain.displayName})",
                         notes = notes,
-                        segments = segments,
+                        segments = emptyList(),
                         laps = laps,
                         exerciseRoute = exerciseRoute,
                         metadata = activeMetadata("dfg_session_${normalized.id}"),
@@ -322,38 +343,59 @@ object HealthConnectManager {
                 )
             }
 
-            // 2. Distance & Elevation
+            fun segmentClientId(prefix: String, index: Int, totalCount: Int): String =
+                if (totalCount <= 1) "${prefix}_${normalized.id}" else "${prefix}_${normalized.id}_seg$index"
+
+            // 2. Distance & Elevation (strictly per active segment — zero records span a pause)
             if (normalized.distanceMeters > 0.0 &&
                 HealthPermission.getWritePermission(DistanceRecord::class) in granted
             ) {
-                recordsToWrite.add(
-                    DistanceRecord(
-                        startTime = startTime,
-                        startZoneOffset = startZoneOffset,
-                        endTime = endTime,
-                        endZoneOffset = endZoneOffset,
-                        distance = Length.meters(normalized.distanceMeters),
-                        metadata = activeMetadata("dfg_dist_${normalized.id}"),
-                    ),
-                )
+                val distSlices = HealthConnectOverlapResolver.allocateMetricAcrossActiveSegments(
+                    activeSegments = activeSegments,
+                    totalValue = normalized.distanceMeters,
+                    sortedSamples = sortedSamples,
+                ) { it.distanceSoFarMeters }
+                distSlices.forEachIndexed { idx, slice ->
+                    val sStart = Instant.ofEpochMilli(slice.interval.startEpochMillis)
+                    val sEnd = Instant.ofEpochMilli(slice.interval.endEpochMillis)
+                    recordsToWrite.add(
+                        DistanceRecord(
+                            startTime = sStart,
+                            startZoneOffset = zoneRules.getOffset(sStart),
+                            endTime = sEnd,
+                            endZoneOffset = zoneRules.getOffset(sEnd),
+                            distance = Length.meters(slice.value),
+                            metadata = activeMetadata(segmentClientId("dfg_dist", idx, distSlices.size)),
+                        ),
+                    )
+                }
             }
 
             if (normalized.totalElevationGainMeters > 0.0 &&
                 HealthPermission.getWritePermission(ElevationGainedRecord::class) in granted
             ) {
-                recordsToWrite.add(
-                    ElevationGainedRecord(
-                        startTime = startTime,
-                        startZoneOffset = startZoneOffset,
-                        endTime = endTime,
-                        endZoneOffset = endZoneOffset,
-                        elevation = Length.meters(normalized.totalElevationGainMeters),
-                        metadata = activeMetadata("dfg_elev_${normalized.id}"),
-                    ),
-                )
+                val elevSlices = HealthConnectOverlapResolver.allocateMetricAcrossActiveSegments(
+                    activeSegments = activeSegments,
+                    totalValue = normalized.totalElevationGainMeters,
+                    sortedSamples = sortedSamples,
+                ) { it.elevationGainSoFarMeters }
+                elevSlices.forEachIndexed { idx, slice ->
+                    val sStart = Instant.ofEpochMilli(slice.interval.startEpochMillis)
+                    val sEnd = Instant.ofEpochMilli(slice.interval.endEpochMillis)
+                    recordsToWrite.add(
+                        ElevationGainedRecord(
+                            startTime = sStart,
+                            startZoneOffset = zoneRules.getOffset(sStart),
+                            endTime = sEnd,
+                            endZoneOffset = zoneRules.getOffset(sEnd),
+                            elevation = Length.meters(slice.value),
+                            metadata = activeMetadata(segmentClientId("dfg_elev", idx, elevSlices.size)),
+                        ),
+                    )
+                }
             }
 
-            // 3. Total & Active Calories (cleanly separated via resting RMR so BMR isn't double-counted)
+            // 3. Total & Active Calories (cleanly separated via resting RMR and sliced per active segment)
             if (normalized.caloriesPandolf > 0.0) {
                 val breakdown = PandolfCalculator.splitActiveAndTotalCalories(
                     totalCaloriesKcal = normalized.caloriesPandolf,
@@ -372,38 +414,61 @@ object HealthConnectManager {
                 if (totalKcal > 0.0 &&
                     HealthPermission.getWritePermission(TotalCaloriesBurnedRecord::class) in granted
                 ) {
-                    recordsToWrite.add(
-                        TotalCaloriesBurnedRecord(
-                            startTime = startTime,
-                            startZoneOffset = startZoneOffset,
-                            endTime = endTime,
-                            endZoneOffset = endZoneOffset,
-                            energy = Energy.kilocalories(totalKcal),
-                            metadata = activeMetadata("dfg_totkcal_${normalized.id}"),
-                        ),
-                    )
+                    val totSlices = HealthConnectOverlapResolver.allocateMetricAcrossActiveSegments(
+                        activeSegments = activeSegments,
+                        totalValue = totalKcal,
+                        sortedSamples = sortedSamples,
+                    ) { it.caloriesPandolfSoFar }
+                    totSlices.forEachIndexed { idx, slice ->
+                        val sStart = Instant.ofEpochMilli(slice.interval.startEpochMillis)
+                        val sEnd = Instant.ofEpochMilli(slice.interval.endEpochMillis)
+                        recordsToWrite.add(
+                            TotalCaloriesBurnedRecord(
+                                startTime = sStart,
+                                startZoneOffset = zoneRules.getOffset(sStart),
+                                endTime = sEnd,
+                                endZoneOffset = zoneRules.getOffset(sEnd),
+                                energy = Energy.kilocalories(slice.value),
+                                metadata = activeMetadata(segmentClientId("dfg_totkcal", idx, totSlices.size)),
+                            ),
+                        )
+                    }
                 }
 
                 if (activeKcal > 0.0 &&
                     HealthPermission.getWritePermission(ActiveCaloriesBurnedRecord::class) in granted
                 ) {
-                    recordsToWrite.add(
-                        ActiveCaloriesBurnedRecord(
-                            startTime = startTime,
-                            startZoneOffset = startZoneOffset,
-                            endTime = endTime,
-                            endZoneOffset = endZoneOffset,
-                            energy = Energy.kilocalories(activeKcal),
-                            metadata = activeMetadata("dfg_kcal_${normalized.id}"),
-                        ),
-                    )
+                    val actSlices = HealthConnectOverlapResolver.allocateMetricAcrossActiveSegments(
+                        activeSegments = activeSegments,
+                        totalValue = activeKcal,
+                        sortedSamples = sortedSamples,
+                    ) { it.caloriesPandolfSoFar }
+                    actSlices.forEachIndexed { idx, slice ->
+                        val sStart = Instant.ofEpochMilli(slice.interval.startEpochMillis)
+                        val sEnd = Instant.ofEpochMilli(slice.interval.endEpochMillis)
+                        recordsToWrite.add(
+                            ActiveCaloriesBurnedRecord(
+                                startTime = sStart,
+                                startZoneOffset = zoneRules.getOffset(sStart),
+                                endTime = sEnd,
+                                endZoneOffset = zoneRules.getOffset(sEnd),
+                                energy = Energy.kilocalories(slice.value),
+                                metadata = activeMetadata(segmentClientId("dfg_kcal", idx, actSlices.size)),
+                            ),
+                        )
+                    }
                 }
             }
 
-            // 4. Speed series
+            // 4. Speed series (split per active segment so no SpeedRecord spans across a pause)
             if (HealthPermission.getWritePermission(SpeedRecord::class) in granted) {
-                val speedSamples = buildSpeedSamples(sortedSamples)
-                if (speedSamples.isNotEmpty()) {
+                val perSegSpeed = activeSegments.mapNotNull { seg ->
+                    val segSamples = sortedSamples.filter {
+                        it.timestampEpochMillis in seg.startEpochMillis..seg.endEpochMillis
+                    }
+                    buildSpeedSamples(segSamples).takeIf { it.isNotEmpty() }
+                }
+                perSegSpeed.forEachIndexed { idx, speedSamples ->
                     val recStart = speedSamples.first().time
                     val recEnd = speedSamples.last().time.let {
                         if (it.isAfter(recStart)) it else recStart.plusMillis(1000L)
@@ -415,16 +480,21 @@ object HealthConnectManager {
                             endTime = recEnd,
                             endZoneOffset = zoneRules.getOffset(recEnd),
                             samples = speedSamples,
-                            metadata = activeMetadata("dfg_speed_${normalized.id}"),
+                            metadata = activeMetadata(segmentClientId("dfg_speed", idx, perSegSpeed.size)),
                         ),
                     )
                 }
             }
 
-            // 5. Power series (Pandolf metabolic Watts)
+            // 5. Power series (Pandolf metabolic Watts, split per active segment)
             if (HealthPermission.getWritePermission(PowerRecord::class) in granted) {
-                val powerSamples = buildPowerSamples(normalized, sortedSamples, metCalibration)
-                if (powerSamples.isNotEmpty()) {
+                val perSegPower = activeSegments.mapNotNull { seg ->
+                    val segSamples = sortedSamples.filter {
+                        it.timestampEpochMillis in seg.startEpochMillis..seg.endEpochMillis
+                    }
+                    buildPowerSamples(normalized, segSamples, metCalibration).takeIf { it.isNotEmpty() }
+                }
+                perSegPower.forEachIndexed { idx, powerSamples ->
                     val recStart = powerSamples.first().time
                     val recEnd = powerSamples.last().time.let {
                         if (it.isAfter(recStart)) it else recStart.plusMillis(1000L)
@@ -436,7 +506,7 @@ object HealthConnectManager {
                             endTime = recEnd,
                             endZoneOffset = zoneRules.getOffset(recEnd),
                             samples = powerSamples,
-                            metadata = activeMetadata("dfg_power_${normalized.id}"),
+                            metadata = activeMetadata(segmentClientId("dfg_power", idx, perSegPower.size)),
                         ),
                     )
                 }
@@ -463,17 +533,22 @@ object HealthConnectManager {
                 )
             }
 
-            // 7. Strictly HR-gated HeartRateRecord & Vo2MaxRecord
+            // 7. Strictly HR-gated HeartRateRecord (split per active segment) & Vo2MaxRecord
             val hrSamples = sortedSamples.filter { it.heartRate > 0 }
             if (hrSamples.isNotEmpty()) {
                 if (HealthPermission.getWritePermission(HeartRateRecord::class) in granted) {
-                    val monotonicHr = deduplicateMonotonic(hrSamples) { it.timestampEpochMillis }.map { sample ->
-                        HeartRateRecord.Sample(
-                            time = Instant.ofEpochMilli(sample.timestampEpochMillis),
-                            beatsPerMinute = sample.heartRate.toLong().coerceIn(1L, 300L),
-                        )
+                    val perSegHr = activeSegments.mapNotNull { seg ->
+                        val segHr = hrSamples.filter {
+                            it.timestampEpochMillis in seg.startEpochMillis..seg.endEpochMillis
+                        }
+                        deduplicateMonotonic(segHr) { it.timestampEpochMillis }.map { sample ->
+                            HeartRateRecord.Sample(
+                                time = Instant.ofEpochMilli(sample.timestampEpochMillis),
+                                beatsPerMinute = sample.heartRate.toLong().coerceIn(1L, 300L),
+                            )
+                        }.takeIf { it.isNotEmpty() }
                     }
-                    if (monotonicHr.isNotEmpty()) {
+                    perSegHr.forEachIndexed { idx, monotonicHr ->
                         val hrStart = monotonicHr.first().time
                         val hrEnd = monotonicHr.last().time.let {
                             if (it.isAfter(hrStart)) it else hrStart.plusMillis(1000L)
@@ -485,7 +560,7 @@ object HealthConnectManager {
                                 endTime = hrEnd,
                                 endZoneOffset = zoneRules.getOffset(hrEnd),
                                 samples = monotonicHr,
-                                metadata = activeMetadata("dfg_hr_${normalized.id}"),
+                                metadata = activeMetadata(segmentClientId("dfg_hr", idx, perSegHr.size)),
                             ),
                         )
                     }
@@ -787,10 +862,42 @@ object HealthConnectManager {
         )
     }
 
+    private suspend fun deleteOwnIntervalAndSeriesRecords(
+        client: HealthConnectClient,
+        granted: Set<String>,
+        workoutId: String,
+    ) {
+        suspend fun deleteBaseAndSegments(recordType: KClass<out Record>, prefix: String) {
+            if (HealthPermission.getWritePermission(recordType) !in granted) return
+            val baseId = "${prefix}_$workoutId"
+            val ids = buildList(33) {
+                add(baseId)
+                for (i in 0 until 32) {
+                    add("${baseId}_seg$i")
+                }
+            }
+            runCatching {
+                client.deleteRecords(
+                    recordType = recordType,
+                    recordIdsList = emptyList(),
+                    clientRecordIdsList = ids,
+                )
+            }
+        }
+
+        deleteBaseAndSegments(DistanceRecord::class, "dfg_dist")
+        deleteBaseAndSegments(ElevationGainedRecord::class, "dfg_elev")
+        deleteBaseAndSegments(TotalCaloriesBurnedRecord::class, "dfg_totkcal")
+        deleteBaseAndSegments(ActiveCaloriesBurnedRecord::class, "dfg_kcal")
+        deleteBaseAndSegments(SpeedRecord::class, "dfg_speed")
+        deleteBaseAndSegments(PowerRecord::class, "dfg_power")
+        deleteBaseAndSegments(HeartRateRecord::class, "dfg_hr")
+    }
+
     /**
      * Deletes only THIS app's previously written Health Connect records for [workoutId] using
-     * our deterministic `clientRecordId`s (and own-origin step/cadence chunk prefixes).
-     * Never affects any other app's data.
+     * our deterministic `clientRecordId`s (including per-segment `_segN` and step/cadence chunk
+     * prefixes). Never affects any other app's data.
      */
     private suspend fun deleteOwnWorkoutRecords(
         client: HealthConnectClient,
@@ -811,13 +918,7 @@ object HealthConnectManager {
         }
 
         deleteSingle(ExerciseSessionRecord::class, "dfg_session_$workoutId")
-        deleteSingle(DistanceRecord::class, "dfg_dist_$workoutId")
-        deleteSingle(ElevationGainedRecord::class, "dfg_elev_$workoutId")
-        deleteSingle(TotalCaloriesBurnedRecord::class, "dfg_totkcal_$workoutId")
-        deleteSingle(ActiveCaloriesBurnedRecord::class, "dfg_kcal_$workoutId")
-        deleteSingle(SpeedRecord::class, "dfg_speed_$workoutId")
-        deleteSingle(PowerRecord::class, "dfg_power_$workoutId")
-        deleteSingle(HeartRateRecord::class, "dfg_hr_$workoutId")
+        deleteOwnIntervalAndSeriesRecords(client, granted, workoutId)
         deleteSingle(Vo2MaxRecord::class, "dfg_vo2_$workoutId")
 
         if (HealthPermission.getWritePermission(StepsRecord::class) in granted &&
@@ -1293,15 +1394,33 @@ object HealthConnectManager {
 
     private fun buildExerciseLaps(
         workout: Workout,
+        sortedSamples: List<com.example.derfuchsgevaltmarsch.core.models.RuckSample>,
         startMs: Long,
         endMs: Long,
     ): List<ExerciseLap> {
-        if (workout.splits.isEmpty()) return emptyList()
+        if (workout.splits.isEmpty() || endMs <= startMs) return emptyList()
+        val sortedSplits = workout.splits.sortedBy { it.index }
+        val hasSampleDist = sortedSamples.any { it.distanceSoFarMeters > 0.0 }
         val laps = mutableListOf<ExerciseLap>()
         var cursorMs = startMs
-        for (split in workout.splits.sortedBy { it.index }) {
-            val durMs = (split.durationSeconds * 1000L).coerceAtLeast(1000L)
-            val lapEndMs = (cursorMs + durMs).coerceAtMost(endMs)
+        var cumulativeDistMeters = 0.0
+
+        for ((idx, split) in sortedSplits.withIndex()) {
+            cumulativeDistMeters += split.distanceMeters.coerceAtLeast(0.0)
+            val isLast = idx == sortedSplits.lastIndex
+            val rawLapEndMs = if (isLast) {
+                endMs
+            } else if (hasSampleDist && cumulativeDistMeters > 0.0) {
+                sortedSamples.firstOrNull {
+                    it.timestampEpochMillis > cursorMs &&
+                        it.distanceSoFarMeters >= cumulativeDistMeters - 1e-3
+                }?.timestampEpochMillis
+                    ?: (cursorMs + (split.durationSeconds * 1000L).coerceAtLeast(1000L))
+            } else {
+                cursorMs + (split.durationSeconds * 1000L).coerceAtLeast(1000L)
+            }
+
+            val lapEndMs = rawLapEndMs.coerceIn(cursorMs, endMs)
             if (lapEndMs > cursorMs) {
                 laps.add(
                     ExerciseLap(
@@ -1315,40 +1434,6 @@ object HealthConnectManager {
             if (cursorMs >= endMs) break
         }
         return laps
-    }
-
-    private fun buildExerciseSegments(
-        startMs: Long,
-        endMs: Long,
-        sortedSamples: List<com.example.derfuchsgevaltmarsch.core.models.RuckSample>,
-    ): List<ExerciseSegment> {
-        val activeSlices = HealthConnectOverlapResolver.buildActiveSegments(startMs, endMs, sortedSamples)
-        if (activeSlices.isEmpty()) return emptyList()
-
-        val segments = mutableListOf<ExerciseSegment>()
-        var prevEndMs: Long? = null
-        for (slice in activeSlices) {
-            if (prevEndMs != null && slice.startEpochMillis > prevEndMs) {
-                segments.add(
-                    ExerciseSegment(
-                        startTime = Instant.ofEpochMilli(prevEndMs),
-                        endTime = Instant.ofEpochMilli(slice.startEpochMillis),
-                        segmentType = ExerciseSegment.EXERCISE_SEGMENT_TYPE_PAUSE,
-                    ),
-                )
-            }
-            if (slice.endEpochMillis > slice.startEpochMillis) {
-                segments.add(
-                    ExerciseSegment(
-                        startTime = Instant.ofEpochMilli(slice.startEpochMillis),
-                        endTime = Instant.ofEpochMilli(slice.endEpochMillis),
-                        segmentType = ExerciseSegment.EXERCISE_SEGMENT_TYPE_WALKING,
-                    ),
-                )
-                prevEndMs = slice.endEpochMillis
-            }
-        }
-        return segments
     }
 
     private fun buildSpeedSamples(
@@ -1395,10 +1480,17 @@ object HealthConnectManager {
         }
     }
 
-    private fun buildWorkoutNotes(workout: Workout): String {
+    private fun buildWorkoutNotes(workout: Workout, pausedDurationSec: Long = 0L): String {
         val parts = mutableListOf<String>()
         parts.add("Pack: ${String.format(Locale.US, "%.1f", workout.packWeightKg)} kg")
         parts.add("Terrain: ${workout.terrain.displayName}")
+        if (pausedDurationSec >= 10L) {
+            val activeMin = workout.durationSeconds / 60L
+            val activeSec = workout.durationSeconds % 60L
+            val pauseMin = pausedDurationSec / 60L
+            val pauseSec = pausedDurationSec % 60L
+            parts.add("Active: ${activeMin}m ${activeSec}s • Paused: ${pauseMin}m ${pauseSec}s")
+        }
         val steps = workout.effectiveTotalSteps()
         if (steps > 0L) parts.add("Steps: $steps")
         val cadence = workout.effectiveAvgCadenceSpm()

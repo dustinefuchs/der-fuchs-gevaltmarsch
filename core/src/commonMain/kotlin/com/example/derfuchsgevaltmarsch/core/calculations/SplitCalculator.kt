@@ -18,15 +18,23 @@ object SplitCalculator {
         val splits = mutableListOf<MileSplit>()
         var currentSplitIndex = 1
         var currentSplitStartDist = samples.first().distanceSoFarMeters
-        var currentSplitStartTime = samples.first().timestampEpochMillis
         var currentSplitStartElevationGain = samples.first().elevationGainSoFarMeters
         var currentSplitStartCalories = samples.first().caloriesPandolfSoFar
+        var activeSplitDurationMs = 0L
 
         var hrSum = 0L
         var sampleCountInSplit = 0
 
         for (i in samples.indices) {
             val sample = samples[i]
+            if (i > 0) {
+                val prev = samples[i - 1]
+                if (!GpsLocationFilter.isSegmentBreakBetween(prev, sample)) {
+                    val deltaMs = (sample.timestampEpochMillis - prev.timestampEpochMillis).coerceAtLeast(0L)
+                    activeSplitDurationMs += deltaMs
+                }
+            }
+
             val distInSplit = sample.distanceSoFarMeters - currentSplitStartDist
             if (sample.heartRate > 0) {
                 hrSum += sample.heartRate
@@ -35,11 +43,11 @@ object SplitCalculator {
 
             val isLast = (i == samples.lastIndex)
             if (distInSplit >= splitUnitMeters || (isLast && distInSplit > 50.0)) {
-                val durationSec = (sample.timestampEpochMillis - currentSplitStartTime) / 1000L
+                val durationSec = (activeSplitDurationMs / 1000L).coerceAtLeast(1L)
                 val distMeters = distInSplit
                 val avgPaceSec = if (distMeters > 0) (durationSec / distMeters) * splitUnitMeters else 0.0
-                val elevGain = sample.elevationGainSoFarMeters - currentSplitStartElevationGain
-                val calories = sample.caloriesPandolfSoFar - currentSplitStartCalories
+                val elevGain = (sample.elevationGainSoFarMeters - currentSplitStartElevationGain).coerceAtLeast(0.0)
+                val calories = (sample.caloriesPandolfSoFar - currentSplitStartCalories).coerceAtLeast(0.0)
                 val avgHr = if (sampleCountInSplit > 0) (hrSum / sampleCountInSplit).toInt() else 0
                 val avgGrade = if (distMeters > 0) (elevGain / distMeters) * 100.0 else 0.0
 
@@ -53,15 +61,15 @@ object SplitCalculator {
                         avgGradePercent = avgGrade,
                         caloriesPandolf = calories,
                         avgHeartRate = avgHr,
-                        elevationGainMeters = elevGain
-                    )
+                        elevationGainMeters = elevGain,
+                    ),
                 )
 
                 currentSplitIndex++
                 currentSplitStartDist = sample.distanceSoFarMeters
-                currentSplitStartTime = sample.timestampEpochMillis
                 currentSplitStartElevationGain = sample.elevationGainSoFarMeters
                 currentSplitStartCalories = sample.caloriesPandolfSoFar
+                activeSplitDurationMs = 0L
                 hrSum = 0L
                 sampleCountInSplit = 0
             }

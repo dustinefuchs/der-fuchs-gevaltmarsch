@@ -89,6 +89,7 @@ final class WatchRuckStore: ObservableObject {
     @Published var currentCoordinate: CLLocationCoordinate2D = defaultOrigin
     @Published var routeCoordinates: [CLLocationCoordinate2D] = []
     @Published var routeSpeedsMps: [Double] = []
+    @Published var routeSegmentBreaks: [Bool] = []
     @Published var savedWatchWorkoutCount: Int = 0
     @Published var pendingSyncWorkoutCount: Int = 0
     @Published var lastCompletedWorkout: Workout? = nil
@@ -98,6 +99,9 @@ final class WatchRuckStore: ObservableObject {
     private var liveSamples: [RuckSample] = []
     private var trackingStartedAtMs: Int64 = 0
     private var lastValidGpsTimestampMs: Int64 = 0
+    private var currentFastSpeedMps: Double = 0.0
+    private var pendingSegmentBreak: Bool = false
+    private var pendingRouteBreak: Bool = false
     private var powerWattsSum: Double = 0.0
     private var powerWattsCount: Int = 0
     private var maxPowerWatts: Double = 0.0
@@ -281,13 +285,11 @@ final class WatchRuckStore: ObservableObject {
         }
         sensorManager.onBarometerPressureHpa = { [weak self] hpa, nowMs in
             Task { @MainActor in
-                guard let self, self.isTracking, !self.useSimulatedGps else { return }
+                guard let self, self.isTracking, !self.isPaused, !self.useSimulatedGps else { return }
                 self.elevationTracker.recordBarometerPressure(pressureHpa: hpa, timestampMillis: nowMs)
                 if self.elevationTracker.hasElevationFix {
                     self.currentElevationMeters = self.elevationTracker.currentElevationMeters
-                    if !self.isPaused {
-                        self.elevationGainMeters = self.elevationTracker.totalElevationGainMeters
-                    }
+                    self.elevationGainMeters = self.elevationTracker.totalElevationGainMeters
                 }
             }
         }
@@ -465,6 +467,8 @@ final class WatchRuckStore: ObservableObject {
         let nowMs = PlatformSupportKt.currentTimeMillis()
         trackingStartedAtMs = nowMs
         lastValidGpsTimestampMs = 0
+        pendingSegmentBreak = false
+        pendingRouteBreak = false
         elapsedSeconds = 0
         distanceMeters = 0.0
         elevationGainMeters = 0.0
@@ -489,16 +493,19 @@ final class WatchRuckStore: ObservableObject {
         stepCadenceTracker.reset()
         autoPauseDetector.reset()
         powerSmoother.reset()
+        currentFastSpeedMps = 0.0
 
         if useSimulatedGps {
             currentCoordinate = Self.defaultOrigin
             routeCoordinates = [Self.defaultOrigin]
             routeSpeedsMps = [1.40]
+            routeSegmentBreaks = [false]
             currentElevationMeters = 1912.0
             hasGpsLock = true
         } else {
             routeCoordinates = []
             routeSpeedsMps = []
+            routeSegmentBreaks = []
             hasGpsLock = false
             sensorManager.startTrackingSensors()
         }
@@ -519,19 +526,44 @@ final class WatchRuckStore: ObservableObject {
 
     func togglePause() {
         guard isTracking else { return }
+        let nowMs = PlatformSupportKt.currentTimeMillis()
         if isPaused {
             isPaused = false
             isManuallyPaused = false
             isAutoPaused = false
+            pendingSegmentBreak = true
+            pendingRouteBreak = true
             autoPauseDetector.onManualResume()
+            gpsFilter.markPauseBoundary(nowMillis: KotlinLong(value: nowMs))
             elevationTracker.markRebaselineOnNextReading()
             stepCadenceTracker.markRebaselineOnNextReading()
-            sensorManager.resumeTrackingSensors()
+            gradeEstimator.reset()
+            powerSmoother.reset()
+            currentFastSpeedMps = 0.0
+            if !useSimulatedGps {
+                hasGpsLock = false
+                sensorManager.resumeTrackingSensors()
+            }
         } else {
             isPaused = true
             isManuallyPaused = true
             isAutoPaused = false
-            sensorManager.pauseTrackingSensors()
+            pendingSegmentBreak = true
+            pendingRouteBreak = true
+            autoPauseDetector.reset()
+            gpsFilter.markPauseBoundary(nowMillis: KotlinLong(value: nowMs))
+            elevationTracker.markRebaselineOnNextReading()
+            stepCadenceTracker.markRebaselineOnNextReading()
+            gradeEstimator.reset()
+            powerSmoother.reset()
+            currentSpeedMps = 0.0
+            currentFastSpeedMps = 0.0
+            currentGradePercent = 0.0
+            currentCadenceSpm = 0.0
+            liveWatts = 0.0
+            if !useSimulatedGps {
+                sensorManager.pauseTrackingSensors()
+            }
         }
     }
 
@@ -594,6 +626,25 @@ final class WatchRuckStore: ObservableObject {
             reportedSpeedMps: reportedSpeed,
             isDirectGnss: true
         )
+
+        // Strict pause invariant: NEVER add distance, elevation, or route points while paused.
+        if isPaused {
+            if isAutoPaused && !isManuallyPaused {
+                let pausedUpdate = gpsFilter.processPausedFix(fix: fix)
+                if pausedUpdate.accepted {
+                    hasGpsLock = true
+                    lastValidGpsTimestampMs = nowMs
+                    currentSpeedMps = pausedUpdate.smoothedSpeedMps
+                    currentCoordinate = CLLocationCoordinate2D(
+                        latitude: pausedUpdate.latitude,
+                        longitude: pausedUpdate.longitude
+                    )
+                    locationUpdateSequence += 1
+                }
+            }
+            return
+        }
+
         let filtered = gpsFilter.processFix(fix: fix)
         guard filtered.accepted else { return }
 
@@ -602,16 +653,18 @@ final class WatchRuckStore: ObservableObject {
         let coord = CLLocationCoordinate2D(latitude: filtered.latitude, longitude: filtered.longitude)
         currentCoordinate = coord
         currentSpeedMps = filtered.smoothedSpeedMps
+        currentFastSpeedMps = filtered.fastSpeedMps
         if !hasHardwareCompassHeading && location.course >= 0 {
             headingDegrees = location.course
         }
         locationUpdateSequence += 1
 
-        if !isPaused {
-            distanceMeters += filtered.addedDistanceMeters
-            routeCoordinates.append(coord)
-            routeSpeedsMps.append(filtered.smoothedSpeedMps)
-        }
+        distanceMeters += filtered.addedDistanceMeters
+        let isBreak = pendingRouteBreak && !routeCoordinates.isEmpty
+        pendingRouteBreak = false
+        routeCoordinates.append(coord)
+        routeSpeedsMps.append(filtered.smoothedSpeedMps)
+        routeSegmentBreaks.append(isBreak)
 
         let vertAcc: KotlinFloat? = location.verticalAccuracy >= 0 ? KotlinFloat(value: Float(location.verticalAccuracy)) : nil
         elevationTracker.recordLocationAltitude(
@@ -623,15 +676,13 @@ final class WatchRuckStore: ObservableObject {
         )
         if elevationTracker.hasElevationFix {
             currentElevationMeters = elevationTracker.currentElevationMeters
-            if !isPaused {
-                elevationGainMeters = elevationTracker.totalElevationGainMeters
-                currentGradePercent = gradeEstimator.update(
-                    timestampMs: nowMs,
-                    totalDistanceMeters: distanceMeters,
-                    elevationMeters: elevationTracker.currentElevationMeters,
-                    currentSpeedMps: filtered.smoothedSpeedMps
-                )
-            }
+            elevationGainMeters = elevationTracker.totalElevationGainMeters
+            currentGradePercent = gradeEstimator.update(
+                timestampMs: nowMs,
+                totalDistanceMeters: distanceMeters,
+                elevationMeters: elevationTracker.relativeElevationMeters,
+                currentSpeedMps: filtered.smoothedSpeedMps
+            )
         }
     }
 
@@ -655,8 +706,11 @@ final class WatchRuckStore: ObservableObject {
                 longitude: currentCoordinate.longitude + dLon
             )
             currentCoordinate = nextCoord
+            let isBreak = pendingRouteBreak && !routeCoordinates.isEmpty
+            pendingRouteBreak = false
             routeCoordinates.append(nextCoord)
             routeSpeedsMps.append(currentSpeedMps)
+            routeSegmentBreaks.append(isBreak)
             locationUpdateSequence += 1
             headingDegrees = (headingDegrees + 1.5).truncatingRemainder(dividingBy: 360.0)
             currentCadenceSpm = 114.0
@@ -673,11 +727,30 @@ final class WatchRuckStore: ObservableObject {
                 if eval.action == .autoPause {
                     isAutoPaused = true
                     isPaused = true
+                    pendingSegmentBreak = true
+                    pendingRouteBreak = true
+                    gpsFilter.markPauseBoundary(nowMillis: KotlinLong(value: nowMs))
+                    elevationTracker.markRebaselineOnNextReading()
+                    stepCadenceTracker.markRebaselineOnNextReading()
+                    gradeEstimator.reset()
+                    powerSmoother.reset()
+                    currentSpeedMps = 0.0
+                    currentFastSpeedMps = 0.0
+                    currentGradePercent = 0.0
+                    currentCadenceSpm = 0.0
+                    liveWatts = 0.0
                 } else if eval.action == .autoResume {
                     isAutoPaused = false
                     isPaused = false
+                    pendingSegmentBreak = true
+                    pendingRouteBreak = true
+                    hasGpsLock = false
+                    gpsFilter.markPauseBoundary(nowMillis: KotlinLong(value: nowMs))
                     elevationTracker.markRebaselineOnNextReading()
                     stepCadenceTracker.markRebaselineOnNextReading()
+                    gradeEstimator.reset()
+                    powerSmoother.reset()
+                    currentFastSpeedMps = 0.0
                 }
             }
             guard !isPaused else { return }
@@ -694,7 +767,16 @@ final class WatchRuckStore: ObservableObject {
             terrain: terrain,
             metCalibration: metCalibration
         )
-        liveWatts = powerSmoother.update(timestampMs: nowMs, rawPowerWatts: rawWatts)
+        let gaugeSpeed = useSimulatedGps ? currentSpeedMps : currentFastSpeedMps
+        let responsiveWatts = PandolfCalculator.shared.calculateMetabolicRateWatts(
+            bodyWeightKg: activeProfile.userBodyWeightKg,
+            packWeightKg: packWeightKg,
+            speedMetersPerSec: gaugeSpeed,
+            gradePercent: currentGradePercent,
+            terrain: terrain,
+            metCalibration: metCalibration
+        )
+        liveWatts = powerSmoother.update(timestampMs: nowMs, rawPowerWatts: responsiveWatts)
         caloriesPandolfKcal += PandolfCalculator.shared.wattsToCalories(watts: rawWatts, durationSeconds: 1.0)
         powerWattsSum += rawWatts
         powerWattsCount += 1
@@ -718,6 +800,14 @@ final class WatchRuckStore: ObservableObject {
         if hasGpsLock {
             let paceKm = currentSpeedMps > 0.1 ? (1000.0 / currentSpeedMps) : 0.0
             let paceMi = currentSpeedMps > 0.1 ? (1609.344 / currentSpeedMps) : 0.0
+            var sampleExtra: [String: KotlinDouble] = [:]
+            if pendingSegmentBreak && GpsLocationFilter.companion.isValidCoordinate(
+                latitude: currentCoordinate.latitude,
+                longitude: currentCoordinate.longitude
+            ) {
+                pendingSegmentBreak = false
+                sampleExtra[MetricKeys.shared.SEGMENT_BREAK] = KotlinDouble(value: 1.0)
+            }
             liveSamples.append(
                 RuckSample(
                     timestampEpochMillis: nowMs,
@@ -736,7 +826,7 @@ final class WatchRuckStore: ObservableObject {
                     stepsSoFar: stepCadenceTracker.totalSteps,
                     cadenceSpm: stepCadenceTracker.currentCadenceSpm(nowMillis: nowMs),
                     powerWatts: rawWatts,
-                    extraMetrics: [:]
+                    extraMetrics: sampleExtra
                 )
             )
         }
