@@ -12,140 +12,180 @@ struct HistoryView: View {
 
     var body: some View {
         NavigationStack {
-            ZStack {
-                palette.background.ignoresSafeArea()
-
-                ScrollView {
-                    LazyVStack(spacing: 12) {
-                        if let watchStatus = store.watchSyncStatusMessage {
-                            watchSyncStatusBanner(watchStatus)
-                        }
-
-                        if let status = store.healthKitStatusMessage {
-                            healthKitStatusBanner(status)
-                        }
-
-                        ProgressionCardView(
-                            workouts: store.workouts,
-                            activeProfile: store.activeProfile,
-                            units: store.units,
-                            palette: palette
-                        )
-
-                        ForEach(store.historyDisplayItems, id: \.stableKey) { item in
-                            if let single = item as? HistoryDisplayItemSingle {
-                                workoutCard(single.workout, roleBadge: nil)
-                                    .onTapGesture { selectedWorkout = single.workout }
-                                    .contextMenu { workoutContextMenu(for: single.workout) }
-                            } else if let stack = item as? HistoryDisplayItemMergedStack {
-                                mergedStackView(stack)
-                            }
-                        }
-                    }
-                    .padding(16)
+            historyContent
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { historyToolbar }
+                .sheet(item: selectedWorkoutBinding) { wrapper in
+                    WorkoutDetailSheet(workout: wrapper.workout, palette: palette)
+                        .environmentObject(store)
                 }
-            }
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .principal) {
-                    HStack(spacing: 8) {
-                        AppHeaderIconBadge(palette: palette, size: 26)
-                        Text("History")
-                            .font(.headline.weight(.bold))
-                            .foregroundStyle(palette.primaryText)
-                    }
+                .sheet(item: pendingConflictBinding) { wrapper in
+                    ConflictRectificationSheet(cluster: wrapper.cluster, palette: palette)
+                        .environmentObject(store)
                 }
-
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    if store.watchBridge.isCompanionPairedAndInstalled {
-                        Button {
-                            store.requestWatchSync()
-                        } label: {
-                            Image(systemName: "applewatch.radiowaves.left.and.right")
-                                .foregroundStyle(store.watchBridge.isReachable ? palette.compassNorthGreen : palette.secondaryText)
-                        }
-                        .accessibilityLabel("Sync with Apple Watch")
+                .sheet(item: mergeSourceBinding) { wrapper in
+                    ManualMergePickerSheet(sourceWorkout: wrapper.workout, palette: palette)
+                        .environmentObject(store)
+                }
+                .alert(
+                    "Short Ruck Held",
+                    isPresented: pendingShortPresentedBinding,
+                    presenting: store.pendingShortCluster
+                ) { cluster in
+                    Button("Keep Local", role: .cancel) {
+                        store.pendingShortCluster = nil
                     }
-
-                    Button {
-                        Task { await store.syncAllUnsentWorkoutsToAppleHealth() }
-                    } label: {
-                        if store.isSyncingHealthKit {
-                            ProgressView()
-                                .tint(palette.accent)
-                        } else {
-                            Label("Sync Apple Health", systemImage: "heart.text.square")
-                                .foregroundStyle(palette.accent)
+                    Button("Send Anyway") {
+                        let targetId = cluster.primaryId
+                        store.pendingShortCluster = nil
+                        Task {
+                            await store.syncWorkoutToAppleHealth(workoutId: targetId, allowShortOverride: true)
                         }
                     }
-                    .disabled(store.isSyncingHealthKit)
+                } message: { cluster in
+                    Text(shortRuckHeldMessage(for: cluster))
                 }
-            }
-            .sheet(item: Binding(
-                get: { selectedWorkout.map(WorkoutSelection.init) },
-                set: { selectedWorkout = $0?.workout }
-            )) { wrapper in
-                WorkoutDetailSheet(workout: wrapper.workout, palette: palette)
-                    .environmentObject(store)
-            }
-            .sheet(item: Binding(
-                get: { store.pendingConflictCluster.map(ConflictClusterSelection.init) },
-                set: { if $0 == nil { store.pendingConflictCluster = nil } }
-            )) { wrapper in
-                ConflictRectificationSheet(cluster: wrapper.cluster, palette: palette)
-                    .environmentObject(store)
-            }
-            .sheet(item: Binding(
-                get: { mergeSourceWorkout.map(WorkoutSelection.init) },
-                set: { mergeSourceWorkout = $0?.workout }
-            )) { wrapper in
-                ManualMergePickerSheet(sourceWorkout: wrapper.workout, palette: palette)
-                    .environmentObject(store)
-            }
-            .alert(
-                "Short Ruck Held",
-                isPresented: Binding(
-                    get: { store.pendingShortCluster != nil },
-                    set: { if !$0 { store.pendingShortCluster = nil } }
-                ),
-                presenting: store.pendingShortCluster
-            ) { cluster in
-                Button("Keep Local", role: .cancel) {
-                    store.pendingShortCluster = nil
+                .alert(
+                    "Delete Workout?",
+                    isPresented: deletePresentedBinding,
+                    presenting: workoutToDelete
+                ) { workout in
+                    Button("Cancel", role: .cancel) { workoutToDelete = nil }
+                    Button("Delete", role: .destructive) {
+                        store.deleteWorkout(id: workout.id)
+                        workoutToDelete = nil
+                    }
+                } message: { workout in
+                    Text(deleteWorkoutMessage(for: workout))
                 }
-                Button("Send Anyway") {
-                    let targetId = cluster.primaryId
-                    store.pendingShortCluster = nil
-                    Task {
-                        await store.syncWorkoutToAppleHealth(workoutId: targetId, allowShortOverride: true)
+        }
+    }
+
+    private var selectedWorkoutBinding: Binding<WorkoutSelection?> {
+        Binding(
+            get: { selectedWorkout.map(WorkoutSelection.init) },
+            set: { selectedWorkout = $0?.workout }
+        )
+    }
+
+    private var pendingConflictBinding: Binding<ConflictClusterSelection?> {
+        Binding(
+            get: { store.pendingConflictCluster.map(ConflictClusterSelection.init) },
+            set: { if $0 == nil { store.pendingConflictCluster = nil } }
+        )
+    }
+
+    private var mergeSourceBinding: Binding<WorkoutSelection?> {
+        Binding(
+            get: { mergeSourceWorkout.map(WorkoutSelection.init) },
+            set: { mergeSourceWorkout = $0?.workout }
+        )
+    }
+
+    private var pendingShortPresentedBinding: Binding<Bool> {
+        Binding(
+            get: { store.pendingShortCluster != nil },
+            set: { if !$0 { store.pendingShortCluster = nil } }
+        )
+    }
+
+    private var deletePresentedBinding: Binding<Bool> {
+        Binding(
+            get: { workoutToDelete != nil },
+            set: { if !$0 { workoutToDelete = nil } }
+        )
+    }
+
+    private var historyContent: some View {
+        ZStack {
+            palette.background.ignoresSafeArea()
+
+            ScrollView {
+                LazyVStack(spacing: 12) {
+                    if let watchStatus = store.watchSyncStatusMessage {
+                        watchSyncStatusBanner(watchStatus)
+                    }
+
+                    if let status = store.healthKitStatusMessage {
+                        healthKitStatusBanner(status)
+                    }
+
+                    ProgressionCardView(
+                        workouts: store.workouts,
+                        activeProfile: store.activeProfile,
+                        units: store.units,
+                        palette: palette
+                    )
+
+                    ForEach(store.historyDisplayItems, id: \.stableKey) { item in
+                        historyDisplayItemView(item)
                     }
                 }
-            } message: { cluster in
-                let dist = UnitFormatter.shared.formatDistance(
-                    meters: cluster.primaryGpsWorkout.distanceMeters,
-                    unit: store.units.distanceUnit
-                )
-                let dur = store.formatElapsed(cluster.primaryGpsWorkout.durationSeconds)
-                Text("This ruck (\(dist), \(dur)) is under 2 minutes or 100 m and was held back automatically. Send it to Apple Health anyway?")
-            }
-            .alert(
-                "Delete Workout?",
-                isPresented: Binding(
-                    get: { workoutToDelete != nil },
-                    set: { if !$0 { workoutToDelete = nil } }
-                ),
-                presenting: workoutToDelete
-            ) { workout in
-                Button("Cancel", role: .cancel) { workoutToDelete = nil }
-                Button("Delete", role: .destructive) {
-                    store.deleteWorkout(id: workout.id)
-                    workoutToDelete = nil
-                }
-            } message: { workout in
-                let dist = UnitFormatter.shared.formatDistance(meters: workout.distanceMeters, unit: store.units.distanceUnit)
-                Text("Permanently remove this \(dist) ruck from local storage?")
+                .padding(16)
             }
         }
+    }
+
+    @ViewBuilder
+    private func historyDisplayItemView(_ item: HistoryDisplayItem) -> some View {
+        if let single = item as? HistoryDisplayItemSingle {
+            workoutCard(single.workout, roleBadge: nil)
+                .onTapGesture { selectedWorkout = single.workout }
+                .contextMenu { workoutContextMenu(for: single.workout) }
+        } else if let stack = item as? HistoryDisplayItemMergedStack {
+            mergedStackView(stack)
+        }
+    }
+
+    @ToolbarContentBuilder
+    private var historyToolbar: some ToolbarContent {
+        ToolbarItem(placement: .principal) {
+            HStack(spacing: 8) {
+                AppHeaderIconBadge(palette: palette, size: 26)
+                Text("History")
+                    .font(.headline.weight(.bold))
+                    .foregroundStyle(palette.primaryText)
+            }
+        }
+
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            if store.watchBridge.isCompanionPairedAndInstalled {
+                Button {
+                    store.requestWatchSync()
+                } label: {
+                    Image(systemName: "applewatch.radiowaves.left.and.right")
+                        .foregroundStyle(store.watchBridge.isReachable ? palette.compassNorthGreen : palette.secondaryText)
+                }
+                .accessibilityLabel("Sync with Apple Watch")
+            }
+
+            Button {
+                Task { await store.syncAllUnsentWorkoutsToAppleHealth() }
+            } label: {
+                if store.isSyncingHealthKit {
+                    ProgressView()
+                        .tint(palette.accent)
+                } else {
+                    Label("Sync Apple Health", systemImage: "heart.text.square")
+                        .foregroundStyle(palette.accent)
+                }
+            }
+            .disabled(store.isSyncingHealthKit)
+        }
+    }
+
+    private func shortRuckHeldMessage(for cluster: OverlapCluster) -> String {
+        let dist = UnitFormatter.shared.formatDistance(
+            meters: cluster.primaryGpsWorkout.distanceMeters,
+            unit: store.units.distanceUnit
+        )
+        let dur = store.formatElapsed(cluster.primaryGpsWorkout.durationSeconds)
+        return "This ruck (\(dist), \(dur)) is under 2 minutes or 100 m and was held back automatically. Send it to Apple Health anyway?"
+    }
+
+    private func deleteWorkoutMessage(for workout: Workout) -> String {
+        let dist = UnitFormatter.shared.formatDistance(meters: workout.distanceMeters, unit: store.units.distanceUnit)
+        return "Permanently remove this \(dist) ruck from local storage?"
     }
 
     private func watchSyncStatusBanner(_ message: String) -> some View {
