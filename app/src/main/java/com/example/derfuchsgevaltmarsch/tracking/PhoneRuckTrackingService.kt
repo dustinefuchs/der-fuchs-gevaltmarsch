@@ -347,7 +347,7 @@ class PhoneRuckTrackingService : Service(), SensorEventListener {
     @Volatile
     private var autoPauseEnabled: Boolean = true
     @Volatile
-    private var demTerrainSlopeEnabled: Boolean = true
+    private var demTerrainSlopeEnabled: Boolean = false
     private var isAutoPausedSession: Boolean = false
     @Volatile
     private var pendingSegmentBreak: Boolean = false
@@ -535,8 +535,15 @@ class PhoneRuckTrackingService : Service(), SensorEventListener {
 
     fun setDemTerrainSlopeEnabled(enabled: Boolean) {
         demTerrainSlopeEnabled = enabled
-        if (enabled && gpsFilter.hasValidFix) {
-            demTileCache.prefetchAround(gpsFilter.currentLatitude, gpsFilter.currentLongitude)
+        if (enabled) {
+            if (gpsFilter.hasValidFix) {
+                demTileCache.prefetchAround(gpsFilter.currentLatitude, gpsFilter.currentLongitude)
+            }
+        } else {
+            val fallbackSource = if (hasBarometerSensor) SlopeSource.BAROMETER else SlopeSource.GPS
+            if (_liveMetrics.value.slopeSource == SlopeSource.DEM) {
+                _liveMetrics.value = _liveMetrics.value.copy(slopeSource = fallbackSource)
+            }
         }
     }
 

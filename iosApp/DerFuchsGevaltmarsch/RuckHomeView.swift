@@ -198,7 +198,33 @@ struct RuckHomeView: View {
     private var powerGaugeCard: some View {
         let maxWatts = 1118.55 // 1.50 hp full-scale
         let fraction = min(1.0, max(0.0, store.currentSmoothedWatts / maxWatts))
-        let isDemActive = store.slopeSource == .dem && !store.useSimulatedGps
+        let isDemEnabled = store.profileState.isDemTerrainSlopeEnabled
+        let isDemActive = isDemEnabled && store.slopeSource == .dem && !store.useSimulatedGps
+        let slopeBadgeLabel: String = {
+            if isDemEnabled && isDemActive {
+                return "DEM • EXP ⇄"
+            } else if isDemEnabled {
+                return "DEM→\(store.slopeSource.shortBadge) ⇄"
+            } else {
+                return "\(store.slopeSource.shortBadge) ⇄"
+            }
+        }()
+        let slopeBadgeFg: Color = {
+            if isDemActive {
+                return palette.isRedNightVision ? palette.accent : .green
+            } else if isDemEnabled {
+                return palette.isRedNightVision ? palette.accent : .orange
+            } else {
+                return palette.secondaryText
+            }
+        }()
+        let slopeBadgeBorder: Color = {
+            if isDemEnabled {
+                return slopeBadgeFg.opacity(0.55)
+            } else {
+                return palette.cardBorder
+            }
+        }()
 
         return VStack(spacing: 10) {
             HStack {
@@ -207,16 +233,22 @@ struct RuckHomeView: View {
                         .font(.caption.weight(.bold))
                         .foregroundStyle(palette.secondaryText)
                     if !store.useSimulatedGps {
-                        Text(store.slopeSource.shortBadge)
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(isDemActive ? (palette.isRedNightVision ? palette.accent : .green) : palette.secondaryText)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1.5)
-                            .background(
-                                (isDemActive ? (palette.isRedNightVision ? palette.accent : Color.green) : palette.secondaryText)
-                                    .opacity(0.16)
-                            )
-                            .cornerRadius(4)
+                        Button {
+                            store.setDemTerrainSlopeEnabled(!isDemEnabled)
+                        } label: {
+                            Text(slopeBadgeLabel)
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(slopeBadgeFg)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2.5)
+                                .background(slopeBadgeFg.opacity(0.16))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6)
+                                        .stroke(slopeBadgeBorder, lineWidth: 1)
+                                )
+                                .cornerRadius(6)
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
                 Spacer()
@@ -267,6 +299,17 @@ struct RuckHomeView: View {
             HStack {
                 Text("0")
                 Spacer()
+                if !store.useSimulatedGps {
+                    Text(
+                        isDemEnabled
+                            ? "DEM Experimental • Tap to switch"
+                            : "Tap \(store.slopeSource.shortBadge) for DEM (Exp)"
+                    )
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(isDemEnabled ? slopeBadgeFg : palette.secondaryText.opacity(0.85))
+                    .lineLimit(1)
+                    Spacer()
+                }
                 Text(store.isImperialPowerDisplay ? "1.50 hp max" : "1119 W max")
             }
             .font(.caption2)

@@ -406,7 +406,8 @@ data class ProfileStoreState(
     // Stored as opt-out booleans so legacy JSON without these keys defaults safely to false (features ON)
     val disablePaceDriftVibration: Boolean = false,
     val disableAutoPause: Boolean = false,
-    val disableDemTerrainSlope: Boolean = false,
+    // Stored as an opt-in boolean so fresh installs and legacy JSON default safely to false (Experimental DEM OFF)
+    val enableDemTerrainSlope: Boolean = false,
     val legalAgreementAcceptedVersion: Int = 0,
     val legalAgreementAcceptedAtEpochMillis: Long = 0L,
     val updatedAtEpochMillis: Long = 0L,
@@ -418,7 +419,7 @@ data class ProfileStoreState(
         get() = !disableAutoPause
 
     val isDemTerrainSlopeEnabled: Boolean
-        get() = !disableDemTerrainSlope
+        get() = enableDemTerrainSlope
 
     val hasAcceptedCurrentLegalAgreement: Boolean
         get() = legalAgreementAcceptedVersion >= LegalDocuments.CURRENT_AGREEMENT_VERSION

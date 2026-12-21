@@ -484,18 +484,18 @@ fun SettingsScreen(
                                 fontWeight = FontWeight.Bold,
                             )
                             Text(
-                                text = "FASTER POWER",
+                                text = "EXPERIMENTAL",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary,
+                                color = MaterialTheme.colorScheme.tertiary,
                             )
                         }
                         Spacer(modifier = Modifier.height(3.dp))
                         Text(
                             text = if (profileState.isDemTerrainSlopeEnabled) {
-                                "ON (Default) — Uses cached open-source DTED/DEM elevation tiles along your direction of travel for near-instant Power Meter response, falling back automatically to barometer/GPS slope when offline or on bridges."
+                                "ON (Experimental) — Uses cached open-source DTED/DEM elevation tiles along your direction of travel for faster Power Meter slope response, falling back automatically to barometer/GPS slope when offline or on bridges. Note: DEM mode is phone-only and not implemented on watches at this time."
                             } else {
-                                "OFF — Uses barometer and GPS altitude slope estimation only (no terrain elevation tile fetches)."
+                                "OFF (Default) — Uses barometer and GPS altitude slope estimation only (no terrain elevation tile fetches). Experimental phone-only feature — not implemented on watches at this time."
                             },
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,

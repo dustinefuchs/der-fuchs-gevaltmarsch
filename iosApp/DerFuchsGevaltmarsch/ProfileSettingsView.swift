@@ -127,14 +127,14 @@ struct ProfileSettingsView: View {
                         Text("Terrain DEM Slope (DTED)")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(palette.primaryText)
-                        Text("FASTER POWER")
+                        Text("EXPERIMENTAL")
                             .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(palette.accent)
+                            .foregroundStyle(palette.isRedNightVision ? palette.accent : .orange)
                     }
                     Text(
                         store.profileState.isDemTerrainSlopeEnabled
-                            ? "ON (Default) — Uses cached open-source DTED/DEM elevation tiles along your direction of travel for near-instant Power Meter response, falling back automatically to barometer/GPS slope when offline or on bridges."
-                            : "OFF — Uses barometer and GPS altitude slope estimation only (no terrain elevation tile fetches)."
+                            ? "ON (Experimental) — Uses cached open-source DTED/DEM elevation tiles along your direction of travel for faster Power Meter slope response, falling back automatically to barometer/GPS slope when offline or on bridges. Note: DEM mode is phone-only and not implemented on watches at this time."
+                            : "OFF (Default) — Uses barometer and GPS altitude slope estimation only (no terrain elevation tile fetches). Experimental phone-only feature — not implemented on watches at this time."
                     )
                     .font(.caption2)
                     .foregroundStyle(palette.secondaryText)

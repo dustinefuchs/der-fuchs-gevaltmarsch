@@ -1508,8 +1508,12 @@ final class RuckAppStore: ObservableObject {
 
     func setDemTerrainSlopeEnabled(_ enabled: Bool) {
         profileState = profileStorage.updateDemTerrainSlopeEnabled(enabled: enabled)
-        if enabled && hasGpsLock && !useSimulatedGps {
-            demTileCache.prefetchAround(latitude: currentCoordinate.latitude, longitude: currentCoordinate.longitude)
+        if enabled {
+            if hasGpsLock && !useSimulatedGps {
+                demTileCache.prefetchAround(latitude: currentCoordinate.latitude, longitude: currentCoordinate.longitude)
+            }
+        } else if slopeSource == .dem {
+            slopeSource = sensorManager.isBarometerActive ? .barometer : .gps
         }
         pushProfileStateToWatch()
     }

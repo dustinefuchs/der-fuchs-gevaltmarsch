@@ -128,6 +128,7 @@ fun PhoneRecordRuckScreen(
     onRequestBackgroundLocation: () -> Unit = {},
     onMapTypeChange: (MapTypePreference) -> Unit,
     onOpenSettings: () -> Unit,
+    onUpdateDemTerrainSlopeEnabled: (Boolean) -> Unit = {},
     onStartHrScan: () -> Unit,
     onStopHrScan: () -> Unit,
     onConnectHrMonitor: (address: String, name: String) -> Unit,
@@ -273,6 +274,10 @@ fun PhoneRecordRuckScreen(
                     hideEmbeddedMap = isFullScreenMap,
                     onEnterFullScreenMap = { isFullScreenMap = true },
                     onMapTypeChange = onMapTypeChange,
+                    isDemTerrainSlopeEnabled = profileState.isDemTerrainSlopeEnabled,
+                    onToggleDemTerrainSlope = {
+                        onUpdateDemTerrainSlopeEnabled(!profileState.isDemTerrainSlopeEnabled)
+                    },
                     onEnterPocketLock = { onTogglePocketLock(true) },
                     onOpenPowerSaverSettings = onOpenPowerSaverSettings,
                     onDisconnectHrMonitor = onDisconnectHrMonitor,
@@ -1041,6 +1046,8 @@ private fun PhoneActiveTrackingContent(
     hideEmbeddedMap: Boolean,
     onEnterFullScreenMap: () -> Unit,
     onMapTypeChange: (MapTypePreference) -> Unit,
+    isDemTerrainSlopeEnabled: Boolean,
+    onToggleDemTerrainSlope: () -> Unit,
     onEnterPocketLock: () -> Unit,
     onOpenPowerSaverSettings: () -> Unit,
     onDisconnectHrMonitor: () -> Unit,
@@ -1300,6 +1307,8 @@ private fun PhoneActiveTrackingContent(
             powerWatts = if (trackingState == PhoneTrackingState.TRACKING) liveMetrics.currentPowerWatts else 0.0,
             terrainName = liveMetrics.terrain.displayName,
             slopeSource = liveMetrics.slopeSource,
+            isDemEnabled = isDemTerrainSlopeEnabled,
+            onToggleDemEnabled = onToggleDemTerrainSlope,
             useImperialHp = units.distanceUnit == DistanceUnit.MILES,
             showHr = liveMetrics.isExternalHrSynced && liveMetrics.currentHeartRate > 0,
             heartRateBpm = liveMetrics.currentHeartRate,
@@ -2310,6 +2319,8 @@ internal fun ActiveRuckPowerGaugeCard(
     isRedNv: Boolean,
     modifier: Modifier = Modifier,
     slopeSource: SlopeSource = SlopeSource.BAROMETER,
+    isDemEnabled: Boolean = false,
+    onToggleDemEnabled: (() -> Unit)? = null,
 ) {
     val gaugeState = remember(powerWatts, useImperialHp) {
         PhoneCompassAndScaleMath.computePowerGaugeState(
@@ -2330,18 +2341,34 @@ internal fun ActiveRuckPowerGaugeCard(
     val primaryCol = if (isRedNv) Color(0xFFFF5252) else MaterialTheme.colorScheme.onSurface
     val accentCol = if (isRedNv) Color(0xFFFF3B30) else MaterialTheme.colorScheme.primary
     val hrColor = if (isRedNv) Color(0xFFFF3B30) else Color(0xFFFF453A)
-    val isDemActive = slopeSource == SlopeSource.DEM
+    val isDemActive = isDemEnabled && slopeSource == SlopeSource.DEM
+    val slopeBadgeLabel = when {
+        isDemEnabled && isDemActive -> "DEM • EXP ⇄"
+        isDemEnabled -> "DEM→${slopeSource.shortBadge} ⇄"
+        else -> "${slopeSource.shortBadge} ⇄"
+    }
     val slopeBadgeBg = when {
         isRedNv && isDemActive -> Color(0xFF3A0C0C)
+        isRedNv && isDemEnabled -> Color(0xFF2E0A0A)
         isRedNv -> Color(0xFF220707)
         isDemActive -> Color(0xFF00E676).copy(alpha = 0.16f)
+        isDemEnabled -> Color(0xFFFF9100).copy(alpha = 0.16f)
         else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.12f)
     }
     val slopeBadgeFg = when {
         isRedNv && isDemActive -> Color(0xFFFF6E6E)
+        isRedNv && isDemEnabled -> Color(0xFFFF5252)
         isRedNv -> Color(0xFFB84A4A)
         isDemActive -> Color(0xFF00E676)
+        isDemEnabled -> Color(0xFFFF9100)
         else -> labelCol
+    }
+    val slopeBadgeBorder = when {
+        isRedNv && isDemEnabled -> Color(0xFF8C2323)
+        isRedNv -> Color(0xFF5A1616)
+        isDemActive -> Color(0xFF00E676).copy(alpha = 0.5f)
+        isDemEnabled -> Color(0xFFFF9100).copy(alpha = 0.5f)
+        else -> MaterialTheme.colorScheme.outlineVariant
     }
 
     val arcColors = if (isRedNv) {
@@ -2389,15 +2416,23 @@ internal fun ActiveRuckPowerGaugeCard(
                         color = labelCol,
                     )
                     Text(
-                        text = slopeSource.shortBadge,
+                        text = slopeBadgeLabel,
                         fontSize = 9.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 0.5.sp,
                         color = slopeBadgeFg,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
+                            .clip(RoundedCornerShape(6.dp))
                             .background(slopeBadgeBg)
-                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                            .border(1.dp, slopeBadgeBorder, RoundedCornerShape(6.dp))
+                            .then(
+                                if (onToggleDemEnabled != null) {
+                                    Modifier.clickable(onClick = onToggleDemEnabled)
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            .padding(horizontal = 7.dp, vertical = 2.dp),
                     )
                 }
                 Text(
@@ -2513,12 +2548,25 @@ internal fun ActiveRuckPowerGaugeCard(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     text = "0",
                     fontSize = 10.sp,
                     color = labelCol,
                 )
+                if (onToggleDemEnabled != null) {
+                    Text(
+                        text = if (isDemEnabled) {
+                            "DEM Experimental • Tap to switch"
+                        } else {
+                            "Tap ${slopeSource.shortBadge} for DEM (Exp)"
+                        },
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = if (isDemEnabled) slopeBadgeFg else labelCol.copy(alpha = 0.85f),
+                    )
+                }
                 Text(
                     text = if (useImperialHp) "1.50 hp max" else "1119 W max",
                     fontSize = 10.sp,

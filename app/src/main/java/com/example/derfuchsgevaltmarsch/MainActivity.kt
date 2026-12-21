@@ -1010,7 +1010,7 @@ class MainActivity : ComponentActivity() {
         }
 
         // Keep bound phone tracking service synchronized with Auto-Pause & DEM Terrain Slope settings
-        LaunchedEffect(service, profileState.disableAutoPause, profileState.disableDemTerrainSlope) {
+        LaunchedEffect(service, profileState.disableAutoPause, profileState.enableDemTerrainSlope) {
             service?.setAutoPauseEnabled(profileState.isAutoPauseEnabled)
             service?.setDemTerrainSlopeEnabled(profileState.isDemTerrainSlopeEnabled)
         }
@@ -1164,6 +1164,12 @@ class MainActivity : ComponentActivity() {
                     onOpenSettings = {
                         returnScreenFromSettings = AppScreen.RecordRuck
                         currentScreen = AppScreen.Settings
+                    },
+                    onUpdateDemTerrainSlopeEnabled = { enabled ->
+                        val next = profileStorage.updateDemTerrainSlopeEnabled(enabled)
+                        onProfileStateChanged(next)
+                        trackingService?.setDemTerrainSlopeEnabled(enabled)
+                        ProfileSyncSender.syncToWear(applicationContext, next, profileStorage)
                     },
                     onStartHrScan = { requestBleHrScan() },
                     onStopHrScan = { trackingService?.stopHrScan() },

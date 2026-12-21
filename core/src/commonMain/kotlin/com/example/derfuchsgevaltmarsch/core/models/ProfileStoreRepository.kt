@@ -290,7 +290,7 @@ open class ProfileStoreRepository(
         val current = loadState()
         return saveState(
             current.copy(
-                disableDemTerrainSlope = !enabled,
+                enableDemTerrainSlope = enabled,
                 updatedAtEpochMillis = currentTimeMillis(),
             ),
         )

@@ -418,20 +418,29 @@ class TerrainDemSlopeEngineTest {
     }
 
     @Test
-    fun demTerrainSlopePreferenceDefaultsOnAndPersistsToggle() {
+    fun demTerrainSlopePreferenceDefaultsOffAndPersistsToggle() {
         val repo = ProfileStoreRepository(InMemoryStore())
         val initial = repo.loadState()
-        assertTrue(initial.isDemTerrainSlopeEnabled, "DEM terrain slope must default ON")
+        assertFalse(initial.isDemTerrainSlopeEnabled, "Experimental DEM terrain slope must default OFF")
+
+        val enabled = repo.updateDemTerrainSlopeEnabled(true)
+        assertTrue(enabled.isDemTerrainSlopeEnabled)
+        assertTrue(repo.loadState().isDemTerrainSlopeEnabled)
 
         val disabled = repo.updateDemTerrainSlopeEnabled(false)
         assertFalse(disabled.isDemTerrainSlopeEnabled)
         assertFalse(repo.loadState().isDemTerrainSlopeEnabled)
 
-        val reEnabled = repo.updateDemTerrainSlopeEnabled(true)
-        assertTrue(reEnabled.isDemTerrainSlopeEnabled)
-        assertTrue(repo.loadState().isDemTerrainSlopeEnabled)
-
-        // Legacy ProfileStoreState JSON without `disableDemTerrainSlope` must default ON
-        assertTrue(ProfileStoreState.defaultState().isDemTerrainSlopeEnabled)
+        // Default state and legacy JSON containing old `disableDemTerrainSlope` key must default OFF
+        assertFalse(ProfileStoreState.defaultState().isDemTerrainSlopeEnabled)
+        val legacyStore = InMemoryStore().apply {
+            val baseJson = repo.toJson(ProfileStoreState.defaultState())
+            val legacyJson = baseJson.replace("\"enableDemTerrainSlope\":false", "\"disableDemTerrainSlope\":false")
+            putString(ProfileStoreRepository.KEY_PROFILES_JSON, legacyJson)
+        }
+        assertFalse(
+            ProfileStoreRepository(legacyStore).loadState().isDemTerrainSlopeEnabled,
+            "Legacy ProfileStoreState JSON without enableDemTerrainSlope must default OFF",
+        )
     }
 }
