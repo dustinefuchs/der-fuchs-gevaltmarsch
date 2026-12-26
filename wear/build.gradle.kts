@@ -3,12 +3,16 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+base {
+    archivesName.set("DerFuchsGewaltmarsch-Wear")
+}
+
 android {
-    namespace = "com.example.derfuchsgevaltmarsch.wear"
+    namespace = "com.example.derfuchsgewaltmarsch.wear"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.example.derfuchsgevaltmarsch"
+        applicationId = "com.example.derfuchsgewaltmarsch"
         minSdk = 30
         targetSdk = 35
         versionCode = 1

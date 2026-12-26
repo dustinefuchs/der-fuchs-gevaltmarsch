@@ -1,0 +1,667 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		C10000000000000000000011 /* DerFuchsGewaltmarschApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000011 /* DerFuchsGewaltmarschApp.swift */; };
+		C10000000000000000000012 /* RuckTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000012 /* RuckTheme.swift */; };
+		C10000000000000000000013 /* RuckAppStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000013 /* RuckAppStore.swift */; };
+		C10000000000000000000014 /* RuckHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000014 /* RuckHomeView.swift */; };
+		C10000000000000000000015 /* HistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000015 /* HistoryView.swift */; };
+		C10000000000000000000016 /* ProfileSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000016 /* ProfileSettingsView.swift */; };
+		C1000000000000000000001A /* RuckMapView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000001A /* RuckMapView.swift */; };
+		C1000000000000000000001B /* PhoneHalfCompassHudView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000001B /* PhoneHalfCompassHudView.swift */; };
+		C1000000000000000000001C /* WorkoutDetailRouteMapView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000001C /* WorkoutDetailRouteMapView.swift */; };
+		C10000000000000000000044 /* WorkoutProfileChartsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000044 /* WorkoutProfileChartsView.swift */; };
+		C10000000000000000000045 /* ProgressionCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000045 /* ProgressionCardView.swift */; };
+		C10000000000000000000046 /* LegalDocumentsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000046 /* LegalDocumentsView.swift */; };
+		C1000000000000000000001D /* AppleSensorManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000001D /* AppleSensorManager.swift */; };
+		C1000000000000000000001E /* LocalWorkoutStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000041 /* LocalWorkoutStore.swift */; };
+		C1000000000000000000001F /* HealthKitManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000001E /* HealthKitManager.swift */; };
+		C10000000000000000000042 /* AppleWatchConnectivityBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000042 /* AppleWatchConnectivityBridge.swift */; };
+		C10000000000000000000043 /* AppleWatchConnectivityBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000042 /* AppleWatchConnectivityBridge.swift */; };
+		C10000000000000000000017 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000017 /* Assets.xcassets */; };
+		C10000000000000000000047 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000047 /* PrivacyInfo.xcprivacy */; };
+		C10000000000000000000018 /* DerFuchsWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = B10000000000000000000002 /* DerFuchsWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		C10000000000000000000019 /* RuckCore.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = B10000000000000000000004 /* RuckCore.xcframework */; };
+		C10000000000000000000021 /* DerFuchsWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000021 /* DerFuchsWatchApp.swift */; };
+		C10000000000000000000022 /* WatchRuckStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000022 /* WatchRuckStore.swift */; };
+		C10000000000000000000025 /* WatchMapView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000025 /* WatchMapView.swift */; };
+		C10000000000000000000026 /* WatchSensorManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000026 /* WatchSensorManager.swift */; };
+		C10000000000000000000027 /* LocalWorkoutStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000041 /* LocalWorkoutStore.swift */; };
+		C10000000000000000000023 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000023 /* Assets.xcassets */; };
+		C10000000000000000000048 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000048 /* PrivacyInfo.xcprivacy */; };
+		C10000000000000000000029 /* RuckCore.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = B10000000000000000000004 /* RuckCore.xcframework */; };
+		C10000000000000000000031 /* RuckCoreBridgeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000031 /* RuckCoreBridgeTests.swift */; };
+		C10000000000000000000039 /* RuckCore.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = B10000000000000000000004 /* RuckCore.xcframework */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		G10000000000000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A10000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = D10000000000000000000001;
+			remoteInfo = DerFuchsGewaltmarsch;
+		};
+		G10000000000000000000003 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A10000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = D10000000000000000000002;
+			remoteInfo = DerFuchsWatch;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		E10000000000000000000014 /* Embed Watch Content */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(CONTENTS_FOLDER_PATH)/Watch";
+			dstSubfolderSpec = 16;
+			files = (
+				C10000000000000000000018 /* DerFuchsWatch.app in Embed Watch Content */,
+			);
+			name = "Embed Watch Content";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		B10000000000000000000001 /* DerFuchsGewaltmarsch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = DerFuchsGewaltmarsch.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		B10000000000000000000002 /* DerFuchsWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = DerFuchsWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		B10000000000000000000003 /* DerFuchsGewaltmarschTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = DerFuchsGewaltmarschTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		B10000000000000000000004 /* RuckCore.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = RuckCore.xcframework; path = ../core/build/XCFrameworks/debug/RuckCore.xcframework; sourceTree = "<group>"; };
+		B10000000000000000000011 /* DerFuchsGewaltmarschApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DerFuchsGewaltmarschApp.swift; sourceTree = "<group>"; };
+		B10000000000000000000012 /* RuckTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RuckTheme.swift; sourceTree = "<group>"; };
+		B10000000000000000000013 /* RuckAppStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RuckAppStore.swift; sourceTree = "<group>"; };
+		B10000000000000000000014 /* RuckHomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RuckHomeView.swift; sourceTree = "<group>"; };
+		B10000000000000000000015 /* HistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryView.swift; sourceTree = "<group>"; };
+		B10000000000000000000016 /* ProfileSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileSettingsView.swift; sourceTree = "<group>"; };
+		B1000000000000000000001A /* RuckMapView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RuckMapView.swift; sourceTree = "<group>"; };
+		B1000000000000000000001B /* PhoneHalfCompassHudView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneHalfCompassHudView.swift; sourceTree = "<group>"; };
+		B1000000000000000000001C /* WorkoutDetailRouteMapView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutDetailRouteMapView.swift; sourceTree = "<group>"; };
+		B10000000000000000000044 /* WorkoutProfileChartsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutProfileChartsView.swift; sourceTree = "<group>"; };
+		B10000000000000000000045 /* ProgressionCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProgressionCardView.swift; sourceTree = "<group>"; };
+		B10000000000000000000046 /* LegalDocumentsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LegalDocumentsView.swift; sourceTree = "<group>"; };
+		B1000000000000000000001D /* AppleSensorManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleSensorManager.swift; sourceTree = "<group>"; };
+		B1000000000000000000001E /* HealthKitManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthKitManager.swift; sourceTree = "<group>"; };
+		B1000000000000000000001F /* DerFuchsGewaltmarsch.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = DerFuchsGewaltmarsch.entitlements; sourceTree = "<group>"; };
+		B10000000000000000000017 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		B10000000000000000000018 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		B10000000000000000000047 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		B10000000000000000000021 /* DerFuchsWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DerFuchsWatchApp.swift; sourceTree = "<group>"; };
+		B10000000000000000000022 /* WatchRuckStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchRuckStore.swift; sourceTree = "<group>"; };
+		B10000000000000000000025 /* WatchMapView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchMapView.swift; sourceTree = "<group>"; };
+		B10000000000000000000026 /* WatchSensorManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchSensorManager.swift; sourceTree = "<group>"; };
+		B10000000000000000000028 /* DerFuchsWatch.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = DerFuchsWatch.entitlements; sourceTree = "<group>"; };
+		B10000000000000000000041 /* LocalWorkoutStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalWorkoutStore.swift; sourceTree = "<group>"; };
+		B10000000000000000000042 /* AppleWatchConnectivityBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleWatchConnectivityBridge.swift; sourceTree = "<group>"; };
+		B10000000000000000000023 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		B10000000000000000000024 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		B10000000000000000000048 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		B10000000000000000000031 /* RuckCoreBridgeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RuckCoreBridgeTests.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		E10000000000000000000012 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C10000000000000000000019 /* RuckCore.xcframework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E10000000000000000000022 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C10000000000000000000029 /* RuckCore.xcframework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E10000000000000000000032 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C10000000000000000000039 /* RuckCore.xcframework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		A10000000000000000000002 = {
+			isa = PBXGroup;
+			children = (
+				A10000000000000000000008 /* Shared */,
+				A10000000000000000000005 /* DerFuchsGewaltmarsch */,
+				A10000000000000000000006 /* DerFuchsWatch */,
+				A10000000000000000000007 /* DerFuchsGewaltmarschTests */,
+				A10000000000000000000004 /* Frameworks */,
+				A10000000000000000000003 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		A10000000000000000000003 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				B10000000000000000000001 /* DerFuchsGewaltmarsch.app */,
+				B10000000000000000000002 /* DerFuchsWatch.app */,
+				B10000000000000000000003 /* DerFuchsGewaltmarschTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		A10000000000000000000004 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				B10000000000000000000004 /* RuckCore.xcframework */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		A10000000000000000000005 /* DerFuchsGewaltmarsch */ = {
+			isa = PBXGroup;
+			children = (
+				B10000000000000000000011 /* DerFuchsGewaltmarschApp.swift */,
+				B10000000000000000000012 /* RuckTheme.swift */,
+				B10000000000000000000013 /* RuckAppStore.swift */,
+				B10000000000000000000014 /* RuckHomeView.swift */,
+				B10000000000000000000015 /* HistoryView.swift */,
+				B10000000000000000000016 /* ProfileSettingsView.swift */,
+				B1000000000000000000001A /* RuckMapView.swift */,
+				B1000000000000000000001B /* PhoneHalfCompassHudView.swift */,
+				B1000000000000000000001C /* WorkoutDetailRouteMapView.swift */,
+				B10000000000000000000044 /* WorkoutProfileChartsView.swift */,
+				B10000000000000000000045 /* ProgressionCardView.swift */,
+				B10000000000000000000046 /* LegalDocumentsView.swift */,
+				B1000000000000000000001D /* AppleSensorManager.swift */,
+				B1000000000000000000001E /* HealthKitManager.swift */,
+				B1000000000000000000001F /* DerFuchsGewaltmarsch.entitlements */,
+				B10000000000000000000017 /* Assets.xcassets */,
+				B10000000000000000000018 /* Info.plist */,
+				B10000000000000000000047 /* PrivacyInfo.xcprivacy */,
+			);
+			path = DerFuchsGewaltmarsch;
+			sourceTree = "<group>";
+		};
+		A10000000000000000000006 /* DerFuchsWatch */ = {
+			isa = PBXGroup;
+			children = (
+				B10000000000000000000021 /* DerFuchsWatchApp.swift */,
+				B10000000000000000000022 /* WatchRuckStore.swift */,
+				B10000000000000000000025 /* WatchMapView.swift */,
+				B10000000000000000000026 /* WatchSensorManager.swift */,
+				B10000000000000000000028 /* DerFuchsWatch.entitlements */,
+				B10000000000000000000023 /* Assets.xcassets */,
+				B10000000000000000000024 /* Info.plist */,
+				B10000000000000000000048 /* PrivacyInfo.xcprivacy */,
+			);
+			path = DerFuchsWatch;
+			sourceTree = "<group>";
+		};
+		A10000000000000000000008 /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				B10000000000000000000041 /* LocalWorkoutStore.swift */,
+				B10000000000000000000042 /* AppleWatchConnectivityBridge.swift */,
+			);
+			path = Shared;
+			sourceTree = "<group>";
+		};
+		A10000000000000000000007 /* DerFuchsGewaltmarschTests */ = {
+			isa = PBXGroup;
+			children = (
+				B10000000000000000000031 /* RuckCoreBridgeTests.swift */,
+			);
+			path = DerFuchsGewaltmarschTests;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		D10000000000000000000001 /* DerFuchsGewaltmarsch */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F10000000000000000000010 /* Build configuration list for PBXNativeTarget "DerFuchsGewaltmarsch" */;
+			buildPhases = (
+				E10000000000000000000010 /* Sync RuckCore XCFramework */,
+				E10000000000000000000011 /* Sources */,
+				E10000000000000000000012 /* Frameworks */,
+				E10000000000000000000013 /* Resources */,
+				E10000000000000000000014 /* Embed Watch Content */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				G10000000000000000000004 /* PBXTargetDependency */,
+			);
+			name = DerFuchsGewaltmarsch;
+			productName = DerFuchsGewaltmarsch;
+			productReference = B10000000000000000000001 /* DerFuchsGewaltmarsch.app */;
+			productType = "com.apple.product-type.application";
+		};
+		D10000000000000000000002 /* DerFuchsWatch */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F10000000000000000000020 /* Build configuration list for PBXNativeTarget "DerFuchsWatch" */;
+			buildPhases = (
+				E10000000000000000000020 /* Sync RuckCore XCFramework */,
+				E10000000000000000000021 /* Sources */,
+				E10000000000000000000022 /* Frameworks */,
+				E10000000000000000000023 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = DerFuchsWatch;
+			productName = DerFuchsWatch;
+			productReference = B10000000000000000000002 /* DerFuchsWatch.app */;
+			productType = "com.apple.product-type.application";
+		};
+		D10000000000000000000003 /* DerFuchsGewaltmarschTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F10000000000000000000030 /* Build configuration list for PBXNativeTarget "DerFuchsGewaltmarschTests" */;
+			buildPhases = (
+				E10000000000000000000031 /* Sources */,
+				E10000000000000000000032 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				G10000000000000000000002 /* PBXTargetDependency */,
+			);
+			name = DerFuchsGewaltmarschTests;
+			productName = DerFuchsGewaltmarschTests;
+			productReference = B10000000000000000000003 /* DerFuchsGewaltmarschTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		A10000000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					D10000000000000000000001 = {
+						CreatedOnToolsVersion = 16.0;
+					};
+					D10000000000000000000002 = {
+						CreatedOnToolsVersion = 16.0;
+					};
+					D10000000000000000000003 = {
+						CreatedOnToolsVersion = 16.0;
+						TestTargetID = D10000000000000000000001;
+					};
+				};
+			};
+			buildConfigurationList = F10000000000000000000000 /* Build configuration list for PBXProject "DerFuchsGewaltmarsch" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = A10000000000000000000002;
+			productRefGroup = A10000000000000000000003 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				D10000000000000000000001 /* DerFuchsGewaltmarsch */,
+				D10000000000000000000002 /* DerFuchsWatch */,
+				D10000000000000000000003 /* DerFuchsGewaltmarschTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		E10000000000000000000013 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C10000000000000000000017 /* Assets.xcassets in Resources */,
+				C10000000000000000000047 /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E10000000000000000000023 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C10000000000000000000023 /* Assets.xcassets in Resources */,
+				C10000000000000000000048 /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		E10000000000000000000010 /* Sync RuckCore XCFramework */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+			);
+			name = "Sync RuckCore XCFramework";
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "\"$SRCROOT/scripts/build_ruckcore_if_needed.sh\"\n";
+		};
+		E10000000000000000000020 /* Sync RuckCore XCFramework */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+			);
+			name = "Sync RuckCore XCFramework";
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "\"$SRCROOT/scripts/build_ruckcore_if_needed.sh\"\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		E10000000000000000000011 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C10000000000000000000011 /* DerFuchsGewaltmarschApp.swift in Sources */,
+				C10000000000000000000012 /* RuckTheme.swift in Sources */,
+				C10000000000000000000013 /* RuckAppStore.swift in Sources */,
+				C10000000000000000000014 /* RuckHomeView.swift in Sources */,
+				C10000000000000000000015 /* HistoryView.swift in Sources */,
+				C10000000000000000000016 /* ProfileSettingsView.swift in Sources */,
+				C1000000000000000000001A /* RuckMapView.swift in Sources */,
+				C1000000000000000000001B /* PhoneHalfCompassHudView.swift in Sources */,
+				C1000000000000000000001C /* WorkoutDetailRouteMapView.swift in Sources */,
+				C10000000000000000000044 /* WorkoutProfileChartsView.swift in Sources */,
+				C10000000000000000000045 /* ProgressionCardView.swift in Sources */,
+				C10000000000000000000046 /* LegalDocumentsView.swift in Sources */,
+				C1000000000000000000001D /* AppleSensorManager.swift in Sources */,
+				C1000000000000000000001E /* LocalWorkoutStore.swift in Sources */,
+				C1000000000000000000001F /* HealthKitManager.swift in Sources */,
+				C10000000000000000000042 /* AppleWatchConnectivityBridge.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E10000000000000000000021 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C10000000000000000000021 /* DerFuchsWatchApp.swift in Sources */,
+				C10000000000000000000022 /* WatchRuckStore.swift in Sources */,
+				C10000000000000000000025 /* WatchMapView.swift in Sources */,
+				C10000000000000000000026 /* WatchSensorManager.swift in Sources */,
+				C10000000000000000000027 /* LocalWorkoutStore.swift in Sources */,
+				C10000000000000000000043 /* AppleWatchConnectivityBridge.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E10000000000000000000031 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C10000000000000000000031 /* RuckCoreBridgeTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		G10000000000000000000002 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = D10000000000000000000001 /* DerFuchsGewaltmarsch */;
+			targetProxy = G10000000000000000000001 /* PBXContainerItemProxy */;
+		};
+		G10000000000000000000004 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = D10000000000000000000002 /* DerFuchsWatch */;
+			targetProxy = G10000000000000000000003 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		F10000000000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				"EXCLUDED_ARCHS[sdk=watchsimulator*]" = x86_64;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				ONLY_ACTIVE_ARCH = YES;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lz",
+				);
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		F10000000000000000000002 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				"EXCLUDED_ARCHS[sdk=watchsimulator*]" = x86_64;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lz",
+				);
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		F10000000000000000000011 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CODE_SIGN_ENTITLEMENTS = DerFuchsGewaltmarsch/DerFuchsGewaltmarsch.entitlements;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = DerFuchsGewaltmarsch/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.example.derfuchsgewaltmarsch.ios;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		F10000000000000000000012 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CODE_SIGN_ENTITLEMENTS = DerFuchsGewaltmarsch/DerFuchsGewaltmarsch.entitlements;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = DerFuchsGewaltmarsch/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.example.derfuchsgewaltmarsch.ios;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		F10000000000000000000021 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CODE_SIGN_ENTITLEMENTS = DerFuchsWatch/DerFuchsWatch.entitlements;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = DerFuchsWatch/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.example.derfuchsgewaltmarsch.ios.watchkitapp;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Debug;
+		};
+		F10000000000000000000022 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CODE_SIGN_ENTITLEMENTS = DerFuchsWatch/DerFuchsWatch.entitlements;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = DerFuchsWatch/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.example.derfuchsgewaltmarsch.ios.watchkitapp;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Release;
+		};
+		F10000000000000000000031 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.example.derfuchsgewaltmarsch.ios.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/DerFuchsGewaltmarsch.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/DerFuchsGewaltmarsch";
+			};
+			name = Debug;
+		};
+		F10000000000000000000032 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.example.derfuchsgewaltmarsch.ios.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/DerFuchsGewaltmarsch.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/DerFuchsGewaltmarsch";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		F10000000000000000000000 /* Build configuration list for PBXProject "DerFuchsGewaltmarsch" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F10000000000000000000001 /* Debug */,
+				F10000000000000000000002 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		F10000000000000000000010 /* Build configuration list for PBXNativeTarget "DerFuchsGewaltmarsch" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F10000000000000000000011 /* Debug */,
+				F10000000000000000000012 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		F10000000000000000000020 /* Build configuration list for PBXNativeTarget "DerFuchsWatch" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F10000000000000000000021 /* Debug */,
+				F10000000000000000000022 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		F10000000000000000000030 /* Build configuration list for PBXNativeTarget "DerFuchsGewaltmarschTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F10000000000000000000031 /* Debug */,
+				F10000000000000000000032 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = A10000000000000000000001 /* Project object */;
+}

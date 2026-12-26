@@ -1,6 +1,6 @@
-# Full Code Review & Store-Readiness Audit — Der Fuchs Gevaltmarsch
+# Full Code Review & Store-Readiness Audit — Der Fuchs Gewaltmarsch
 
-**Audit Scope:** `:core` (KMP), `:app` (Android Phone), `:wear` (Wear OS), `iosApp/DerFuchsGevaltmarsch` (iPhone), and `iosApp/DerFuchsWatch` (Apple Watch).  
+**Audit Scope:** `:core` (KMP), `:app` (Android Phone), `:wear` (Wear OS), `iosApp/DerFuchsGewaltmarsch` (iPhone), and `iosApp/DerFuchsWatch` (Apple Watch).  
 **Target Stores:** Google Play Store (Android + Wear OS) & Apple App Store (iOS + watchOS).
 
 ---
@@ -23,20 +23,20 @@ However, **before submitting builds to Google Play or Apple App Store**, **6 of 
 
 ### B1. Placeholder `com.example.*` Identifiers & Wear OS `applicationId` Mismatch (Google Play + Apple App Store)
 - **Locations:**
-  - `app/build.gradle.kts` (`applicationId = "com.example.derfuchsgevaltmarsch"`)
-  - `wear/build.gradle.kts` (`applicationId = "com.example.derfuchsgevaltmarsch.wear"`)
-  - `iosApp/DerFuchsGevaltmarsch.xcodeproj/project.pbxproj` (`com.example.derfuchsgevaltmarsch.ios`, `com.example.derfuchsgevaltmarsch.ios.watchkitapp`)
-  - `iosApp/DerFuchsWatch/Info.plist` (`WKCompanionAppBundleIdentifier = com.example.derfuchsgevaltmarsch.ios`)
+  - `app/build.gradle.kts` (`applicationId = "com.example.derfuchsgewaltmarsch"`)
+  - `wear/build.gradle.kts` (`applicationId = "com.example.derfuchsgewaltmarsch.wear"`)
+  - `iosApp/DerFuchsGewaltmarsch.xcodeproj/project.pbxproj` (`com.example.derfuchsgewaltmarsch.ios`, `com.example.derfuchsgewaltmarsch.ios.watchkitapp`)
+  - `iosApp/DerFuchsWatch/Info.plist` (`WKCompanionAppBundleIdentifier = com.example.derfuchsgewaltmarsch.ios`)
 - **Why it blocks release:**
-  1. Both Google Play Console and App Store Connect reject `com.example.*` package names / bundle IDs. You must choose a reverse-DNS domain you own (e.g., `com.<yourdomain>.derfuchsgevaltmarsch` or `io.github.<username>.derfuchsgevaltmarsch`).
+  1. Both Google Play Console and App Store Connect reject `com.example.*` package names / bundle IDs. You must choose a reverse-DNS domain you own (e.g., `com.<yourdomain>.derfuchsgewaltmarsch` or `io.github.<username>.derfuchsgewaltmarsch`).
   2. **Wear OS Multi-APK / Data Layer Requirement:** On Google Play, a companion Wear OS app listed under the same Play Store entry **and** communicating via the Wear OS Data Layer (`DataClient`/`MessageClient`) in production **must share the exact same `applicationId` and signing key as `:app`**, while using a **distinct `versionCode`** (e.g., Phone `10001`, Wear `20001`). Note: Kotlin `namespace` can stay distinct (`...wear`), only `applicationId` must match!
 
 ### B2. ~~Missing Apple Privacy Manifest (`PrivacyInfo.xcprivacy`) on iPhone & Apple Watch~~ — RESOLVED
-- **Locations:** `iosApp/DerFuchsGevaltmarsch/PrivacyInfo.xcprivacy`, `iosApp/DerFuchsWatch/PrivacyInfo.xcprivacy`, `iosApp/DerFuchsGevaltmarsch.xcodeproj/project.pbxproj`
+- **Locations:** `iosApp/DerFuchsGewaltmarsch/PrivacyInfo.xcprivacy`, `iosApp/DerFuchsWatch/PrivacyInfo.xcprivacy`, `iosApp/DerFuchsGewaltmarsch.xcodeproj/project.pbxproj`
 - **Resolution:** Created and registered `PrivacyInfo.xcprivacy` in both targets' *Copy Bundle Resources* phases declaring `NSPrivacyTracking = false`, `NSPrivacyCollectedDataTypes = []`, `NSPrivacyAccessedAPICategoryUserDefaults` (`CA92.1`), and `NSPrivacyAccessedAPICategoryFileTimestamp` (`C617.1`).
 
 ### B3. ~~Missing HealthKit Entitlement on Apple Watch Target (`DerFuchsWatch`)~~ — RESOLVED
-- **Locations:** `iosApp/DerFuchsWatch/DerFuchsWatch.entitlements`, `iosApp/DerFuchsGevaltmarsch.xcodeproj/project.pbxproj`
+- **Locations:** `iosApp/DerFuchsWatch/DerFuchsWatch.entitlements`, `iosApp/DerFuchsGewaltmarsch.xcodeproj/project.pbxproj`
 - **Resolution:** Added `DerFuchsWatch.entitlements` with `com.apple.developer.healthkit = true` and wired `CODE_SIGN_ENTITLEMENTS` into both Debug and Release configurations of `DerFuchsWatch`.
 
 ### B4. ~~9 Unused Health Connect `READ_*` Permissions in `app/src/main/AndroidManifest.xml`~~ — RESOLVED
@@ -49,8 +49,8 @@ However, **before submitting builds to Google Play or Apple App Store**, **6 of 
 
 ### B6. Esri ArcGIS Online Map Tile Terms & Missing Attribution (Android Phone & Wear OS) — OPEN (Requires Provider Choice)
 - **Locations:**
-  - `app/src/main/java/com/example/derfuchsgevaltmarsch/ui/SatelliteMapView.kt` (lines 1011, 1017)
-  - `wear/src/main/java/com/example/derfuchsgevaltmarsch/wear/presentation/LiveMapPane.kt` (lines 105, 107)
+  - `app/src/main/java/com/example/derfuchsgewaltmarsch/ui/SatelliteMapView.kt` (lines 1011, 1017)
+  - `wear/src/main/java/com/example/derfuchsgewaltmarsch/wear/presentation/LiveMapPane.kt` (lines 105, 107)
 - **Why it blocks release:** Both files load raster map tiles directly from `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/...` and `World_Topo_Map/...` without an Esri API key, commercial license, or on-map Esri attribution. Esri's public REST endpoints are governed by Esri's Master Agreement and require an ArcGIS Location Platform account/license + visible attribution for published mobile apps.
 - **Options:**
   1. Register an ArcGIS Location Platform commercial/developer API key and display required Esri attribution on-map, **or**
@@ -58,7 +58,7 @@ However, **before submitting builds to Google Play or Apple App Store**, **6 of 
 - **Note on DEM Tiles:** AWS/Mapzen Terrain Tiles (`s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png`) are hosted on the Registry of Open Data on AWS under permissive open-data terms — attribution for Mapzen/USGS/SRTM/GMTED/ETOPO1 is now included in the in-app Legal & Attributions screen.
 
 ### B7. ~~iOS `TARGETED_DEVICE_FAMILY` & Missing Export Compliance Key~~ — RESOLVED
-- **Locations:** `iosApp/DerFuchsGevaltmarsch.xcodeproj/project.pbxproj`, `iosApp/DerFuchsGevaltmarsch/Info.plist`, `iosApp/DerFuchsWatch/Info.plist`
+- **Locations:** `iosApp/DerFuchsGewaltmarsch.xcodeproj/project.pbxproj`, `iosApp/DerFuchsGewaltmarsch/Info.plist`, `iosApp/DerFuchsWatch/Info.plist`
 - **Resolution:** Set `TARGETED_DEVICE_FAMILY = 1` (iPhone-only + Apple Watch for v1.0) in both Debug and Release configurations, and added `<key>ITSAppUsesNonExemptEncryption</key><false/>` to both `Info.plist` files.
 
 ### B8. Android Release Signing, R8 Minification & ProGuard Rules — PARTIALLY RESOLVED (R8 Done; Release Keystore Open)
@@ -72,11 +72,11 @@ However, **before submitting builds to Google Play or Apple App Store**, **6 of 
 
 | ID | Severity | Area | Finding & Recommendation |
 |---|---|---|---|
-| **H1** | ~~High~~ Resolved | Android Security | Narrowed `app/src/main/res/xml/file_paths.xml` to `cache-path` `exports/`, `external-files-path` `Download/DerFuchsGevaltmarsch/`, and `files-path` `DerFuchsGevaltmarsch/`, and moved temporary backup shares in `SettingsScreen.kt` to `cacheDir/exports/`. |
+| **H1** | ~~High~~ Resolved | Android Security | Narrowed `app/src/main/res/xml/file_paths.xml` to `cache-path` `exports/`, `external-files-path` `Download/DerFuchsGewaltmarsch/`, and `files-path` `DerFuchsGewaltmarsch/`, and moved temporary backup shares in `SettingsScreen.kt` to `cacheDir/exports/`. |
 | **H2** | ~~High~~ Resolved | Android Privacy | Configured strict allow-list `backup_rules.xml` & `data_extraction_rules.xml`: cloud backup includes only `ruck_settings_profiles_prefs.xml` (excluding Room GPS/health databases), while Android 12+ local device-to-device transfer includes both prefs and `ruck_workout_database`. |
 | **H3** | ~~High~~ Resolved | Health Connect | Updated `PermissionsRationaleActivity.kt` to match every active permission and link to full Legal & Privacy details. |
 | **H4** | ~~Medium~~ Resolved | iOS App Review | Wrapped `Simulated Trail GPS (Debug Only)` in `ProfileSettingsView.swift` inside `#if DEBUG` so it is excluded from Release builds. |
-| **H5** | Medium | iOS Permissions | Both `iosApp/DerFuchsGevaltmarsch/Info.plist` and `iosApp/DerFuchsWatch/Info.plist` declare `NSLocationAlwaysAndWhenInUseUsageDescription`, while `AppleSensorManager.swift` and `WatchSensorManager.swift` only request `requestWhenInUseAuthorization()` (with `allowsBackgroundLocationUpdates = true`). This works well for workout sessions — document it clearly in App Review Notes so reviewers know why `When In Use` + `location` background mode is used. |
+| **H5** | Medium | iOS Permissions | Both `iosApp/DerFuchsGewaltmarsch/Info.plist` and `iosApp/DerFuchsWatch/Info.plist` declare `NSLocationAlwaysAndWhenInUseUsageDescription`, while `AppleSensorManager.swift` and `WatchSensorManager.swift` only request `requestWhenInUseAuthorization()` (with `allowsBackgroundLocationUpdates = true`). This works well for workout sessions — document it clearly in App Review Notes so reviewers know why `When In Use` + `location` background mode is used. |
 | **H6** | Medium | Android Target SDK | `targetSdk = 35` meets Google Play's current 2025/2026 requirement; plan to bump `targetSdk = 36` on both `:app` and `:wear` before August 2026 (`compileSdk` on `:wear` is currently 35 vs. 36 on `:app`). |
 | **H7** | Low | Maintainability | Large screen files (`SettingsScreen.kt` 2,109 lines, `WorkoutDetailScreen.kt` 2,064 lines, `PhoneRuckTrackingService.kt` 1,754 lines, `WearApp.kt` 1,747 lines, `RuckAppStore.swift` 1,731 lines) would benefit post-v1.0 from splitting into smaller feature files for faster Compose/SwiftUI previews and easier maintenance. |
 | **H8** | ~~Low~~ Resolved | Release Polish | Stripped `Log.v` and `Log.d` via R8 `-assumenosideeffects` in both `app/proguard-rules.pro` and `wear/proguard-rules.pro`. |

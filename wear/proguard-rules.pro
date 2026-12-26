@@ -1,12 +1,12 @@
-# R8 / ProGuard rules for Der Fuchs Gevaltmarsch (:wear)
+# R8 / ProGuard rules for Der Fuchs Gewaltmarsch (:wear)
 
 # Preserve generic signatures and annotations required by Gson and kotlinx.serialization
 -keepattributes Signature,InnerClasses,EnclosingMethod,*Annotation*
 
 # Keep all shared :core domain models & sync payloads serialized via Gson and kotlinx.serialization
--keep class com.example.derfuchsgevaltmarsch.core.models.** { *; }
--keep class com.example.derfuchsgevaltmarsch.core.export.** { *; }
--keep class com.example.derfuchsgevaltmarsch.core.sync.** { *; }
+-keep class com.example.derfuchsgewaltmarsch.core.models.** { *; }
+-keep class com.example.derfuchsgewaltmarsch.core.export.** { *; }
+-keep class com.example.derfuchsgewaltmarsch.core.sync.** { *; }
 
 # Keep Gson TypeToken subclasses
 -keep class com.google.gson.reflect.TypeToken { *; }

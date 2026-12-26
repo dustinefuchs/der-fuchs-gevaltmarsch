@@ -32,7 +32,7 @@
             android:value="false" />
 
         <activity
-            android:name="com.example.derfuchsgevaltmarsch.wear.presentation.MainActivity"
+            android:name="com.example.derfuchsgewaltmarsch.wear.presentation.MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
             android:taskAffinity=""
@@ -44,13 +44,13 @@
         </activity>
 
         <service
-            android:name="com.example.derfuchsgevaltmarsch.wear.service.RuckTrackingService"
+            android:name="com.example.derfuchsgewaltmarsch.wear.service.RuckTrackingService"
             android:enabled="true"
             android:exported="false"
             android:foregroundServiceType="location|health" />
 
         <service
-            android:name="com.example.derfuchsgevaltmarsch.wear.sync.WearProfileSyncListenerService"
+            android:name="com.example.derfuchsgewaltmarsch.wear.sync.WearProfileSyncListenerService"
             android:exported="true">
             <intent-filter>
                 <action android:name="com.google.android.gms.wearable.DATA_CHANGED" />

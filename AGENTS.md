@@ -1,4 +1,4 @@
-# Project & Developer Preferences — Der Fuchs Gevaltmarsch
+# Project & Developer Preferences — Der Fuchs Gewaltmarsch
 
 This file captures the developer's standing UX, architecture, and workflow preferences so every new chat session follows them consistently from day one.
 
@@ -10,7 +10,7 @@ This file captures the developer's standing UX, architecture, and workflow prefe
 - **Test before committing:** Never auto-commit or push to GitHub. Always verify changes locally first with Gradle unit tests and debug builds (`:core:testAndroidHostTest :app:testDebugUnitTest :wear:testDebugUnitTest :app:assembleDebug :wear:assembleDebug`, plus `:core:iosSimulatorArm64Test :core:watchosSimulatorArm64Test :core:assembleRuckCoreDebugXCFramework` whenever `:core` changes), then let the developer test on their physical phone and Wear OS watch.
 - **Commit & Push reminders:** At natural, tested milestones, remind the developer it is a good time to **Commit (`⌘ K`)** and **Push (`⌘ ⇧ K`)** in Android Studio.
 - **Plain-English tooling guidance:** Keep explanations of Git/GitHub/CI workflows concise, practical, and jargon-free.
-- **Documentation parity:** Whenever user-facing controls, gestures, thresholds, or formulas change, update the in-app User Guide in `app/src/main/java/com/example/derfuchsgevaltmarsch/ui/AboutScreen.kt` to stay in sync.
+- **Documentation parity:** Whenever user-facing controls, gestures, thresholds, or formulas change, update the in-app User Guide in `app/src/main/java/com/example/derfuchsgewaltmarsch/ui/AboutScreen.kt` to stay in sync.
 
 ## 2. Field-Tested Ergonomics & Controls
 - **Floating bottom primary actions:** Keep primary action buttons (e.g., *Record a Ruck*, *Start*, *Pause/Resume*, *Stop & Save*, *Pocket Lock*) floating at the bottom of screens, and always add generous bottom scroll clearance so scrollable cards and metrics are never obscured behind floating controls.
@@ -56,6 +56,6 @@ This file captures the developer's standing UX, architecture, and workflow prefe
   - `:core`: Kotlin Multiplatform library (`com.android.kotlin.multiplatform.library` + `kotlin-multiplatform` + `kotlin-serialization`) targeting **Android**, **iOS** (`iosArm64`, `iosSimulatorArm64`), and **watchOS** (`watchosArm64`, `watchosDeviceArm64`, `watchosSimulatorArm64`), exporting a static `XCFramework("RuckCore")` for `iosApp/`. Keep `core/src/commonMain` strictly platform-independent (use `kotlinx.serialization`, `kotlinx-datetime`, `PlatformLock`, and `expect`/`actual` helpers in `core.platform` — never `java.*`, `android.*`, or Gson). Android-only wrappers (`SettingsProfileStorage`) live in `androidMain`, and Apple wrappers (`AppleSettingsProfileStorage`, native `platform.zlib` GZIP, `NSRecursiveLock`) live in `appleMain`.
   - `:app`: Android Phone Jetpack Compose UI, foreground tracking service, MapLibre maps, Health Connect.
   - `:wear`: Wear OS Jetpack Compose UI, perimeter compass, Watch Data Layer sync.
-  - `iosApp/`: Native Xcode project (`DerFuchsGevaltmarsch.xcodeproj`) with iPhone (`DerFuchsGevaltmarsch`), Apple Watch (`DerFuchsWatch`), and `DerFuchsGevaltmarschTests` targets linked to `RuckCore.xcframework` via `iosApp/scripts/build_ruckcore_if_needed.sh`.
+  - `iosApp/`: Native Xcode project (`DerFuchsGewaltmarsch.xcodeproj`) with iPhone (`DerFuchsGewaltmarsch`), Apple Watch (`DerFuchsWatch`), and `DerFuchsGewaltmarschTests` targets linked to `RuckCore.xcframework` via `iosApp/scripts/build_ruckcore_if_needed.sh`.
 - Keep all 4 targets synchronized on `main` through `:core`, split CI workflows (`.github/workflows/ci.yml` for Android/Wear on Ubuntu and `.github/workflows/ios-ci.yml` for iOS/watchOS on macOS with `concurrency` + `workflow_dispatch`), and the living parity tracker in `docs/CROSS_PLATFORM_SYNC_AND_PARITY.md`.
 - Keep phone and watch settings/biometrics/units synchronized through `:core` models and the Wear Data Layer (and `WatchConnectivity` / App Groups on Apple).

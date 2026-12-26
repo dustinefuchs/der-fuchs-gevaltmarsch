@@ -1,4 +1,4 @@
-# End-User Software License Agreement (EULA) & Terms of Use — Der Fuchs Gevaltmarsch
+# End-User Software License Agreement (EULA) & Terms of Use — Der Fuchs Gewaltmarsch
 
 **Effective Date:** `[INSERT EFFECTIVE DATE]`  
 **Version:** `1.0`  
@@ -12,7 +12,7 @@
 
 ## 1. Acceptance of Terms
 
-By downloading, installing, accessing, or using **Der Fuchs Gevaltmarsch** on Android, Wear OS, iOS, or watchOS (collectively, the **"Software"** or **"App"**), you agree to be bound by this End-User Software License Agreement and Terms of Use (**"Agreement"**), our **Privacy Policy**, and our **Health, Fitness & Outdoor Navigation Safety Disclaimer**.
+By downloading, installing, accessing, or using **Der Fuchs Gewaltmarsch** on Android, Wear OS, iOS, or watchOS (collectively, the **"Software"** or **"App"**), you agree to be bound by this End-User Software License Agreement and Terms of Use (**"Agreement"**), our **Privacy Policy**, and our **Health, Fitness & Outdoor Navigation Safety Disclaimer**.
 
 If you do not agree to these terms, do not install or use the Software and uninstall it immediately.
 

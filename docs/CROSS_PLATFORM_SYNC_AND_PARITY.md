@@ -1,13 +1,13 @@
 # Cross-Platform Sync & Parity Playbook (Android, Wear OS, iOS, watchOS)
 
-This guide explains how **Der Fuchs Gevaltmarsch** stays synchronized across **Android Phone (`:app`)**, **Wear OS (`:wear`)**, **iPhone (`iosApp/DerFuchsGevaltmarsch`)**, and **Apple Watch (`iosApp/DerFuchsWatch`)** from a single repository — without maintaining separate long-lived `android` and `ios` branches.
+This guide explains how **Der Fuchs Gewaltmarsch** stays synchronized across **Android Phone (`:app`)**, **Wear OS (`:wear`)**, **iPhone (`iosApp/DerFuchsGewaltmarsch`)**, and **Apple Watch (`iosApp/DerFuchsWatch`)** from a single repository — without maintaining separate long-lived `android` and `ios` branches.
 
 ---
 
 ## 1. Repository & Branch Strategy (Single `main` Branch)
 
 ```text
-DerFuchsGevaltmarsch/
+DerFuchsGewaltmarsch/
 ├── core/        ← Kotlin Multiplatform shared engine (Android + iOS + watchOS → RuckCore.xcframework)
 ├── app/         ← Android Phone UI (Jetpack Compose, MapLibre, Health Connect, Foreground GPS Service)
 ├── wear/        ← Wear OS Watch UI (Wear Compose, Perimeter Compass, Wear Data Layer)
@@ -17,7 +17,7 @@ DerFuchsGevaltmarsch/
 
 ### Why one `main` branch instead of separate `android` / `ios` branches?
 - **No merge-conflict drift:** Editing a formula or data model in `:core` immediately updates Android, Wear OS, iPhone, and Apple Watch in the same commit.
-- **No duplicate local clones on your Mac:** Open the repository root in **Android Studio** and open `iosApp/DerFuchsGevaltmarsch.xcodeproj` in **Xcode** on the **exact same folder**.
+- **No duplicate local clones on your Mac:** Open the repository root in **Android Studio** and open `iosApp/DerFuchsGewaltmarsch.xcodeproj` in **Xcode** on the **exact same folder**.
 - **Short-lived feature branches only:** When building a larger feature (e.g., `feat/ios-live-map` or `feat/healthkit-sync`), branch from `main`, test locally, open a PR (so both `android-tests` and `ios-tests` run automatically in GitHub Actions), and merge back to `main`.
 
 ---
@@ -46,7 +46,7 @@ Pushes and pull requests to `main` run **two independent workflows** (both with 
 | Workflow & Job | Runner | Trigger | What It Verifies |
 |---|---|---|---|
 | `ci.yml` → `android-tests` | `ubuntu-latest` | Every push / PR to `main` | `:core:testAndroidHostTest`, `:app:testDebugUnitTest`, `:wear:testDebugUnitTest`, `:app:assembleDebug`, `:wear:assembleDebug` |
-| `ios-ci.yml` → `ios-tests` | `macos-latest` | Changes in `core/**`, `iosApp/**`, Gradle files, or manual run | `:core:iosSimulatorArm64Test`, `:core:watchosSimulatorArm64Test` (or watchOS native compile), `:core:assembleRuckCoreDebugXCFramework`, iPhone `xcodebuild test` (`DerFuchsGevaltmarschTests`), Apple Watch `xcodebuild build` (`DerFuchsWatch`) |
+| `ios-ci.yml` → `ios-tests` | `macos-latest` | Changes in `core/**`, `iosApp/**`, Gradle files, or manual run | `:core:iosSimulatorArm64Test`, `:core:watchosSimulatorArm64Test` (or watchOS native compile), `:core:assembleRuckCoreDebugXCFramework`, iPhone `xcodebuild test` (`DerFuchsGewaltmarschTests`), Apple Watch `xcodebuild build` (`DerFuchsWatch`) |
 
 ---
 
@@ -96,13 +96,13 @@ Legend: **Shared** = identical KMP `:core` engine | **Done** = implemented in pl
 ### Native Xcode iPhone Tests & Apple Watch Build
 ```bash
 xcodebuild test \
-  -project iosApp/DerFuchsGevaltmarsch.xcodeproj \
-  -scheme DerFuchsGevaltmarsch \
+  -project iosApp/DerFuchsGewaltmarsch.xcodeproj \
+  -scheme DerFuchsGewaltmarsch \
   -destination 'platform=iOS Simulator,name=iPhone 18 Pro' \
   CODE_SIGNING_ALLOWED=NO
 
 xcodebuild build \
-  -project iosApp/DerFuchsGevaltmarsch.xcodeproj \
+  -project iosApp/DerFuchsGewaltmarsch.xcodeproj \
   -scheme DerFuchsWatch \
   -destination 'generic/platform=watchOS Simulator' \
   CODE_SIGNING_ALLOWED=NO

@@ -154,7 +154,7 @@ enum WatchConnectivityCodec {
     }
 }
 
-/// Cross-target Apple `WatchConnectivity` session bridge shared between iPhone (`DerFuchsGevaltmarsch`)
+/// Cross-target Apple `WatchConnectivity` session bridge shared between iPhone (`DerFuchsGewaltmarsch`)
 /// and Apple Watch (`DerFuchsWatch`).
 ///
 /// Supports:

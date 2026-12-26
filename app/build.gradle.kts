@@ -4,12 +4,16 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+base {
+    archivesName.set("DerFuchsGewaltmarsch")
+}
+
 android {
-    namespace = "com.example.derfuchsgevaltmarsch"
+    namespace = "com.example.derfuchsgewaltmarsch"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.example.derfuchsgevaltmarsch"
+        applicationId = "com.example.derfuchsgewaltmarsch"
         minSdk = 26
         targetSdk = 35
         versionCode = 1

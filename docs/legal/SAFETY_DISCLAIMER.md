@@ -1,15 +1,15 @@
-# Health, Fitness, Load-Carriage & Navigation Safety Disclaimer — Der Fuchs Gevaltmarsch
+# Health, Fitness, Load-Carriage & Navigation Safety Disclaimer — Der Fuchs Gewaltmarsch
 
 **Effective Date:** `[INSERT EFFECTIVE DATE]`  
 **Version:** `1.0`
 
-Please read this Safety Disclaimer carefully before using **Der Fuchs Gevaltmarsch** for weighted marching ("rucking"), hiking, fitness tracking, or outdoor route monitoring.
+Please read this Safety Disclaimer carefully before using **Der Fuchs Gewaltmarsch** for weighted marching ("rucking"), hiking, fitness tracking, or outdoor route monitoring.
 
 ---
 
 ## 1. Not a Medical Device — Informational Fitness Estimates Only
 
-**Der Fuchs Gevaltmarsch is a general fitness and training telemetry application. It is NOT a medical device** and has not been evaluated, cleared, or approved by the U.S. Food and Drug Administration (FDA), the European Medicines Agency (EMA), or any other medical regulatory authority.
+**Der Fuchs Gewaltmarsch is a general fitness and training telemetry application. It is NOT a medical device** and has not been evaluated, cleared, or approved by the U.S. Food and Drug Administration (FDA), the European Medicines Agency (EMA), or any other medical regulatory authority.
 
 - Nothing in this App constitutes medical advice, diagnosis, treatment, or clinical prescription.
 - All physiological metrics—including **Pandolf load-carriage metabolic power (`W` / `hp`) and calories**, **Keytel heart rate energy**, **Corrected MET**, **VO2 Max**, **heart rate zones**, **recovery time estimates**, and **body composition trends**—are mathematical approximations derived from published exercise-science equations and consumer-grade device sensors.
@@ -29,7 +29,7 @@ Carrying external weight over distance significantly increases mechanical stress
 
 ## 3. Outdoor Navigation, GPS, Compass & Elevation Disclaimers
 
-**Der Fuchs Gevaltmarsch is NOT a primary navigation or life-safety instrument.**
+**Der Fuchs Gewaltmarsch is NOT a primary navigation or life-safety instrument.**
 
 - **GPS & Route Accuracy:** Consumer GPS signals degrade or fail under dense tree canopy, steep canyons, urban corridors, tunnels, severe weather, or power-saving modes. Distance, pace, speed heatmaps, and plotted routes may drift or lose lock.
 - **Digital Compass & Magnetic Interference:** Smartphone and watch magnetometers are easily disturbed by nearby metal gear, pack frames, electronics, power lines, vehicles, or uncalibrated sensors. True/Magnetic North calculations rely on local declination estimates and sensor calibration.
@@ -48,4 +48,4 @@ Carrying external weight over distance significantly increases mechanical stress
 
 ## 5. Voluntary Assumption of Risk
 
-By using **Der Fuchs Gevaltmarsch**, you acknowledge that outdoor rucking and load-carriage training involve inherent risks of bodily injury, illness, property loss, or death, and you **voluntarily assume full responsibility** for your safety, training decisions, route selection, and compliance with all local trail, road, and park regulations.
+By using **Der Fuchs Gewaltmarsch**, you acknowledge that outdoor rucking and load-carriage training involve inherent risks of bodily injury, illness, property loss, or death, and you **voluntarily assume full responsibility** for your safety, training decisions, route selection, and compliance with all local trail, road, and park regulations.

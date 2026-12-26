@@ -2,8 +2,8 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "version": 1,
   "app": {
-    "name": "Der Fuchs Gevaltmarsch",
-    "exportFolderName": "DerFuchsGevaltmarsch",
+    "name": "Der Fuchs Gewaltmarsch",
+    "exportFolderName": "DerFuchsGewaltmarsch",
     "gpsWarmupAutoStartSeconds": 10,
     "autoPauseThresholdSeconds": 45,
     "autoPauseDefaultEnabled": true,

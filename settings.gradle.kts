@@ -16,7 +16,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "DerFuchsGevaltmarsch"
+rootProject.name = "DerFuchsGewaltmarsch"
 include(":app")
 include(":core")
 include(":wear")

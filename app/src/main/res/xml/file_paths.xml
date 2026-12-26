@@ -5,8 +5,8 @@
         path="exports/" />
     <external-files-path
         name="downloads"
-        path="Download/DerFuchsGevaltmarsch/" />
+        path="Download/DerFuchsGewaltmarsch/" />
     <files-path
         name="legacy_downloads"
-        path="DerFuchsGevaltmarsch/" />
+        path="DerFuchsGewaltmarsch/" />
 </paths>

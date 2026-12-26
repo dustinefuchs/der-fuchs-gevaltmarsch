@@ -1,11 +1,11 @@
-# Der Fuchs Gevaltmarsch
+# Der Fuchs Gewaltmarsch
 
 Purpose-built rucking tracker for **Android Phone + Wear OS**, structured as a cross-platform monorepo ready for an upcoming **iOS + watchOS** client under `ios/`.
 
 ## Repository Structure
 
 ```text
-DerFuchsGevaltmarsch/
+DerFuchsGewaltmarsch/
 ├── core/        # Shared domain models, Pandolf/Keytel/cMET/VO2 math, GPS & elevation filters,
 │                # auto-pause detector, orbital globe projection, CSV/GPX/KML/JSON exporters
 ├── app/         # Android phone app (Jetpack Compose, MapLibre GPU speed heatmap, Room,
@@ -22,7 +22,7 @@ DerFuchsGevaltmarsch/
 - **GPS & Elevation Filtering:** Consensus multi-constellation GNSS + Fused Location filter, barometer-fused elevation tracker, 10-second pre-start GPS warm-up (revolving Earth + geosynchronous satellite + fox animation), and synced 45-second auto-pause/auto-resume.
 - **Maps & Visualizations:** MapLibre Satellite & Topographic maps with continuous GPU `line-gradient` speed heatmap, synchronized Fox scrubber across Route Map, Elevation Profile, and Heart Rate Profile, plus a rotating perimeter compass on the watch data screen.
 - **Themes & Profiles:** Multi-profile biometric/unit storage, custom pack weight presets, and Dark, Light, and Tactical Red Night Vision modes synced between phone and watch.
-- **Direct Exports & Portable Backups:** One-tap saving to `Downloads/DerFuchsGevaltmarsch/` for single-workout GPX/KML/CSV, Export All Workouts CSV, and portable full `.json` backup/restore archives.
+- **Direct Exports & Portable Backups:** One-tap saving to `Downloads/DerFuchsGewaltmarsch/` for single-workout GPX/KML/CSV, Export All Workouts CSV, and portable full `.json` backup/restore archives.
 
 ## Build & Test (Android / Wear OS)
 

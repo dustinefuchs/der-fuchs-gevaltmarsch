@@ -1,6 +1,6 @@
-# Apple App Store Publication Guide — Der Fuchs Gevaltmarsch (iPhone & Apple Watch)
+# Apple App Store Publication Guide — Der Fuchs Gewaltmarsch (iPhone & Apple Watch)
 
-This guide contains everything needed to prepare, configure, declare, and submit **Der Fuchs Gevaltmarsch** (iPhone + Apple Watch companion) to **App Store Connect**.
+This guide contains everything needed to prepare, configure, declare, and submit **Der Fuchs Gewaltmarsch** (iPhone + Apple Watch companion) to **App Store Connect**.
 
 ---
 
@@ -8,15 +8,15 @@ This guide contains everything needed to prepare, configure, declare, and submit
 
 Complete these items before archiving for TestFlight / App Store submission:
 
-- [ ] **Apple Developer Program & Signing:** Enroll in the Apple Developer Program, select your `DEVELOPMENT_TEAM` in Xcode for `DerFuchsGevaltmarsch`, `DerFuchsWatch`, and `DerFuchsGevaltmarschTests`.
+- [ ] **Apple Developer Program & Signing:** Enroll in the Apple Developer Program, select your `DEVELOPMENT_TEAM` in Xcode for `DerFuchsGewaltmarsch`, `DerFuchsWatch`, and `DerFuchsGewaltmarschTests`.
 - [ ] **Change Bundle Identifiers away from `com.example.*`:**
-  - iPhone: e.g., `com.<yourdomain>.derfuchsgevaltmarsch`
-  - Apple Watch: `com.<yourdomain>.derfuchsgevaltmarsch.watchkitapp`
+  - iPhone: e.g., `com.<yourdomain>.derfuchsgewaltmarsch`
+  - Apple Watch: `com.<yourdomain>.derfuchsgewaltmarsch.watchkitapp`
   - Update `WKCompanionAppBundleIdentifier` in `iosApp/DerFuchsWatch/Info.plist` to match the new iPhone Bundle ID!
-- [x] **Add `PrivacyInfo.xcprivacy` to BOTH `DerFuchsGevaltmarsch` and `DerFuchsWatch`:** Added and registered in both targets' *Copy Bundle Resources* phases.
+- [x] **Add `PrivacyInfo.xcprivacy` to BOTH `DerFuchsGewaltmarsch` and `DerFuchsWatch`:** Added and registered in both targets' *Copy Bundle Resources* phases.
 - [x] **Add HealthKit Entitlement to `DerFuchsWatch`:** Created `iosApp/DerFuchsWatch/DerFuchsWatch.entitlements` (`com.apple.developer.healthkit = true`) and linked `CODE_SIGN_ENTITLEMENTS` in Debug & Release build settings (still enable the **HealthKit** capability for the Watch App ID in Apple Developer Portal when provisioning).
 - [x] **Set `TARGETED_DEVICE_FAMILY`:** Set `TARGETED_DEVICE_FAMILY = 1` (iPhone-only + Apple Watch for v1.0) in both Debug & Release build configurations.
-- [x] **Add Export Compliance Key:** Added `<key>ITSAppUsesNonExemptEncryption</key><false/>` to both `iosApp/DerFuchsGevaltmarsch/Info.plist` and `iosApp/DerFuchsWatch/Info.plist`.
+- [x] **Add Export Compliance Key:** Added `<key>ITSAppUsesNonExemptEncryption</key><false/>` to both `iosApp/DerFuchsGewaltmarsch/Info.plist` and `iosApp/DerFuchsWatch/Info.plist`.
 - [x] **Hide Debug GPS Simulator in Release:** Wrapped the `Simulated Trail GPS (Debug Only)` toggle in `ProfileSettingsView.swift` inside `#if DEBUG`.
 - [ ] **Build Release `RuckCore.xcframework`:** Ensure Xcode Release archive builds the Release slice of `:core` (`assembleRuckCoreReleaseXCFramework` or verify `build_ruckcore_if_needed.sh` supports `CONFIGURATION=Release` so debug symbols/assertions aren't shipped in production).
 - [ ] **Host Public Legal URLs:** Publish `docs/legal/PRIVACY_POLICY.md`, `docs/legal/TERMS_OF_USE.md`, and `docs/legal/SAFETY_DISCLAIMER.md` on a public HTTPS URL (required by App Store Connect for Privacy Policy URL and Support URL).
@@ -25,7 +25,7 @@ Complete these items before archiving for TestFlight / App Store submission:
 
 ## 2. Required `PrivacyInfo.xcprivacy` Template (Add to iPhone & Apple Watch Targets)
 
-Save this XML as `iosApp/DerFuchsGevaltmarsch/PrivacyInfo.xcprivacy` and `iosApp/DerFuchsWatch/PrivacyInfo.xcprivacy` (and ensure both are included in their target's Bundle Resources):
+Save this XML as `iosApp/DerFuchsGewaltmarsch/PrivacyInfo.xcprivacy` and `iosApp/DerFuchsWatch/PrivacyInfo.xcprivacy` (and ensure both are included in their target's Bundle Resources):
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -82,7 +82,7 @@ Save as `iosApp/DerFuchsWatch/DerFuchsWatch.entitlements` and bind via `CODE_SIG
 
 ## 4. App Store Connect Metadata (Copy-Paste Ready)
 
-- **App Name (max 30 chars):** `Der Fuchs Gevaltmarsch` *(22 chars)*
+- **App Name (max 30 chars):** `Der Fuchs Gewaltmarsch` *(22 chars)*
 - **Subtitle (max 30 chars):** `Ruck Power, Maps & Watch HUD` *(28 chars)*
 - **Primary Category:** `Health & Fitness`
 - **Secondary Category:** `Sports` (or `Navigation`)
@@ -97,7 +97,7 @@ Save as `iosApp/DerFuchsWatch/DerFuchsWatch.entitlements` and bind via `CODE_SIG
 
 ### Description (max 4,000 chars)
 ```text
-Der Fuchs Gevaltmarsch is a dedicated rucking and weighted load-carriage tracker built for iPhone and Apple Watch.
+Der Fuchs Gewaltmarsch is a dedicated rucking and weighted load-carriage tracker built for iPhone and Apple Watch.
 
 Standard running apps ignore pack weight and terrain resistance. Der Fuchs models real load-carriage biomechanics so your power, calories, pace, elevation, and long-term progression reflect the true physiological work of moving under load.
 
@@ -112,7 +112,7 @@ KEY FEATURES
 • Progression & Offline Backups: 3×4 weekly/monthly/yearly/all-time progression matrix, compact post-workout Elevation, Cadence & Heart Rate charts with dual-scale sliding timeframe scrubber, and full GPX, KML, CSV, and JSON exports.
 • Privacy-First: Zero accounts, zero ads, zero tracking SDKs—your workouts stay on your device.
 
-SAFETY DISCLAIMER: Der Fuchs Gevaltmarsch is a general fitness telemetry tool, not a medical device or primary backcountry navigation instrument. Always consult a physician before heavy load-carriage training and carry independent navigation equipment outdoors.
+SAFETY DISCLAIMER: Der Fuchs Gewaltmarsch is a general fitness telemetry tool, not a medical device or primary backcountry navigation instrument. Always consult a physician before heavy load-carriage training and carry independent navigation equipment outdoors.
 ```
 
 ---
@@ -137,7 +137,7 @@ SAFETY DISCLAIMER: Der Fuchs Gevaltmarsch is a general fitness telemetry tool, n
 ## 7. App Review Notes Template (Copy-Paste into App Store Connect)
 
 ```text
-Thank you for reviewing Der Fuchs Gevaltmarsch (iPhone + Apple Watch).
+Thank you for reviewing Der Fuchs Gewaltmarsch (iPhone + Apple Watch).
 
 1. No Login Required:
    The app works fully offline with no user account required. On first launch, please accept the Software License Agreement & Safety Disclaimer to enter the app.

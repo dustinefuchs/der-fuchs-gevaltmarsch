@@ -1,6 +1,6 @@
 # Health Connect & Extensible Metrics Architecture Plan
 
-> **Purpose:** Durable in-project engineering guide for *Der Fuchs Gevaltmarsch* covering:
+> **Purpose:** Durable in-project engineering guide for *Der Fuchs Gewaltmarsch* covering:
 > 1. How the app stores and evolves metrics **without ever corrupting previous versions' data** (Room DB, JSON backups, CSV exports, and Wear OS sync).
 > 2. Every Health Connect record type currently integrated (Phone & Wear OS).
 > 3. A concrete, step-by-step integration blueprint for every remaining Health Connect metric if/when we choose to add it.
@@ -12,7 +12,7 @@
 Adding new metrics later must **never** drop user workouts, crash on legacy JSON/Room rows, or corrupt older backups. Every future metric follows these six invariants:
 
 ### 1.1 Extensible Metric Envelopes (`MetricKeys` + `extraMetrics`)
-- **Canonical Key Registry:** [`MetricKeys.kt`](../core/src/main/java/com/example/derfuchsgevaltmarsch/core/models/MetricKeys.kt) defines versioned, snake_case metric keys (both active and reserved for future metrics). Always declare new keys here before storing them.
+- **Canonical Key Registry:** [`MetricKeys.kt`](../core/src/main/java/com/example/derfuchsgewaltmarsch/core/models/MetricKeys.kt) defines versioned, snake_case metric keys (both active and reserved for future metrics). Always declare new keys here before storing them.
 - **Workout-level envelope:** `Workout.extraMetrics: Map<String, Double>` is persisted in Room column `extraMetricsJson` (`TEXT NOT NULL DEFAULT '{}'`) on `WorkoutEntity` (`WorkoutDatabase` version 5+, migrated via additive `MIGRATION_4_5`).
 - **Sample-level envelope:** `RuckSample.extraMetrics: Map<String, Double>?` (nullable so 1 Hz sample JSON stays compact when unused).
 - **Profile-level envelope:** `SettingsProfile.extraBiometrics: Map<String, Double>` (auto-synced Phone ↔ Wear OS via `ProfileSyncSender` / `WearProfileSyncListener`).
@@ -36,7 +36,7 @@ Because Gson populates missing fields on Kotlin `data class`es via `Unsafe` (whi
 - `WorkoutSyncProtocol` GZIPs/un-GZIPs `Workout` JSON and runs `.normalized()` on decode. Older watch APKs talking to newer phone APKs (or vice versa) ignore unknown JSON fields safely.
 
 ### 1.6 Overlap-Free Health Connect Writes & Export-Time Union Deduplication
-- Every Health Connect record written by *Der Fuchs Gevaltmarsch* uses a deterministic `clientRecordId` (`dfg_<type>_<workoutId>` or `dfg_<type>_<workoutId>_<index>`) so re-syncing updates in place instead of duplicating.
+- Every Health Connect record written by *Der Fuchs Gewaltmarsch* uses a deterministic `clientRecordId` (`dfg_<type>_<workoutId>` or `dfg_<type>_<workoutId>_<index>`) so re-syncing updates in place instead of duplicating.
 - **Simultaneous Phone + Watch Overlap Union (`WorkoutUnionMerger`):**
   1. Overlapping local rucks stay **separate** in local Room history, but on Health Connect export (`autoExportWorkoutWithOverlapGuard` & `syncWorkoutsToHealthConnect`), overlapping clusters are automatically combined into a single duplicate-free union session written under the primary GPS workout's `clientRecordId`.
   2. **GPS Backbone Priority:** Selects the recording with the lowest recorded Average GPS FOM (`MetricKeys.GPS_AVG_FOM_METERS`, lower = tighter horizontal accuracy) when all GPS candidates record FOM; otherwise falls back to the workout with the most valid GPS samples. Non-overlapping leading/trailing edges are stitched cleanly, real HR is unioned onto the primary timeline (strictly HR-gated), and the best step/cadence donor supplies non-doubled step totals.
@@ -50,7 +50,7 @@ Because Gson populates missing fields on Kotlin `data class`es via `Unsafe` (whi
 - For **Steps** (`StepsRecord`) and **Cadence** (`StepsCadenceRecord`), `HealthConnectManager` **requires `READ_STEPS` alongside `WRITE_STEPS`**:
   1. Queries all existing `StepsRecord` / `StepsCadenceRecord` in `[workoutStart, workoutEnd]`.
   2. Separates this workout's own prior records (replaced cleanly on re-sync) from all other apps' records (Samsung Health, Wear OS pedometer, Google Fit, etc.) and other local workouts.
-  3. Subtracts every occupied interval using [`HealthConnectOverlapResolver`](../core/src/commonMain/kotlin/com/example/derfuchsgevaltmarsch/core/calculations/HealthConnectOverlapResolver.kt) (splitting on explicit `MetricKeys.SEGMENT_BREAK` and pause gaps > 15s, then subtracting occupied spans).
+  3. Subtracts every occupied interval using [`HealthConnectOverlapResolver`](../core/src/commonMain/kotlin/com/example/derfuchsgewaltmarsch/core/calculations/HealthConnectOverlapResolver.kt) (splitting on explicit `MetricKeys.SEGMENT_BREAK` and pause gaps > 15s, then subtracting occupied spans).
   4. Writes **only** uncovered slices (`>= 5s` for steps; contiguous non-overlapping segments for cadence). If 100% of the workout window already has step/cadence coverage, **zero** overlapping records are written.
 
 ---
@@ -78,7 +78,7 @@ Because Gson populates missing fields on Kotlin `data class`es via `Unsafe` (whi
 
 ## 3. Future Health Connect Metrics — Integration Roadmap
 
-Every metric below is pre-assigned a reserved key in [`MetricKeys.kt`](../core/src/main/java/com/example/derfuchsgevaltmarsch/core/models/MetricKeys.kt) and can be rolled out incrementally without any destructive DB migration.
+Every metric below is pre-assigned a reserved key in [`MetricKeys.kt`](../core/src/main/java/com/example/derfuchsgewaltmarsch/core/models/MetricKeys.kt) and can be rolled out incrementally without any destructive DB migration.
 
 ### Phase A — Recovery & Readiness Intelligence (Highest Impact for Rucking)
 
@@ -179,7 +179,7 @@ Every metric below is pre-assigned a reserved key in [`MetricKeys.kt`](../core/s
 ## 4. Standard Checklist for Adding Any New Metric
 
 When implementing any metric from Section 3:
-1. **Core key & model:** Verify its constant in [`MetricKeys.kt`](../core/src/main/java/com/example/derfuchsgevaltmarsch/core/models/MetricKeys.kt); store in `extraMetrics` / `extraBiometrics` unless SQL querying requires an additive Room `Migration`.
+1. **Core key & model:** Verify its constant in [`MetricKeys.kt`](../core/src/main/java/com/example/derfuchsgewaltmarsch/core/models/MetricKeys.kt); store in `extraMetrics` / `extraBiometrics` unless SQL querying requires an additive Room `Migration`.
 2. **Manifest & Permissions:** Add permission to `app/src/main/AndroidManifest.xml` and `HealthConnectManager` (guarding newer Android 15+ features with `HealthConnectFeatures` checks).
 3. **Overlap safety:** If writing time-interval records (`Steps`, `Floors`, `ActivityIntensity`, `Hydration`), always read existing intervals first and subtract occupied windows via `HealthConnectOverlapResolver`.
 4. **Strict data gating:** Never fabricate or display biometric/HR-derived metrics if real sensor/Health Connect data is absent.

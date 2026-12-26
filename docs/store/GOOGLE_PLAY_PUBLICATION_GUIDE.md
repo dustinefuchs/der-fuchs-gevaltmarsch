@@ -1,6 +1,6 @@
-# Google Play Store Publication Guide — Der Fuchs Gevaltmarsch (Android & Wear OS)
+# Google Play Store Publication Guide — Der Fuchs Gewaltmarsch (Android & Wear OS)
 
-This guide contains everything needed to prepare, configure, declare, and submit **Der Fuchs Gevaltmarsch** (Android Phone + Wear OS companion) to the **Google Play Console**.
+This guide contains everything needed to prepare, configure, declare, and submit **Der Fuchs Gewaltmarsch** (Android Phone + Wear OS companion) to the **Google Play Console**.
 
 ---
 
@@ -8,7 +8,7 @@ This guide contains everything needed to prepare, configure, declare, and submit
 
 Complete these items before generating your signed release `.aab` bundles:
 
-- [ ] **Change `applicationId` away from `com.example.*`:** Choose a real reverse-DNS ID you own (e.g., `com.<yourdomain>.derfuchsgevaltmarsch`) in **both** `app/build.gradle.kts` and `wear/build.gradle.kts`.
+- [ ] **Change `applicationId` away from `com.example.*`:** Choose a real reverse-DNS ID you own (e.g., `com.<yourdomain>.derfuchsgewaltmarsch`) in **both** `app/build.gradle.kts` and `wear/build.gradle.kts`.
 - [ ] **Match `:wear` `applicationId` to `:app`:** For Google Play Wear OS companion distribution and production Wear OS Data Layer sync, `:wear` **must** use the **identical `applicationId`** as `:app` and be signed with the **same upload key**, while using a **unique `versionCode`** (e.g., Phone `10001`, Wear `20001`).
 - [x] **Remove 9 unused Health Connect `READ_*` permissions** from `app/src/main/AndroidManifest.xml` (`READ_EXERCISE`, `READ_DISTANCE`, `READ_ELEVATION_GAINED`, `READ_ACTIVE_CALORIES_BURNED`, `READ_TOTAL_CALORIES_BURNED`, `READ_SPEED`, `READ_POWER`, `READ_VO2_MAX`, `READ_HEART_RATE`).
 - [x] **Remove restricted permissions not required for foreground workout tracking:** Removed `ACCESS_BACKGROUND_LOCATION` and `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` from `app/src/main/AndroidManifest.xml` and directed users to App Details (`Battery → Unrestricted`) instead.
@@ -22,7 +22,7 @@ Complete these items before generating your signed release `.aab` bundles:
 
 ## 2. Store Listing Copy (Copy-Paste Ready)
 
-- **App Name (max 30 chars):** `Der Fuchs Gevaltmarsch` *(22 chars)*
+- **App Name (max 30 chars):** `Der Fuchs Gewaltmarsch` *(22 chars)*
 - **Short Description (max 80 chars):** `Load-carriage rucking tracker with Pandolf power, live maps, Wear OS & Health.` *(78 chars)*
 - **Category:** `Health & Fitness`
 - **Tags:** `Fitness`, `Hiking`, `Walking`, `Running`, `GPS`, `Wear OS`
@@ -30,7 +30,7 @@ Complete these items before generating your signed release `.aab` bundles:
 
 ### Full Description (max 4,000 chars)
 ```text
-Der Fuchs Gevaltmarsch is a purpose-built rucking and weighted load-carriage tracker for Android phones and Wear OS watches.
+Der Fuchs Gewaltmarsch is a purpose-built rucking and weighted load-carriage tracker for Android phones and Wear OS watches.
 
 Standard running apps ignore pack weight and terrain drag. Der Fuchs models real load-carriage biomechanics so your power, calories, pace, elevation, and progression reflect the true work of moving under load.
 
@@ -45,7 +45,7 @@ KEY FEATURES
 • Interactive Progression & Offline Backups: 3×4 weekly/monthly/yearly/all-time progression matrix, compact post-workout elevation/cadence/HR charts with dual-scale sliding timeframe scrubber, and full GPX, KML, CSV, and JSON backup exports.
 • Privacy-First & Offline-Ready: No account required, no ads, no analytics trackers, and all workouts stay locally on your device.
 
-SAFETY NOTICE: Der Fuchs Gevaltmarsch is a general fitness telemetry tool—not a medical device or primary life-safety navigation instrument. Always consult a physician before heavy load-carriage training and carry independent navigation gear outdoors.
+SAFETY NOTICE: Der Fuchs Gewaltmarsch is a general fitness telemetry tool—not a medical device or primary life-safety navigation instrument. Always consult a physician before heavy load-carriage training and carry independent navigation gear outdoors.
 ```
 
 ---

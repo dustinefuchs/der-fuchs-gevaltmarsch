@@ -11,7 +11,7 @@ kotlin {
     applyDefaultHierarchyTemplate()
 
     android {
-        namespace = "com.example.derfuchsgevaltmarsch.core"
+        namespace = "com.example.derfuchsgewaltmarsch.core"
         compileSdk = 35
         minSdk = 24
 

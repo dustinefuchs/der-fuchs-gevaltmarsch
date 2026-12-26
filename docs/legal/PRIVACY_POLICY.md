@@ -1,4 +1,4 @@
-# Privacy Policy — Der Fuchs Gevaltmarsch
+# Privacy Policy — Der Fuchs Gewaltmarsch
 
 **Effective Date:** `[INSERT EFFECTIVE DATE, e.g., January 1, 2026]`  
 **Last Updated:** `[INSERT LAST UPDATED DATE]`  
@@ -12,7 +12,7 @@
 
 ## 1. Overview — Privacy-First, On-Device Design
 
-**Der Fuchs Gevaltmarsch** (for Android, Wear OS, iOS, and watchOS) is engineered as an **offline-first, privacy-first rucking and load-carriage tracker**.
+**Der Fuchs Gewaltmarsch** (for Android, Wear OS, iOS, and watchOS) is engineered as an **offline-first, privacy-first rucking and load-carriage tracker**.
 
 - **No User Accounts Required:** We do not require registration, passwords, email sign-up, or cloud profiles.
 - **No Developer Cloud Servers:** We do not operate backend servers that collect, store, or process your workouts, GPS tracks, heart rate, or body composition.
@@ -72,13 +72,13 @@ Because all data resides locally on your device, **you have complete control ove
 
 - Delete individual workouts or clear sample data directly inside the App.
 - Revoke Health Connect, Apple Health, Location, Bluetooth, or Motion permissions at any time in your device's system settings.
-- Clear app storage or uninstall **Der Fuchs Gevaltmarsch** to permanently erase all local App data from your device (note: workouts already synced to Health Connect or Apple Health must be managed inside those system health apps).
+- Clear app storage or uninstall **Der Fuchs Gewaltmarsch** to permanently erase all local App data from your device (note: workouts already synced to Health Connect or Apple Health must be managed inside those system health apps).
 
 ---
 
 ## 7. Children's Privacy
 
-**Der Fuchs Gevaltmarsch** is intended for general adult fitness and outdoor endurance training and is **not directed to children under the age of 13** (or under 16 in the European Economic Area / UK). We do not knowingly collect personal data from children.
+**Der Fuchs Gewaltmarsch** is intended for general adult fitness and outdoor endurance training and is **not directed to children under the age of 13** (or under 16 in the European Economic Area / UK). We do not knowingly collect personal data from children.
 
 ---
 

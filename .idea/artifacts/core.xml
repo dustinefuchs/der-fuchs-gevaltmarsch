@@ -2,7 +2,7 @@
   <artifact type="jar" name="core">
     <output-path>$PROJECT_DIR$/core/build/libs</output-path>
     <root id="archive" name="core.jar">
-      <element id="module-output" name="DerFuchsGevaltmarsch.core.androidMain" />
+      <element id="module-output" name="DerFuchsGewaltmarsch.core.androidMain" />
     </root>
   </artifact>
 </component>
